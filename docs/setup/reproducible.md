@@ -2,27 +2,35 @@
 
 > Companion to [`AGENTS.md`](../../AGENTS.md) and
 > [`docs/decisions/0001-jetpack-5.1.7-and-llama.cpp.md`](../decisions/0001-jetpack-5.1.7-and-llama.cpp.md).
-> Every step references a script in `scripts/` so the entire procedure is
-> idempotent and re-runnable.
+> Every step references a script in `scripts/` and a playbook in `ansible/`
+> so the entire procedure is idempotent and re-runnable.
 
 **Target:** Jetson AGX Xavier 32 GB at `user@192.0.2.10`.
 **BSP:** JetPack 5.1.7 / L4T r35.6.5 / Ubuntu 20.04.
 **LLM stack:** llama.cpp via `dustynv/llama_cpp:r35.4.1` container.
 
+> ⚠️ **Do not run mutating playbooks (`power.yml`, `llm.yml`) while the BSP
+> upgrade is in progress.** Only `probe.yml` is safe; see [§0.5](#05-board-state).
+
 ---
 
-## 0. Prerequisites
+## 0.5 Board state
 
-| Requirement | Verified by |
-|---|---|
-| Linux host (Ubuntu 18.04 or 20.04 x86_64) with USB-C port | You |
-| Jetson AGX Xavier in recovery mode via USB-C | You (hold recovery button, press reset, release) |
-| Network access to the Jetson at `192.0.2.10` | `ssh -o ConnectTimeout=4 -o BatchMode=yes user@192.0.2.10 true` |
-| A snapshot of the **current** state | `scripts/probe/probe.sh` |
-| An ADR justifying the upgrade | [`docs/decisions/0001-*.md`](../decisions/0001-jetpack-5.1.7-and-llama.cpp.md) |
+The board is currently **mid-upgrade** from JetPack 4.3 (Ubuntu 18.04) to
+JetPack 5.1.7 (Ubuntu 20.04). The kernel and L4T user-space are still 32.3.1
+while Ubuntu userland is 20.04. Do **not** change `nvpmodel`, `jetson_clocks`,
+install packages, or replace configs until the kernel is 5.10 and the L4T
+packages are 35.6.5. Verify with:
 
-> Per `AGENTS.md` §6 anti-patterns: do not mutate `nvpmodel`, `jetson_clocks`,
-> rootfs, or boot chain without an ADR and a `state-snapshots/` before/after pair.
+```bash
+./scripts/probe/probe.sh docs/research/state-snapshots/before-next-mutation.txt
+cat docs/research/state-snapshots/before-next-mutation.txt | grep -E 'kernel|Linux|JetPack|nvpmodel|MODE'
+```
+
+Proceed only when:
+- Kernel: `5.10` (or newer 5.x)
+- `/etc/nvjetpack` reports `35.6.5`
+- `cat /etc/nvjetpack/sec` reports nothing about pending updates
 
 ---
 
@@ -30,7 +38,10 @@
 
 ```bash
 cd /home/user/Projects/infrastructure/xavier
-./scripts/probe/probe.sh docs/research/state-snapshots/pre-upgrade-$(date +%Y%m%d).txt
+./scripts/probe/probe.sh docs/research/state-snapshots/pre-action-$(date +%Y%m%d).txt
+# Or via Ansible:
+source ansible/.venv/bin/activate
+ansible-playbook ansible/playbooks/probe.yml
 ```
 
 This captures OS, kernel, JetPack, nvpmodel, tegrastats, llm-stack probe.
@@ -80,22 +91,36 @@ Once the board is reachable via SSH:
 ```bash
 # 3.1 Re-snapshot post-flash
 ./scripts/probe/probe.sh docs/research/state-snapshots/post-flash-jp5.1.7-$(date +%Y%m%d).txt
+# Or via Ansible:
+source ansible/.venv/bin/activate
+ansible-playbook ansible/playbooks/probe.yml
 
 # 3.2 Power mode + max clocks + swap + zram
+# (Shell fallback)
 ./scripts/hacks/jetson-xavier-setup.sh
+# (Ansible — preferred, idempotent + dry-runnable)
+ansible-playbook ansible/playbooks/power.yml
 
 # 3.3 LLM stack bootstrap (Docker + jetson-containers + first llama.cpp run)
+# (Shell fallback)
 ./scripts/post-install/bootstrap_llm.sh
+# (Ansible — preferred)
+ansible-playbook ansible/playbooks/llm.yml
 ```
 
 The `bootstrap_llm.sh` script does:
 1. Installs Docker + nvidia-container-runtime.
 2. Configures Docker daemon to use the nvidia runtime.
 3. Sets `vm.swappiness=10`.
-4. Clones `dusty-nv/jetson-containers` and runs `install.sh`.
+4. Clones `dustynv/jetson-containers` and runs `install.sh`.
 5. Pulls `dustynv/llama_cpp:r35.4.1`.
 6. Pulls `dustynv/ollama:r35.4.1` (optional).
 7. Snapshots final state.
+
+The Ansible playbooks split this into discrete roles (`xavier_power`,
+`xavier_memory`, `xavier_docker`, `xavier_llm`), each with `ansible.builtin`
+and `community.docker` modules that are idempotent and produce a real diff
+via `--check --diff`.
 
 ---
 
@@ -174,12 +199,21 @@ This whole procedure is idempotent. Re-run any step:
 ```bash
 # Just re-snapshot (always safe)
 ./scripts/probe/probe.sh
+# Or:
+ansible-playbook ansible/playbooks/probe.yml
 
 # Re-apply power mode + clocks + swap (idempotent)
 ./scripts/hacks/jetson-xavier-setup.sh
+# Or:
+ansible-playbook ansible/playbooks/power.yml
 
 # Re-run bootstrap (idempotent — apt-get install and docker pull are safe)
 ./scripts/post-install/bootstrap_llm.sh
+# Or:
+ansible-playbook ansible/playbooks/llm.yml
+
+# Dry-run: see what would change without applying
+ansible-playbook ansible/playbooks/site.yml --check --diff --tags power
 ```
 
 ---

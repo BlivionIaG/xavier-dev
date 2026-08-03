@@ -42,7 +42,8 @@
 │   │   └── reproducible.md     <- end-to-end "from blank board to running LLM"
 │   ├── llm/                    <- model cards, GGUF sources, quantization notes
 │   └── decisions/              <- ADRs for big architectural choices
-├── scripts/
+├── ansible/                    <- Ansible stack (deploy updates, install LLM)
+├── scripts/                    <- shell-script equivalents (fallback)
 │   ├── probe/probe.sh          <- snapshot board state to state-snapshots/
 │   ├── flash/                  <- flash + JetPack provisioning
 │   ├── post-install/           <- first-boot configuration (clocks, swap, zram)
@@ -130,7 +131,7 @@ ssh -t user@192.0.2.10 tegrastats
 
 - Do **not** mutate `nvpmodel`, `jetson_clocks`, rootfs, boot chain, kernel
   modules, or bootloader from an agent without an ADR justifying it and a
-  `state-snapshots/` before+after pair.
+  `state-snapshots/` before/after pair.
 - Do **not** delete `state-snapshots/` entries — they are the audit trail.
 - Do **not** pull a newer JetPack without first checking `docs/research/os-cuda.md`
   for Xavier compatibility.
@@ -138,3 +139,9 @@ ssh -t user@192.0.2.10 tegrastats
   cooperative-groups async copies, TMA, etc.
 - Do **not** silently downgrade or replace `.ini` / `.conf` files on the board;
   if you must, capture with `rsync -a` first into `state-snapshots/`.
+- **`/home/user/Projects/infrastructure/xavier/ansible/`** — added 2026-08-03.
+  Mutual: the Ansible stack is the canonical way to deploy changes (declarative,
+  idempotent, dry-runnable). The shell scripts in `scripts/` remain as a fallback
+  for one-off actions. **Do NOT run any mutating playbook (`power.yml`,
+  `llm.yml`) on the board while the OS upgrade is in progress.** Only `probe.yml`
+  is safe — it's read-only.

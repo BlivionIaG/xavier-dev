@@ -1,10 +1,29 @@
 # ADR 0001 — JetPack 5.1.7 + Ubuntu 20.04 + llama.cpp (CUDA backend) on bare metal
 
-- **Status:** Accepted
+- **Status:** Accepted (pending board mid-upgrade — see note below)
 - **Date:** 2026-08-03
 - **Authors:** user + Sisyphus
 - **Supersedes:** none
 - **Superseded by:** none
+
+---
+
+## ⚠️ Status note (2026-08-03)
+
+Board is **mid-upgrade**. Current observed state:
+
+- Ubuntu userland: **20.04.6 LTS** (focal)
+- Kernel: **4.9.140-tegra** (still L4T 32.3.1 / JetPack 4.3)
+- L4T packages: 32.3.1 (built against 18.04)
+
+This is a **hybrid state** — not the end-state this ADR targets. The proper
+end-state is JetPack 5.1.7 / L4T r35.6.5 (kernel 5.10). The user is
+mid-upgrade; once the kernel + L4T packages are 35.6.5, this ADR can be
+executed.
+
+**No mutations to the board until the upgrade completes.** The Ansible stack
+exists but should not apply changes until the user confirms the BSP is at
+5.1.7. See `state-snapshots/mid-upgrade-2026-08-03.txt` for the actual snapshot.
 
 ---
 
@@ -126,11 +145,14 @@ Adopt the following stack for the Jetson AGX Xavier:
 
 ## Rollout plan
 
-1. **Phase 1 (immediate, no-op):** document current state — done in `state-snapshots/initial.txt`.
-2. **Phase 2 (planned):** flash JP5.1.7 to NVMe via `l4t_initrd_flash.sh`. Snapshot before/after.
-3. **Phase 3:** run `scripts/post-install/bootstrap_llm.sh` for power mode + Docker + container pull.
-4. **Phase 4:** benchmark 7B Q4_K_M with llama.cpp. Capture in `docs/llm/benchmarks.md`.
-5. **Phase 5:** if Ollama is the preferred UX, document the migration in `docs/llm/ollama-setup.md`.
+1. **Phase 1 (DONE):** document initial state — `state-snapshots/initial.txt`.
+2. **Phase 2 (DONE):** document mid-upgrade hybrid state — `state-snapshots/mid-upgrade-2026-08-03.txt`.
+3. **Phase 3 (IN PROGRESS):** wait for user to complete the JetPack 5.1.7 flash (kernel 5.10, L4T 35.6.5).
+4. **Phase 4:** post-flash snapshot; verify nvpmodel, jetson_clocks, swap, etc.
+5. **Phase 5:** run `ansible-playbook ansible/playbooks/power.yml` for MAXN + clocks + memory tweaks.
+6. **Phase 6:** run `ansible-playbook ansible/playbooks/llm.yml` for Docker + llama.cpp.
+7. **Phase 7:** benchmark 7B Q4_K_M with llama.cpp. Capture in `docs/llm/benchmarks.md`.
+8. **Phase 8:** if Ollama is the preferred UX, document the migration in `docs/llm/ollama-setup.md`.
 
 ## References
 
