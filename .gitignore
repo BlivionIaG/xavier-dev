@@ -1,0 +1,35 @@
+# opencode scratch (session data, todos, plans)
+.omo/
+
+# codegraph index (regenerated)
+.codegraph/
+
+# secrets (NEVER commit)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*secret*
+*credential*
+*api_key*
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# node (if ratchet-side tooling ever lands)
+node_modules/
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo
+
+# state snapshots in raw form (kept under docs/research/state-snapshots/
+# are DATA, not ignore — gitignore them only if they grow too large)

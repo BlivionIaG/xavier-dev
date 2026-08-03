@@ -1,0 +1,140 @@
+# AGENTS.md — Jetson AGX Xavier Knowledge Base
+
+> This repository tracks everything we know about the NVIDIA Jetson AGX Xavier
+> at `user@192.0.2.10`: hardware, OS, JetPack, CUDA, LLM inference stack,
+> community hacks, and the reproducible provisioning scripts.
+>
+> Treat this file as the agent entry-point: read it before any work.
+
+---
+
+## 1. The board
+
+- **Hardware**: NVIDIA Jetson AGX (Volta, sm_72, 32 GB shared LPDDR4 in our SKU)
+- **Hostname**: `xavier-board`
+- **Device tree model**: `Jetson-AGX` (confirmed initial `probe.sh` snapshot)
+- **SSH access**: `ssh user@192.0.2.10`
+  - The first repo agent that needs SSH access MUST first verify with:
+    `ssh -o ConnectTimeout=4 -o BatchMode=yes user@192.0.2.10 true`
+  - If SSH is unreachable, do **not** retry blindly; raise the issue.
+
+> Initial state (from `docs/research/state-snapshots/initial.txt`):
+> Ubuntu 18.04.6 LTS, L4T 32.3.1 (JetPack 4.3), kernel 4.9.140-tegra, **nvpmodel MODE_15W**.
+> We are upgrading to a JetPack 5.x base (Ubuntu 20.04 native) for modern CUDA,
+> then possibly on to Ubuntu 22.04 roots — see `docs/decisions/`.
+
+---
+
+## 2. Repo layout
+
+```
+.
+├── AGENTS.md                   <- you are here
+├── README.md                   <- one-page elevator pitch
+├── docs/
+│   ├── research/               <- curated findings, versioned
+│   │   ├── os-cuda.md          <- OS + JetPack + CUDA compatibility matrix
+│   │   ├── llm-inference.md    <- ranked inference runtimes
+│   │   ├── hacks.md            <- community workarounds
+│   │   ├── reproducible.md     <- provisioning options
+│   │   └── state-snapshots/    <- dated, raw `probe.sh` outputs
+│   ├── setup/
+│   │   └── reproducible.md     <- end-to-end "from blank board to running LLM"
+│   ├── llm/                    <- model cards, GGUF sources, quantization notes
+│   └── decisions/              <- ADRs for big architectural choices
+├── scripts/
+│   ├── probe/probe.sh          <- snapshot board state to state-snapshots/
+│   ├── flash/                  <- flash + JetPack provisioning
+│   ├── post-install/           <- first-boot configuration (clocks, swap, zram)
+│   ├── hacks/                  <- one-shot remediation scripts
+│   └── llm/                    <- run/bench a specific LLM stack
+└── .omo/                       <- opencode session scratch (gitignored)
+```
+
+---
+
+## 3. Conventions for agents working in this repo
+
+### 3.1 Research first, code second
+- Every claim in `docs/research/*.md` MUST cite a URL (NVIDIA docs, GitHub issue, blog).
+- Every architectural decision must be an ADR in `docs/decisions/NNNN-slug.md`
+  with **Context / Decision / Consequences**.
+
+### 3.2 Reproducibility
+- Anything that could be re-run on the board lives under `scripts/` and is
+  **idempotent** (safe to re-run, re-failure-friendly).
+- Every script has a header comment with: purpose, why, usage example, owner.
+- Shell scripts: `set -euo pipefail`, prefer `bash` for now, parameterize via
+  `XAVIER_HOST` env var (default `user@192.0.2.10`).
+
+### 3.3 State snapshots
+- BEFORE any board mutation, run `scripts/probe/probe.sh` to capture state.
+- Save output to `docs/research/state-snapshots/<reason>-<date>.txt`.
+- Reference the snapshot path in the ADR.
+
+### 3.4 Secrets — DO NOT COMMIT
+- Never commit API keys, OAuth tokens, model download tokens, or SSH private keys.
+- Prefer environment variables for any required tokens (e.g., HuggingFace gated
+  models); a `.env.local` file is permitted in the project root if `.gitignore`d.
+
+### 3.5 Commits
+- Atomic commits. One logical change per commit.
+- Imperative subject line, ≤ 72 chars.
+- Body explains **what changed, why, how verified**.
+
+### 3.6 Tags for this board's current software state
+Pin a tag like `state/<jetpack-version>-<date>` whenever you finish a major
+configuration step (e.g. `state/jp5.1.2-20260804`). This makes the
+progression of `docs/research/` annotations inspectable later.
+
+---
+
+## 4. Critical commands cheat-sheet
+
+(These are the only commands that mutate board state. Anything else goes through
+a script in `scripts/` and an ADR.)
+
+```bash
+# Snapshot current state (safe, idempotent)
+./scripts/probe/probe.sh
+
+# SSH to the board (note: -t when running interactive TUI like tegrastats)
+ssh user@192.0.2.10
+
+# Read power mode + clocks (no mutation)
+ssh user@192.0.2.10 'sudo nvpmodel -q && sudo jetson_clocks --show'
+
+# Switch to max-N (~30W; needed for LLM inference)
+ssh user@192.0.2.10 'sudo nvpmodel -m 0 && sudo jetson_clocks'
+
+# Live thermal/perf watch (Ctrl+C to exit)
+ssh -t user@192.0.2.10 tegrastats
+```
+
+---
+
+## 5. Where to look for what
+
+| Question | Look in |
+|---|---|
+| "Which JetPack supports Xavier AGX?" | `docs/research/os-cuda.md` |
+| "Which LLM runtime actually works on Volta?" | `docs/research/llm-inference.md` |
+| "How do I enable NVMe swap / root on NVMe?" | `docs/research/hacks.md` + `scripts/hacks/` |
+| "Why did we pick JetPack X over Y?" | `docs/decisions/` |
+| "What did the board look like on 2026-08-03?" | `docs/research/state-snapshots/` |
+| "How do I bring up a fresh board?" | `docs/setup/reproducible.md` |
+
+---
+
+## 6. Anti-patterns (blockers)
+
+- Do **not** mutate `nvpmodel`, `jetson_clocks`, rootfs, boot chain, kernel
+  modules, or bootloader from an agent without an ADR justifying it and a
+  `state-snapshots/` before+after pair.
+- Do **not** delete `state-snapshots/` entries — they are the audit trail.
+- Do **not** pull a newer JetPack without first checking `docs/research/os-cuda.md`
+  for Xavier compatibility.
+- Do **not** assume CUDA 12 features work on sm_72 — check before using
+  cooperative-groups async copies, TMA, etc.
+- Do **not** silently downgrade or replace `.ini` / `.conf` files on the board;
+  if you must, capture with `rsync -a` first into `state-snapshots/`.
