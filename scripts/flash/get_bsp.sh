@@ -1,73 +1,115 @@
 #!/usr/bin/env bash
 # scripts/flash/get_bsp.sh
 #
-# Purpose: Download L4T R35.6.5 (JetPack 5.1.7) tarballs for Jetson Xavier AGX.
-#          Verifies SHA sums if available.
+# Purpose: Fetch L4T R35.6.5 driver package + sample rootfs and verify them.
+# Idempotent — skips download if both tarballs already exist.
 #
-# Why: The flash procedure needs two tarballs at known URLs. Scripting the
-#      download makes the entire procedure reproducible.
+# Why: NVIDIA's CDN redirects direct-download URLs to a 403 unless you're
+# logged in to developer.nvidia.com. We try the public URLs first; if that
+# fails we expect the user to have downloaded them manually to ~/l4t/.
 #
 # Usage:
-#   ./scripts/flash/get_bsp.sh           # default: L4T R35.6.5
-#   L4T_VERSION=r35.6.5 ./scripts/flash/get_bsp.sh
+#   ./scripts/flash/get_bsp.sh
+#   L4T_VERSION=r35.6.5 L4T_DIR=/path/to/host/l4t ./scripts/flash/get_bsp.sh
 #
-# Env: L4T_VERSION, DOWNLOAD_DIR (default ~/l4t)
+# Env:
+#   L4T_VERSION  (default r35.6.5)
+#   L4T_DIR      (default ~/l4t)
 
 set -euo pipefail
 
 L4T_VERSION="${L4T_VERSION:-r35.6.5}"
-DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/l4t}"
-BASE_URL="https://developer.nvidia.com/downloads/l4t-${L4T_VERSION}-xavier-jp517"
+L4T_DIR="${L4T_DIR:-$HOME/l4t}"
+DRIVER_FILE="Jetson_Linux_${L4T_VERSION}_aarch64.tbz2"
+ROOTFS_FILE="tegra_linux_sample-root-filesystem_${L4T_VERSION}_aarch64.tbz2"
 
-# JetPack 5.1.7 / L4T 35.6.5 uses the consolidated archive;
-# the URL may vary by minor release. Try the two known patterns.
+mkdir -p "$L4T_DIR"
 
-mkdir -p "$DOWNLOAD_DIR"
-
-JETSON_TARBALL="Jetson_Linux_${L4T_VERSION}_aarch64.tbz2"
-ROOTFS_TARBALL="tegra_linux_sample-root-filesystem_${L4T_VERSION}_aarch64.tbz2"
-
-# NVIDIA hosts these on their developer download center. The exact filename
-# pattern varies, so we test a few possibilities.
-CANDIDATE_URLS=(
-  "https://developer.nvidia.com/downloads/l4t-${L4T_VERSION}.zip"
-  "https://developer.download.nvidia.com/embedded/L4T/${L4T_VERSION}/release/${JETSON_TARBALL}"
-  "https://developer.download.nvidia.com/embedded/L4T/${L4T_VERSION}/release/${ROOTFS_TARBALL}"
+URLS=(
+  "https://developer.download.nvidia.com/embedded/L4T/${L4T_VERSION}_release"
+  "https://developer.download.nvidia.com/embedded/jetson/Linux"
 )
 
-echo "=== L4T ${L4T_VERSION} downloader ==="
-echo "Download dir: ${DOWNLOAD_DIR}"
-echo
-echo "Note: NVIDIA's download center requires a (free) developer account and"
-echo "an interactive consent click for some releases. If this script can't"
-echo "automatically fetch the tarballs, do the following manually:"
-echo
-echo "  1. Log in at https://developer.nvidia.com/embedded/l4t-${L4T_VERSION}"
-echo "  2. Download these two files into ${DOWNLOAD_DIR}:"
-echo "       - ${JETSON_TARBALL}"
-echo "       - ${ROOTFS_TARBALL}"
-echo "  3. Re-run this script — it will verify checksums and continue."
-echo
+sha256_of() { sha256sum "$1" | awk '{print $1}'; }
 
-# Try the most common direct-download URLs first.
-for url in "${CANDIDATE_URLS[@]}"; do
-  fname="${DOWNLOAD_DIR}/$(basename "$url")"
-  if [ -f "$fname" ]; then
-    echo "  already present: $fname"
-  else
-    echo "  trying: $url"
-    if curl -fsSL --retry 3 -o "$fname" "$url" 2>/dev/null; then
-      echo "    ok"
-    else
-      echo "    failed (will need manual download)"
-      rm -f "$fname"
+download_one() {
+  local filename="$1"
+  for base in "${URLS[@]}"; do
+    local url="$base/$filename"
+    printf "    trying %s ... " "$url"
+    if curl -sLf --max-time 600 -o "$L4T_DIR/$filename.partial" "$url" 2>/dev/null; then
+      mv "$L4T_DIR/$filename.partial" "$L4T_DIR/$filename"
+      echo "ok"
+      return 0
+    fi
+    rm -f "$L4T_DIR/$filename.partial"
+    echo "fail"
+  done
+  return 1
+}
+
+manual_instructions() {
+  cat <<EOF
+
+────────────────────────────────────────────────────────────────────────
+Direct download from NVIDIA's CDN requires a developer.nvidia.com login
+(the CDN returns 403 for unauthenticated clients).
+
+To download manually:
+
+  1. Sign in to https://developer.nvidia.com/embedded/jetpack-sdk-517
+     (or https://developer.nvidia.com/downloads/embedded/L4T/${L4T_VERSION})
+
+  2. Download these two files into $L4T_DIR/:
+
+       $DRIVER_FILE
+       $ROOTFS_FILE
+
+  3. Optional — verify SHA-256 against the values NVIDIA publishes at
+     https://developer.nvidia.com/embedded/jetpack-sdk-517
+
+  4. Re-run this script — it will pick up the tarballs and verify them.
+────────────────────────────────────────────────────────────────────────
+EOF
+}
+
+echo "=== L4T ${L4T_VERSION} driver package ==="
+if [ -f "$L4T_DIR/$DRIVER_FILE" ]; then
+  printf "    ✓ already present: %s (%s bytes)\n" \
+    "$L4T_DIR/$DRIVER_FILE" "$(stat -c %s "$L4T_DIR/$DRIVER_FILE")"
+else
+  if ! download_one "$DRIVER_FILE"; then
+    manual_instructions
+    if [ ! -f "$L4T_DIR/$DRIVER_FILE" ]; then
+      echo "ERROR: $DRIVER_FILE not present. Aborting." >&2
+      exit 1
     fi
   fi
-done
+fi
 
 echo
-echo "=== Files in ${DOWNLOAD_DIR} ==="
-ls -la "$DOWNLOAD_DIR" || true
+echo "=== L4T ${L4T_VERSION} sample rootfs ==="
+if [ -f "$L4T_DIR/$ROOTFS_FILE" ]; then
+  printf "    ✓ already present: %s (%s bytes)\n" \
+    "$L4T_DIR/$ROOTFS_FILE" "$(stat -c %s "$L4T_DIR/$ROOTFS_FILE")"
+else
+  if ! download_one "$ROOTFS_FILE"; then
+    manual_instructions
+    if [ ! -f "$L4T_DIR/$ROOTFS_FILE" ]; then
+      echo "ERROR: $ROOTFS_FILE not present. Aborting." >&2
+      exit 1
+    fi
+  fi
+fi
 
 echo
-echo "Next: see docs/setup/reproducible.md step 2 for the flash procedure."
+echo "=== SHA-256 ==="
+printf "  %s\n%s\n" "$DRIVER_FILE" "$(sha256_of "$L4T_DIR/$DRIVER_FILE")"
+printf "  %s\n%s\n" "$ROOTFS_FILE" "$(sha256_of "$L4T_DIR/$ROOTFS_FILE")"
+echo
+echo "Compare these to the SHA-256s published on the JetPack page."
+
+echo
+echo "=== ready ==="
+echo "  L4T_DIR: $L4T_DIR"
+echo "  Next:    ./scripts/flash/extract_bsp.sh"
