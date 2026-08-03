@@ -34,21 +34,35 @@ On Ubuntu/Debian: `sudo apt-get install qemu-user-static bzip2 xz python3 usbuti
 
 ## 1. Download L4T R35.6.5 tarballs
 
-NVIDIA's CDN redirects unauthenticated requests for these tarballs to a 403.
-**You need a free developer.nvidia.com account.** Once signed in:
+The JetPack SDK 5.1.7 marketing page (`/embedded/jetpack-sdk-517`) does
+NOT have direct download links. The actual L4T 35.6.5 download page is at:
+
+**`https://developer.nvidia.com/embedded/jetson-linux-r3565`**
+
+Under **Downloads and Links → Drivers** are two public links (no login
+required; verified 2026-08-03):
+
+| File | URL |
+|---|---|
+| Driver Package (BSP) | `https://developer.nvidia.com/downloads/embedded/l4t/r35_release_v6.5/release/jetson_linux_r35.6.5_aarch64.tbz2` |
+| Sample Root Filesystem | `https://developer.nvidia.com/downloads/embedded/l4t/r35_release_v6.5/release/tegra_linux_sample-root-filesystem_r35.6.5_aarch64.tbz2` |
+
+Both 302 → the `developer.download.nvidia.com` CDN. The script saves them
+to `~/l4t/Jetson_Linux_R35.6.5_aarch64.tbz2` and
+`~/l4t/tegra_linux_sample-root-filesystem_R35.6.5_aarch64.tbz2`.
+
+**Reference SHA-256** (verified 2026-08-03):
 
 ```
-1. Go to https://developer.nvidia.com/embedded/jetpack-sdk-517
-2. Download into ~/l4t/ (default L4T_DIR):
-     Jetson_Linux_r35.6.5_aarch64.tbz2
-     tegra_linux_sample-root-filesystem_r35.6.5_aarch64.tbz2
-3. Re-run: ./scripts/flash/get_bsp.sh
-   → it detects the files, prints their SHA-256 for comparison.
+0341d43c72d4b71f5d56a1bd90cf7631f6d6a00736137e40aa066258afd2fe59  Jetson_Linux_R35.6.5_aarch64.tbz2
+f9b10e679d32b6e4747da49d1fc72775fc84aa7d7eeebc05b8ae8a2787fbaf38  tegra_linux_sample-root-filesystem_R35.6.5_aarch64.tbz2
 ```
-
-Then extract:
 
 ```bash
+./scripts/flash/get_bsp.sh
+# Downloads both files (if missing), verifies SHA-256 against the
+# reference values above. Exits non-zero on mismatch.
+
 ./scripts/flash/extract_bsp.sh
 # Sets up ~/l4t/Linux_for_Tegra/ with the user-space binaries baked in
 # and the default 'user' user. Sets APP partition to 64 GiB.

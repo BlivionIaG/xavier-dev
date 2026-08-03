@@ -8,6 +8,27 @@
 
 ---
 
+## 0. Status — board is ready to flash
+
+**The host has the L4T R35.6.5 BSP downloaded and SHA-256 verified** (see
+`~/l4t/Jetson_Linux_R35.6.5_aarch64.tbz2` and
+`~/l4t/tegra_linux_sample-root-filesystem_R35.6.5_aarch64.tbz2`). The flash
+is fully scripted in `scripts/flash/` and `docs/setup/flash-playbook.md`.
+
+**What's blocking the flash:** two physical steps that only the human can do:
+
+1. Power off the Jetson, install an M.2 NVMe SSD (PCIe, not SATA).
+2. Put the board in USB recovery mode (hold recovery button, press reset).
+
+After those two steps, an agent can run `./scripts/flash/flash_xavier.sh --nvme`
+end-to-end. See `docs/setup/flash-playbook.md` for the full procedure.
+
+**The mutation-playbook pause rules still apply** (`ansible/playbooks/{power,llm}.yml`):
+do NOT run them until post-flash `verify_post_flash.sh` confirms
+kernel=5.10.x-tegra and L4T=35.6.5.
+
+---
+
 ## 1. The board
 
 - **Hardware**: NVIDIA Jetson AGX (Volta, sm_72, 32 GB shared LPDDR4 in our SKU)
