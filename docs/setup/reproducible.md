@@ -50,35 +50,19 @@ This captures OS, kernel, JetPack, nvpmodel, tegrastats, llm-stack probe.
 
 ## 2. Flash JetPack 5.1.7 to NVMe
 
-On the **host PC** (Ubuntu 20.04 x86_64):
+The full physical+host procedure is in **[`docs/setup/flash-playbook.md`](flash-playbook.md)**.
+Steps in summary:
 
-```bash
-# 2.1 Download L4T R35.6.5 tarballs
-./scripts/flash/get_bsp.sh
-# Downloads:
-#   Jetson_Linux_R35.6.5_aarch64.tbz2
-#   tegra_linux_sample-root-filesystem_r35.6.5_aarch64.tbz2
-
-# 2.2 Extract and apply NVIDIA binaries
-tar xpf ~/l4t/Jetson_Linux_R35.6.5_aarch64.tbz2
-sudo tar xpf ~/l4t/tegra_linux_sample-root-filesystem_r35.6.5_aarch64.tbz2 \
-  -C Linux_for_Tegra/rootfs/
-cd Linux_for_Tegra
-sudo ./apply_binaries.sh
-
-# 2.3 Create default user
-sudo ./tools/l4t_create_default_user.sh -u user -p <pass>
-
-# 2.4 Put Jetson in recovery mode (USB-C, recovery button + reset)
-# 2.5 Flash to NVMe
-sudo ./tools/kernel_flash/l4t_initrd_flash.sh \
-  --external-device nvme0n1p1 \
-  -c tools/kernel_flash/flash_l4t_external.xml \
-  -S 8GiB \
-  --external-only \
-  --showlogs \
-  jetson-agx-xavier-devkit nvme0n1p1
-```
+| Step | Where | What |
+|---|---|---|
+| 1 | host | `./scripts/flash/preflight_host.sh --strict` |
+| 2 | host | `./scripts/flash/get_bsp.sh` (manual download via developer.nvidia.com) |
+| 3 | **board (you)** | Power off → install NVMe M.2 SSD → power on |
+| 4 | board | Verify NVMe visible: `ssh ... 'lsblk'` |
+| 5 | **board (you)** | Power off → recovery-mode button + power → USB-C to host |
+| 6 | host | `./scripts/flash/flash_xavier.sh --nvme` |
+| 7 | host | `./scripts/flash/verify_post_flash.sh` |
+| 8 | host | `git tag -a state/jp5.1.7-...` then Ansible playbooks |
 
 After flash, the Jetson boots from eMMC (kernel + initrd) and pivots root to NVMe.
 
@@ -220,6 +204,7 @@ ansible-playbook ansible/playbooks/site.yml --check --diff --tags power
 
 ## References
 
+- **[`docs/setup/flash-playbook.md`](flash-playbook.md)** — full step-by-step (physical + host) for the BSP flash
 - [`docs/research/os-cuda.md`](../research/os-cuda.md) — version matrix
 - [`docs/research/llm-inference.md`](../research/llm-inference.md) — engine ranking
 - [`docs/research/hacks.md`](../research/hacks.md) — community tuning

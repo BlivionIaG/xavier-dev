@@ -36,8 +36,33 @@ via USB-C to the flashing host.
 installed L4T 32.3.1.
 
 See:
-- `state-snapshots/mid-upgrade-2026-08-03.txt` (mid-upgrade snapshot — duplicated the upgrade in flight)
-- `state-snapshots/post-apt-upgrade-2026-08-03.txt` (the user's "upgrade is done" state)
+- `state-snapshots/mid-upgrade-2026-08-03.txt` (mid-upgrade snapshot)
+- `state-snapshots/post-apt-upgrade-2026-08-03.txt` (userland-upgraded, kernel still JP4.3)
+
+**Flash preparation is now in place.** The host side is fully scripted:
+
+- `scripts/flash/preflight_host.sh --strict` — checks qemu, bzip2, USB, disk
+- `scripts/flash/get_bsp.sh` — fetches/accepts L4T R35.6.5 tarballs (manual download from developer.nvidia.com required; CDN redirects to 403 for unauthenticated clients)
+- `scripts/flash/extract_bsp.sh` — extracts, runs `apply_binaries.sh`, creates `user` user, sizes APP partition to 64 GiB
+- `scripts/flash/flash_xavier.sh --nvme|--emmc` — wrapper around `l4t_initrd_flash.sh` with recovery-mode check
+- `scripts/flash/verify_post_flash.sh` — checks kernel=5.10, L4T=35.6.5, rootfs on NVMe, writes state-snapshot
+
+**The physical steps require a human:**
+
+1. Power off the board.
+2. Open the bottom plate, install an M.2 NVMe SSD.
+3. Close, power on.
+4. Verify NVMe visible via SSH (`lsblk`).
+5. Power off again, hold recovery button while powering on (recovery mode).
+6. USB-C to host.
+7. Run `./scripts/flash/flash_xavier.sh --nvme` from the host.
+
+Full step-by-step: `docs/setup/flash-playbook.md`.
+
+**Why NVMe instead of eMMC for the rootfs:** the 32 GB eMMC is too tight for
+LLM workloads (a 7B Q4_K_M model is ~5 GB; a 30B is ~25 GB; Docker layers +
+builds + system exhaust the remaining headroom). The M.2 NVMe slot gives
+fast storage + headroom. Bootloader (kernel + initrd) stays on eMMC.
 
 ---
 
