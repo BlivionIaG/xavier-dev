@@ -33,3 +33,12 @@ node_modules/
 
 # state snapshots in raw form (kept under docs/research/state-snapshots/
 # are DATA, not ignore — gitignore them only if they grow too large)
+
+# ansible stack — venv (any), installed Galaxy artifacts, fact cache
+ansible/.venv*/
+ansible/collections/
+ansible/roles_galaxy/
+ansible/.facts_cache/
+ansible/collections_cache/
+ansible/retry/
+*.retry
