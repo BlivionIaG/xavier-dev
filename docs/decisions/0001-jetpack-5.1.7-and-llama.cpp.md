@@ -10,20 +10,34 @@
 
 ## ⚠️ Status note (2026-08-03)
 
-Board is **mid-upgrade**. Current observed state:
+Board was userland-upgraded via `do-release-upgrade` (Ubuntu 18.04 → 20.04.6).
+Kernel and L4T packages did NOT update.
+
+Current observed state:
 
 - Ubuntu userland: **20.04.6 LTS** (focal)
 - Kernel: **4.9.140-tegra** (still L4T 32.3.1 / JetPack 4.3)
-- L4T packages: 32.3.1 (built against 18.04)
+- L4T packages: `nvidia-l4t-core 32.3.1` + `nvidia-l4t-kernel 4.9.140-tegra-32.3.1` (still built against 18.04)
+- `/etc/nv_tegra_release`: `R32, REVISION: 3.1, DATE: 2019-12-16`
 
-This is a **hybrid state** — not the end-state this ADR targets. The proper
-end-state is JetPack 5.1.7 / L4T r35.6.5 (kernel 5.10). The user is
-mid-upgrade; once the kernel + L4T packages are 35.6.5, this ADR can be
-executed.
+This is a **non-standard hybrid state** — far more conservative than the
+target end-state (JetPack 5.1.7 / L4T 35.6.5, kernel 5.10).
 
-**No mutations to the board until the upgrade completes.** The Ansible stack
-exists but should not apply changes until the user confirms the BSP is at
-5.1.7. See `state-snapshots/mid-upgrade-2026-08-03.txt` for the actual snapshot.
+**To reach this ADR's target end-state requires a board re-flash** via
+`l4t_initrd_flash.sh` against L4T R35.6.5 tarballs. The control machine
+can drive the host-side of the flash, but the board itself must be put
+into USB recovery mode (recovery button + reset) by a human and connected
+via USB-C to the flashing host.
+
+**No mutations to the board yet.** The Ansible stack must NOT apply
+`power.yml` or `llm.yml` until the kernel shows `5.10` and L4T is at
+`35.6.5`. Container pulls (`dustynv/llama_cpp:r35.4.1-cu126`) and pip wheels
+(`jp/v51`) targeted at the ADR's end-state will mismatch the actual
+installed L4T 32.3.1.
+
+See:
+- `state-snapshots/mid-upgrade-2026-08-03.txt` (mid-upgrade snapshot — duplicated the upgrade in flight)
+- `state-snapshots/post-apt-upgrade-2026-08-03.txt` (the user's "upgrade is done" state)
 
 ---
 
