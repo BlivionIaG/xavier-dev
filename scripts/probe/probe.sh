@@ -28,7 +28,7 @@ SECTION() {
 
 # Core identity
 SECTION "identity"
-ssh "$HOST" 'hostname; cat /etc/os-release; uname -a; cat /proc/device-tree/model 2>/dev/null || true' >> "$OUT"
+ssh "$HOST" 'hostname; cat /etc/os-release; uname -a; cat /proc/device-tree/model 2>/dev/null | tr -d "\0" || true' >> "$OUT"
 
 # NVIDIA / JetPack stack
 SECTION "jetpack"
