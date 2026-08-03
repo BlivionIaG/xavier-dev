@@ -1,0 +1,32 @@
+---
+# Group vars applied to every host.
+# Override per-host with host_vars/<name>.yml.
+
+# --- SSH / target ---
+xavier_user: user
+xavier_user_home: /home/user
+
+# --- Power tuning ---
+# Mode 0 = MAXN (≈30W). See nvpmodel -q / -m. Refusing to pre-lock MAXN
+# if the user wants to be conservative; pass --extra-vars "nvpmodel_mode=1"
+# under site.yml to use 10W mode.
+nvpmodel_mode: 0
+nvpmodel_force: false
+
+# --- Memory ---
+# zram is wasted RAM for LLM (GPU can't use swap). Default off.
+disable_zram: true
+# NVMe swap file (only created if NVMe exists).
+swap_file_path: /mnt/16GB.swap
+swap_file_size: "16G"
+vm_swappiness: 10
+
+# --- LLM stack ---
+# JetPack / L4T tag used in dusty-nv container image references.
+jetpack_tag: "r35.4.1"
+# Where LLM models live on the Jetson (presumed NVMe mount).
+llm_models_dir: "/mnt/llm-models"
+# If unset, defaults fill in below.
+llm_image_llama_cpp: "dustynv/llama_cpp:{{ jetpack_tag }}-cu126"
+llm_image_ollama: "dustynv/ollama:{{ jetpack_tag }}"
+llm_install_ollama: false
