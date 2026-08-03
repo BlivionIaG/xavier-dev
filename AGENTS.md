@@ -18,10 +18,30 @@
     `ssh -o ConnectTimeout=4 -o BatchMode=yes user@192.0.2.10 true`
   - If SSH is unreachable, do **not** retry blindly; raise the issue.
 
-> Initial state (from `docs/research/state-snapshots/initial.txt`):
-> Ubuntu 18.04.6 LTS, L4T 32.3.1 (JetPack 4.3), kernel 4.9.140-tegra, **nvpmodel MODE_15W**.
-> We are upgrading to a JetPack 5.x base (Ubuntu 20.04 native) for modern CUDA,
-> then possibly on to Ubuntu 22.04 roots — see `docs/decisions/`.
+> ⚠️ **Board is in a non-standard hybrid state as of 2026-08-03 (after the user "finished the upgrade").**
+> Current state (`docs/research/state-snapshots/post-apt-upgrade-2026-08-03.txt`):
+>
+> | Field | Value |
+> |---|---|
+> | OS (userland) | **Ubuntu 20.04.6 LTS** (focal) — apt-upgraded from 18.04 |
+> | Kernel | **4.9.140-tegra** — UNCHANGED; still JetPack 4.3 / L4T R32.3.1 |
+> | L4T packages | `nvidia-l4t-core 32.3.1`, `nvidia-l4t-kernel 4.9.140-tegra-32.3.1` (built for 18.04) |
+> | `/etc/nv_tegra_release` | `R32 (release), REVISION: 3.1, ... DATE: Mon Dec 16 21:38:34 UTC 2019` |
+> | nvpmodel | MODE_15W (kernel sysfs still functional) |
+> | nvcc | not installed |
+> | /usr/local/cuda | not present |
+> | RAM | 31.9 GB |
+> | Swap | 15.9 GB (zram only — no NVMe detected) |
+> | Storage | 28 GB eMMC (`/dev/mmcblk0p1`) only — no NVMe |
+> | Python | 3.8.10 |
+>
+> **What changed vs. earlier today:** the userland went 18.04 → 20.04 (`do-release-upgrade`). The kernel, L4T kernel-mode driver packages, and NVIDIA userspace did NOT update — they are still the JetPack 4.3 R32.3.1 versions from December 2019.
+>
+> **What this means for ADR-0001:** ADR-0001 expects kernel 5.10 + L4T R35.6.5 (JetPack 5.1.7). The current state has userland 20.04 + kernel + L4T still on 4.3. That target has not been reached.
+>
+> **To land at ADR-0001's target requires a board re-flash** via `l4t_initrd_flash.sh` from L4T R35.6.5 tarballs. **This cannot be done over SSH** — it requires the board in USB recovery mode (recovery button + reset, USB-C cable to a Linux host). The Ansible control machine can drive the host side, but the physical recovery-mode step must be done by a human.
+>
+> **Mutations still paused.** Don't run `power.yml` or `llm.yml`. The container pulls (`dustynv/llama_cpp:r35.4.1-cu126`) and pip wheels (`jp/v51`) targeted at ADR-0001's end-state will mismatch the actual installed L4T 32.3.1. Read-only `probe.yml` is fine.
 
 ---
 
@@ -143,5 +163,7 @@ ssh -t user@192.0.2.10 tegrastats
   Mutual: the Ansible stack is the canonical way to deploy changes (declarative,
   idempotent, dry-runnable). The shell scripts in `scripts/` remain as a fallback
   for one-off actions. **Do NOT run any mutating playbook (`power.yml`,
-  `llm.yml`) on the board while the OS upgrade is in progress.** Only `probe.yml`
-  is safe — it's read-only.
+  `llm.yml`) until the JetPack 5.1.7 BSP flash lands.** Kernel + L4T must
+  be at 5.10 / 35.6.5 first; otherwise the `dustynv/llama_cpp:r35.4.1-cu126`
+  container, `nvcc` from `cuda-toolkit-11.8`, and pip wheels from the
+  `jp/v51` index all mismatch. Only `probe.yml` is safe — it's read-only.

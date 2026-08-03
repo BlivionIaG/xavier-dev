@@ -14,20 +14,21 @@ Reproducible notes and provisioning for `user@192.0.2.10`.
 
 ## Current state
 
-**⚠️ Mid-upgrade as of 2026-08-03.** Ubuntu 20.04 userland + JetPack 4.3 kernel — not a finished OS.
+**⚠️ Hybrid state as of 2026-08-03.** Ubuntu 20.04 userland + JetPack 4.3 kernel — not a finished OS.
 
 | Field | Value |
 |---|---|
 | Board | NVIDIA Jetson AGX Xavier (Volta, sm_72, 32 GB) |
 | Hostname | `xavier-board` |
 | SSH | `user@192.0.2.10` |
-| OS userland | Ubuntu 20.04.6 LTS |
-| L4T / JetPack | 32.3.1 / 4.3 (kernel still 4.9.140-tegra) |
-| Kernel | `4.9.140-tegra` |
+| OS userland | Ubuntu 20.04.6 LTS (apt-upgraded from 18.04) |
+| L4T / JetPack | 32.3.1 / 4.3 — **UNCHANGED**; userland ≠ kernel |
+| Kernel | `4.9.140-tegra` — UNCHANGED |
 | Power mode | `MODE_15W` |
-| Target end-state | JetPack 5.1.7 / L4T r35.6.5 (kernel 5.10) |
+| nvcc | not installed |
+| Target end-state | JetPack 5.1.7 / L4T r35.6.5 (kernel 5.10) — **not yet reached** |
 
-See `docs/research/state-snapshots/mid-upgrade-2026-08-03.txt` for the full snapshot.
+See `docs/research/state-snapshots/post-apt-upgrade-2026-08-03.txt` for the full snapshot.
 
 ## Why this repo exists
 
