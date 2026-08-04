@@ -23,7 +23,7 @@ set -euo pipefail
 L4T_VERSION="${L4T_VERSION:-r35.6.5}"
 L4T_DIR="${L4T_DIR:-$HOME/l4t}"
 WORK="${WORK:-$L4T_DIR/Linux_for_Tegra}"
-BOARD="${BOARD:-jetson-agx-xavier-devkit}"
+BOARD="${BOARD:-jetson-xavier}"
 TARGET=""
 DRY_RUN=0
 SKIP_RECOVERY_CHECK=0
@@ -75,7 +75,13 @@ check_recovery() {
 }
 
 run_flash() {
-  local cmd=(sudo "$WORK/tools/kernel_flash/l4t_initrd_flash.sh")
+  local nvme_dtb_overlay=""
+
+  local cmd=(sudo)
+  if [ "$TARGET" = "nvme" ]; then
+    cmd+=(ADDITIONAL_DTB_OVERLAY_OPT="BootOrderNvme.dtbo")
+  fi
+  cmd+=("$WORK/tools/kernel_flash/l4t_initrd_flash.sh")
   if [ "$TARGET" = "nvme" ]; then
     cmd+=(
       --external-device nvme0n1p1
