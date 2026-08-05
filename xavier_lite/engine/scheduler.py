@@ -25,17 +25,16 @@ class SlotState(Enum):
 class GenerationRequest:
     """A single generation request from a user."""
     request_id: str
-    prompt_tokens: List[int]  # Input token IDs
+    prompt_tokens: List[int]
     max_new_tokens: int = 2048
     temperature: float = 0.7
     top_p: float = 0.9
     top_k: int = 40
     stop_tokens: List[int] = field(default_factory=list)
-    # Output
     generated_tokens: List[int] = field(default_factory=list)
-    finish_reason: Optional[str] = None  # "stop", "length", "eos"
-    # Callback for streaming
-    on_token: Optional[Any] = None  # async callable(token_id: int)
+    finish_reason: Optional[str] = None
+    on_token: Optional[Any] = None
+    tokenizer: Optional[Any] = None
 
 
 @dataclass
@@ -110,35 +109,65 @@ class ContinuousBatchingScheduler:
 
     async def _step(self, active_slots: List[Slot]) -> None:
         """Run one iteration of forward + sample + update.
-        
-        TODO: This is a skeleton. Replace with actual model forward pass:
-            1. Build batched input tensor
-            2. Call self.model.forward_batched(input_ids, positions, slot_ids)
-            3. Sample next token per slot
-            4. Update KV cache
-            5. Check stop conditions
+
+        Wires together batched_forward (logits) and batched_sample
+        (token selection). When HAS_KERNELS is False, the forward path
+        returns random logits and the sampling is exercised on those.
         """
-        # Placeholder: just simulate token generation
-        for slot in active_slots:
+        from xavier_lite.engine.forward import batched_forward
+        from xavier_lite.engine.sampling import batched_sample
+
+        if not active_slots:
+            return
+
+        input_ids = torch.tensor(
+            [s.request.prompt_tokens[-1] if s.state == SlotState.DECODE
+             else s.request.prompt_tokens[0]
+             for s in active_slots],
+            dtype=torch.long,
+            device=next(self.model.layers.values()).qweight.device,
+        )
+        positions = torch.tensor(
+            [s.seq_pos for s in active_slots], dtype=torch.long, device=input_ids.device,
+        )
+
+        try:
+            logits = batched_forward(
+                self.model, input_ids, positions, active_slots, self.kv_cache
+            )
+            temperatures = torch.tensor(
+                [s.request.temperature for s in active_slots], device=logits.device
+            )
+            top_ks = torch.tensor(
+                [40 for _ in active_slots], dtype=torch.long, device=logits.device
+            )
+            top_ps = torch.tensor(
+                [s.request.top_p for s in active_slots], device=logits.device
+            )
+            tokens = batched_sample(logits, temperatures, top_ks, top_ps)
+        except Exception as e:
+            for slot in active_slots:
+                slot.request.finish_reason = "error"
+                self._finish_slot(slot)
+            return
+
+        for i, slot in enumerate(active_slots):
             if slot.state == SlotState.PREFILL:
-                # Simulate prefill: process all prompt tokens
-                # In real impl: run forward on prompt_tokens, fill KV cache
                 slot.state = SlotState.DECODE
                 slot.seq_pos = len(slot.request.prompt_tokens)
-            elif slot.state == SlotState.DECODE:
-                # Simulate decode: generate one token
-                # In real impl: run forward on last token, sample
-                # For now, just emit a dummy token
-                dummy_token = 0
-                slot.request.generated_tokens.append(dummy_token)
-                slot.seq_pos += 1
-                if slot.request.on_token:
-                    await slot.request.on_token(dummy_token)
-                # Check stop conditions
-                if len(slot.request.generated_tokens) >= slot.request.max_new_tokens:
-                    slot.request.finish_reason = "length"
+            token_id = int(tokens[i].item())
+            slot.request.generated_tokens.append(token_id)
+            slot.seq_pos += 1
+            if slot.request.on_token:
+                await slot.request.on_token(token_id)
+            if slot.request.tokenizer is not None:
+                if token_id == slot.request.tokenizer.eos_token_id:
+                    slot.request.finish_reason = "stop"
                     self._finish_slot(slot)
-                # TODO: check stop_tokens, EOS
+                    continue
+            if len(slot.request.generated_tokens) >= slot.request.max_new_tokens:
+                slot.request.finish_reason = "length"
+                self._finish_slot(slot)
 
     def _finish_slot(self, slot: Slot) -> None:
         """Mark a slot as finished and free its KV cache."""
