@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to xavier_lite are documented here. The format is
+based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+this project follows [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- `n` parameter for multiple completions per request (OpenAI API). All
+  `n` completions run in parallel via `asyncio.gather`. `n=1` with
+  `stream=true` only; `n>1` with `stream=true` returns 400.
+- CORS middleware (configurable via `config.server.cors_origins`,
+  default `["*"]`). Browser clients can call the API without a proxy.
+- Optional Bearer-token auth on `/v1/*` endpoints (configurable via
+  `config.server.api_key`). Returns 401 for missing or wrong tokens.
+  `/health` and `/metrics` stay open for monitoring.
+- Edge case test suite (`xavier_lite/tests/test_edge_cases.py`): 20 new
+  tests covering PagedKVCache, scheduler, sampling, and AWQModel edge
+  paths.
+- `xavier_lite/Makefile` with `test`, `lint`, `format`, `run`, `bench`,
+  `profile-memory`, `clean` targets.
+- HTTP API section in `README.md` documenting chat template, stop
+  sequences, streaming, CORS, and auth.
+
+### Fixed
+- `top_k` filtering in `sample_token()` used `torch.kthvalue` (k-th
+  smallest) instead of `torch.topk` (k-th largest). For `top_k=3` this
+  kept only the 3rd-smallest logit. Discovered by new edge-case test.
+- `/v1/chat/completions` used only `messages[-1].content`, losing
+  system prompt and earlier turns. Now applies the tokenizer's
+  `apply_chat_template` to the full message history.
+- `/v1/completions` and `/v1/chat/completions` returned a literal
+  `"[N tokens generated]"` placeholder instead of decoded tokens. Now
+  decodes via `tokenizer.decode()`.
+- Streaming endpoint had `yield` inside an async callback (callbacks
+  are not generators). Rewrote with an `asyncio.Queue` so the SSE
+  generator awaits tokens from the scheduler.
+- `stop=` parameter was accepted but ignored. Now truncates output at
+  the first matching stop string and sets `finish_reason="stop"`.
+- Streaming final event lacked `finish_reason`. Now emits a final event
+  with `finish_reason` plus the `[DONE]` sentinel.
+
+## [0.1.0] - 2026-08-05
+
+### Added
+- Initial release of xavier_lite W4A16 inference server.
+- PagedAttention-lite KV cache with block_size=16.
+- Continuous batching scheduler with 4 concurrent slots.
+- Forward pass pipeline: RMSNorm, RoPE, GQA, SDPA, SwiGLU.
+- AWQ model loader (`AWQLayer`, `AWQModel`) with int4 packed weights.
+- Sampling: greedy, top-k, top-p, temperature.
+- FastAPI server with OpenAI-compatible endpoints.
+- Prometheus metrics + Grafana dashboard (11 panels).
+- Alert rules (10 alert rules).
+- Deployment artifacts: systemd unit, `start.sh`, `healthcheck.sh`.
+- Documentation: `ARCHITECTURE.md`, `DEPLOY.md`, `MONITORING.md`.
+- 109 tests, 0 skipped (all run on host CPU using PyTorch fallback).
