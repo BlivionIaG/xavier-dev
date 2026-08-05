@@ -24,7 +24,7 @@ set -euo pipefail
 HOST="${XAVIER_HOST:-user@192.0.2.10}"
 JP_TAG="${JETPACK_TAG:-r35.4.1}"
 MODELS_DIR="${MODELS_DIR:-/mnt/llm-models}"
-IMAGE="dustynv/llama_cpp:${JP_TAG}-cu126"
+IMAGE="dustynv/llama_cpp:${JP_TAG}"
 
 # ---- argparse (deliberately minimal) ----
 HF_REPO=""
@@ -54,7 +54,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ -z "$MODELS_DIR" ] || [ -z "$GGUF_FILE" ]; then
+if [ -z "$GGUF_FILE" ]; then
   echo "Usage: $0 --hf <huggingface-repo> --gguf <file.gguf> [--prompt ...] [--server] [--port N]"
   exit 2
 fi
