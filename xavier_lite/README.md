@@ -355,6 +355,20 @@ token_id (as string) to logprob.
 }
 ```
 
+### Best of (`best_of` — server-side reranking)
+
+`best_of` on `/v1/completions` generates `best_of` completions
+server-side and returns the top `n` ranked by total log probability.
+Tokens are drawn with the same sampling parameters; the server tracks
+each generated token's logprob and picks the completions with the
+highest sum. Validation: `best_of < n` returns 400; `best_of==n`
+behaves like `n` alone (no reranking); `best_of > n` returns the
+top `n` completions.
+
+```json
+{"prompt": "hi", "n": 1, "best_of": 3, "max_tokens": 20}
+```
+
 ### User identifier (tracking)
 
 `user` is a free-form string on both endpoints for client-side

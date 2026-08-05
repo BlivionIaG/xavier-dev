@@ -29,6 +29,11 @@ this project follows [Semantic Versioning](https://semver.org/).
   disables; `logprobs: 1`..5 returns 1..5 most likely tokens per step.
   Response includes `choice.logprobs.top_logprobs` as a list of dicts
   mapping token_id (as string) to logprob.
+- `best_of` parameter on `/v1/completions` (OpenAI API). Generates
+  `best_of` completions server-side and returns the top `n` (where
+  `n <= best_of`) ranked by total log probability. Validation:
+  `best_of < n` returns 400. Total logprob is computed as the sum of
+  the chosen token's logprobs across all generated tokens.
 - `echo` parameter on `/v1/completions` (OpenAI API). When `true`, the
   decoded prompt is prepended to each choice's `text`. Defaults to
   `false` (prompt not included in output).
@@ -61,6 +66,8 @@ this project follows [Semantic Versioning](https://semver.org/).
   batched_sample_with_logprobs (enabled + disabled).
 - 2 new server tests: logprobs in response (top_logprobs per token),
   logprobs default omits the field.
+- 2 new server tests: `best_of` accepted (returns n choices),
+  `best_of < n` returns 400.
 - `xavier_lite/Makefile` with `test`, `lint`, `format`, `run`, `bench`,
   `profile-memory`, `clean` targets.
 - `xavier_lite/CHANGELOG.md` (this file).
