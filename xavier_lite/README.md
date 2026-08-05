@@ -309,6 +309,16 @@ default to 0.0 (disabled). Positive values suppress repetition.
 {"prompt": "hi", "presence_penalty": 0.5, "frequency_penalty": 0.5, "max_tokens": 20}
 ```
 
+### Logit bias
+
+`logit_bias` maps `token_id -> additive bias` added to the matching
+logit before sampling. Range -100 to 100; -100 effectively bans the
+token, 100 forces it. Keys are strings (JSON object key convention).
+
+```json
+{"prompt": "hi", "logit_bias": {"99": -100, "100": 50}, "max_tokens": 20}
+```
+
 ### CORS
 
 `config.server.cors_origins` (default `["*"]`) controls which origins

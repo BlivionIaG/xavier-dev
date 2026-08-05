@@ -19,6 +19,11 @@ this project follows [Semantic Versioning](https://semver.org/).
   subtracts `presence_penalty` from logits of any token that has
   appeared at least once, and `frequency_penalty * count` from logits
   of repeated tokens. Per-slot in `batched_sample`. Range -2.0 to 2.0.
+- `logit_bias` parameter (OpenAI API). Maps `token_id -> additive bias`
+  added to the matching logit before sampling. Range -100 to 100 (-100
+  effectively bans the token, 100 forces it). Per-slot in `batched_sample`.
+  Request model uses string keys (JSON convention); helper converts to
+  int keys at the API boundary.
 - CORS middleware (configurable via `config.server.cors_origins`,
   default `["*"]`). Browser clients can call the API without a proxy.
 - Optional Bearer-token auth on `/v1/*` endpoints (configurable via
@@ -31,8 +36,12 @@ this project follows [Semantic Versioning](https://semver.org/).
   frequency, combined, no-op cases, immutability, out-of-range),
   5 for seed reproducibility (same seed, different seeds, global RNG,
   consecutive calls, batched), 1 for per-slot penalties.
+- 6 new sampling tests for `logit_bias`: ban token, force token, no-op
+  when empty/None, out-of-range IDs silently skipped, per-slot bias.
 - 2 new server tests: `/v1/completions` and `/v1/chat/completions`
   accept `seed`, `presence_penalty`, `frequency_penalty`.
+- 2 new server tests: `/v1/completions` and `/v1/chat/completions`
+  accept `logit_bias` (string keys per OpenAI JSON convention).
 - `xavier_lite/Makefile` with `test`, `lint`, `format`, `run`, `bench`,
   `profile-memory`, `clean` targets.
 - `xavier_lite/CHANGELOG.md` (this file).
