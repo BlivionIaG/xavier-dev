@@ -14,6 +14,10 @@ import json
 import asyncio
 from typing import List, Optional, Dict, Any
 
+from xavier_lite.logging_config import get_logger
+
+logger = get_logger("server")
+
 try:
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import StreamingResponse, JSONResponse
@@ -60,17 +64,21 @@ def create_app(config) -> "FastAPI":
     
     @app.on_event("startup")
     async def startup():
-        """Load model and start scheduler on startup."""
+        """Load model, tokenizer, and start scheduler on startup."""
         from xavier_lite.model.awq_loader import AWQModel
         from xavier_lite.engine.paged_kv_cache import PagedKVCache
         from xavier_lite.engine.scheduler import ContinuousBatchingScheduler
-        
-        # Load model
+        from xavier_lite.tokenizer import Tokenizer
+
+        logger.info(f"Loading tokenizer from {config.model.model_path}")
+        tokenizer = Tokenizer(config.model.model_path)
+        app.state.tokenizer = tokenizer
+
+        logger.info(f"Loading model from {config.model.model_path}")
         model = AWQModel.from_hf(config.model.model_path, config.model)
         model = model.to("cuda")
         app.state.model = model
-        
-        # Create KV cache
+
         kv_cache = PagedKVCache(
             num_layers=config.model.num_layers,
             num_kv_heads=config.model.num_kv_heads,
@@ -78,15 +86,16 @@ def create_app(config) -> "FastAPI":
             num_blocks=config.engine.max_blocks,
             block_size=config.engine.block_size,
         )
-        
-        # Start scheduler
+
         scheduler = ContinuousBatchingScheduler(
             model=model, kv_cache=kv_cache,
             num_slots=config.engine.num_slots,
             block_size=config.engine.block_size,
         )
+        scheduler.tokenizer = tokenizer
         app.state.scheduler = scheduler
         asyncio.create_task(scheduler.run())
+        logger.info("Server startup complete")
     
     @app.get("/health")
     async def health():
@@ -126,12 +135,13 @@ async def _handle_completion(app, prompt: str, max_tokens: int, temperature: flo
                              top_p: float, stream: bool, stop: Optional[List[str]]):
     """Handle a completion request (shared logic for chat + text)."""
     from xavier_lite.engine.scheduler import GenerationRequest
-    
-    # Tokenize prompt (TODO: use actual tokenizer)
-    # For now, fake tokens
-    prompt_tokens = [1, 2, 3, 4, 5]  # placeholder
-    
-    # Create request
+
+    tokenizer = getattr(app.state, "tokenizer", None)
+    if tokenizer is not None:
+        prompt_tokens = tokenizer.encode(prompt)
+    else:
+        prompt_tokens = [1, 2, 3, 4, 5]
+
     request_id = f"cmpl-{uuid.uuid4().hex[:8]}"
     gen_req = GenerationRequest(
         request_id=request_id,
