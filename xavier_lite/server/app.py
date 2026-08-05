@@ -54,6 +54,9 @@ class ChatCompletionRequest(BaseModel):
     stream: Optional[bool] = False
     stop: Optional[List[str]] = None
     n: Optional[int] = 1
+    seed: Optional[int] = None
+    presence_penalty: Optional[float] = 0.0
+    frequency_penalty: Optional[float] = 0.0
 
 
 class CompletionRequest(BaseModel):
@@ -65,6 +68,9 @@ class CompletionRequest(BaseModel):
     stream: Optional[bool] = False
     stop: Optional[List[str]] = None
     n: Optional[int] = 1
+    seed: Optional[int] = None
+    presence_penalty: Optional[float] = 0.0
+    frequency_penalty: Optional[float] = 0.0
 
 
 def _init_engine(app: "FastAPI", config) -> None:
@@ -225,6 +231,9 @@ def create_app(config) -> "FastAPI":
             req.stream,
             req.stop,
             req.n,
+            req.seed,
+            req.presence_penalty,
+            req.frequency_penalty,
         )
 
     @app.post("/v1/completions", dependencies=[Depends(verify_api_key)])
@@ -243,6 +252,9 @@ def create_app(config) -> "FastAPI":
             req.stream,
             req.stop,
             req.n,
+            req.seed,
+            req.presence_penalty,
+            req.frequency_penalty,
         )
 
     return app
@@ -257,6 +269,9 @@ async def _generate_one_completion(
     stop: Optional[List[str]],
     tokenizer,
     gen_id_prefix: str,
+    seed: Optional[int] = None,
+    presence_penalty: float = 0.0,
+    frequency_penalty: float = 0.0,
 ):
     """Generate one completion; returns (text, finish_reason, num_tokens)."""
     from xavier_lite.engine.scheduler import GenerationRequest
@@ -267,6 +282,9 @@ async def _generate_one_completion(
         max_new_tokens=max_tokens or 2048,
         temperature=temperature or 0.7,
         top_p=top_p or 0.9,
+        seed=seed,
+        presence_penalty=presence_penalty,
+        frequency_penalty=frequency_penalty,
     )
     generated: List[int] = []
     event = asyncio.Event()
@@ -307,6 +325,9 @@ async def _handle_completion(
     stream: bool,
     stop: Optional[List[str]],
     n: int = 1,
+    seed: Optional[int] = None,
+    presence_penalty: float = 0.0,
+    frequency_penalty: float = 0.0,
 ):
     """Handle a completion request (shared logic for chat + text).
 
@@ -316,6 +337,11 @@ async def _handle_completion(
         n: Number of independent completions to generate (default 1).
             All n completions run in parallel via asyncio.gather if the
             scheduler has enough slots. n=1 with stream=true only.
+        seed: Random seed for reproducibility. Each completion in the n
+            group gets a distinct seed (seed, seed+1, ...) so they diverge
+            even with the same seed.
+        presence_penalty: OpenAI-style presence penalty (-2.0 to 2.0).
+        frequency_penalty: OpenAI-style frequency penalty (-2.0 to 2.0).
     """
     from xavier_lite.engine.scheduler import GenerationRequest
 
@@ -340,6 +366,9 @@ async def _handle_completion(
             max_new_tokens=max_tokens or 2048,
             temperature=temperature or 0.7,
             top_p=top_p or 0.9,
+            seed=seed,
+            presence_penalty=presence_penalty,
+            frequency_penalty=frequency_penalty,
         )
         return StreamingResponse(_stream_response(app, gen_req), media_type="text/event-stream")
 
@@ -347,9 +376,19 @@ async def _handle_completion(
     results = await asyncio.gather(
         *[
             _generate_one_completion(
-                app, prompt_tokens, max_tokens, temperature, top_p, stop, tokenizer, request_id
+                app,
+                prompt_tokens,
+                max_tokens,
+                temperature,
+                top_p,
+                stop,
+                tokenizer,
+                request_id,
+                seed=(seed + i) if seed is not None else None,
+                presence_penalty=presence_penalty,
+                frequency_penalty=frequency_penalty,
             )
-            for _ in range(n)
+            for i in range(n)
         ]
     )
 

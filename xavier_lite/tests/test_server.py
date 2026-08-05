@@ -761,5 +761,69 @@ class TestServerAPIAuth:
                 assert client.get("/metrics").status_code == 200
 
 
+class TestServerSamplingParams:
+    """seed, presence_penalty, frequency_penalty are accepted by the API."""
+
+    def test_completion_accepts_seed_and_penalties(self):
+        """POST /v1/completions with seed + presence/frequency penalties returns 200."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hi",
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "seed": 42,
+                        "presence_penalty": 0.5,
+                        "frequency_penalty": 0.5,
+                    },
+                )
+                assert r.status_code == 200
+                body = r.json()
+                assert body["choices"][0]["text"] is not None
+
+    def test_chat_completion_accepts_seed_and_penalties(self):
+        """POST /v1/chat/completions with seed + presence/frequency penalties returns 200."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/chat/completions",
+                    json={
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "seed": 42,
+                        "presence_penalty": 0.5,
+                        "frequency_penalty": 0.5,
+                    },
+                )
+                assert r.status_code == 200
+                body = r.json()
+                assert body["choices"][0]["text"] is not None
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
