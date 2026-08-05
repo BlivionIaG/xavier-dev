@@ -5,6 +5,7 @@ Endpoints:
     POST /v1/completions        - Text completions
     GET  /v1/models             - List available models
     GET  /health                - Health check
+    GET  /metrics               - Prometheus-format metrics
 """
 
 import os
@@ -14,12 +15,14 @@ import json
 import asyncio
 from typing import List, Optional, Dict, Any
 
+from xavier_lite.metrics import InferenceMetrics, render_prometheus
 from xavier_lite.logging_config import get_logger
 
 logger = get_logger("server")
+_metrics = InferenceMetrics()
 
 try:
-    from fastapi import FastAPI, HTTPException, Request
+    from fastapi import FastAPI, HTTPException, Request, Response
     from fastapi.responses import StreamingResponse, JSONResponse
     from pydantic import BaseModel, Field
     HAS_FASTAPI = True
@@ -100,7 +103,12 @@ def create_app(config) -> "FastAPI":
     @app.get("/health")
     async def health():
         return {"status": "ok"}
-    
+
+    @app.get("/metrics")
+    async def metrics():
+        """Prometheus-format metrics for scraping."""
+        return Response(content=render_prometheus(_metrics.snapshot()), media_type="text/plain")
+
     @app.get("/v1/models")
     async def list_models():
         return {
@@ -157,18 +165,25 @@ async def _handle_completion(app, prompt: str, max_tokens: int, temperature: flo
             media_type="text/event-stream"
         )
     else:
-        # Non-streaming: wait for completion
         generated = []
         event = asyncio.Event()
+        start = time.perf_counter()
         async def on_token(token_id):
             generated.append(token_id)
             if len(generated) >= gen_req.max_new_tokens:
                 event.set()
         gen_req.on_token = on_token
-        
+
         app.state.scheduler.submit(gen_req)
         await event.wait()
-        
+
+        duration_s = time.perf_counter() - start
+        _metrics.record_request(
+            prompt_tokens=len(prompt_tokens),
+            generated_tokens=len(generated),
+            duration_s=duration_s,
+        )
+
         return JSONResponse({
             "id": request_id,
             "object": "text_completion",
