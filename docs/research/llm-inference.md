@@ -204,13 +204,18 @@ NVIDIA's replacement for Jetson is **TensorRT Edge-LLM** — supports **Orin and
 ## 9. Container images that work on JetPack 5 / Xavier AGX
 
 ```
-dustynv/llama_cpp:0.3.7-r35.4.1-cu126      # primary
+dustynv/llama_cpp:r35.4.1                 # primary (CUDA 12.6 baked in)
 dustynv/ollama:r35.4.1                     # UX wrapper
 dustynv/mlc:0.19.0-r36.4.0                 # older MLC, but matches JP5
 dustynv/exllama:v2-r36.2.0                 # EXL2; cross-check JP5 tag matches
-dustynv/l4t-pytorch:r35.4.1-cp38          # raw PyTorch base
+dustynv/l4t-pytorch:r35.4.1-cp38           # raw PyTorch base
 dustynv/jupyterlab:r35.4.1                 # dev environment
 ```
+
+> **Tag format caveat (verified 2026-08-05 against hub.docker.com):** R35 tags
+> are bare (`r<l4t>`); the `<llama_cpp_ver>-r<l4t>-cu<cuda>-<os>` format used
+> for R36 (e.g. `0.3.7-r36.4.0-cu128-24.04`) is **not** applied retroactively to
+> R35. Pinning `r35.4.1-cu126` or `0.3.7-r35.4.1-cu126` returns 404.
 
 Source: [dusty-nv/jetson-containers](https://github.com/dusty-nv/jetson-containers).
 

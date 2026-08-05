@@ -36,6 +36,9 @@
     mode: "0644"
   notify: restart docker
 
+- name: flush handlers — restart docker to pick up nvidia runtime
+  ansible.builtin.meta: flush_handlers
+
 - name: verify docker daemon uses nvidia runtime
   ansible.builtin.command: docker info
   register: docker_info

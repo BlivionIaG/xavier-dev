@@ -27,6 +27,6 @@ jetpack_tag: "r35.4.1"
 # Where LLM models live on the Jetson (presumed NVMe mount).
 llm_models_dir: "/mnt/llm-models"
 # If unset, defaults fill in below.
-llm_image_llama_cpp: "dustynv/llama_cpp:{{ jetpack_tag }}-cu126"
+llm_image_llama_cpp: "dustynv/llama_cpp:{{ jetpack_tag }}"
 llm_image_ollama: "dustynv/ollama:{{ jetpack_tag }}"
 llm_install_ollama: false

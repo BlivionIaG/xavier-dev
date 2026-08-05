@@ -37,11 +37,11 @@
   delay: 10
   register: pull_ollama
 
-- name: smoke test — confirm GPU visible in container
+- name: smoke test — confirm nvidia runtime + llama.cpp binary
   ansible.builtin.command: >-
     docker run --runtime nvidia --rm
     {{ llm_image_llama_cpp }}
-    bash -lc 'nvidia-smi --query-gpu=compute_cap --format=csv,noheader'
+    bash -lc 'ls /dev/nvhost-as-gpu >/dev/null 2>&1 && echo "gpu-device-ok" && llama-cli --help 2>&1 | head -1'
   register: smoke
   changed_when: false
   failed_when: false
