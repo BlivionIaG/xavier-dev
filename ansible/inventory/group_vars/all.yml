@@ -30,3 +30,28 @@ llm_models_dir: "/mnt/llm-models"
 llm_image_llama_cpp: "dustynv/llama_cpp:{{ jetpack_tag }}"
 llm_image_ollama: "dustynv/ollama:{{ jetpack_tag }}"
 llm_install_ollama: false
+
+# --- Default model (Gemma 4 12B QAT Q4_0; verified 2026-08-05) ---
+# ~7 GB main + ~175 MB mmproj = ~7.2 GB total. Fits 32 GB shared memory.
+llm_default_hf_repo: "google/gemma-4-12B-it-qat-q4_0-gguf"
+llm_default_gguf: "gemma-4-12b-it-qat-q4_0.gguf"
+llm_default_mmproj: "mmproj-gemma-4-12b-it-qat-q4_0.gguf"
+
+# --- llama.cpp inference defaults for sm_72 / Volta ---
+# Research synthesis: docs/research/llm-params-xavier.md (2026-08-05).
+llm_ngl: 99
+llm_threads: 8
+llm_threads_batch: 8
+llm_batch_size: 512
+llm_ubatch_size: 512
+llm_ctx_size: 4096
+llm_flash_attn: true           # Volta FA via PR #17505 (Dec 2025)
+llm_cache_type_k: "q4_0"       # q8_0 is 2x VRAM for marginal quality
+llm_cache_type_v: "q4_0"
+llm_mlock: true
+llm_split_mode: "none"
+llm_parallel: 1
+
+# --- llama-server specific (OpenAI-compatible mode) ---
+llm_cont_batching: true
+llm_cache_prompt: true

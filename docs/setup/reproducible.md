@@ -16,21 +16,23 @@
 
 ## 0.5 Board state
 
-The board is currently **mid-upgrade** from JetPack 4.3 (Ubuntu 18.04) to
-JetPack 5.1.7 (Ubuntu 20.04). The kernel and L4T user-space are still 32.3.1
-while Ubuntu userland is 20.04. Do **not** change `nvpmodel`, `jetson_clocks`,
-install packages, or replace configs until the kernel is 5.10 and the L4T
-packages are 35.6.5. Verify with:
+**Flashed and running.** As of 2026-08-05 the board is on JetPack 5.1.7
+(L4T R35.6.5, kernel 5.10.216-tegra, Ubuntu 20.04.6) with the rootfs on
+`/dev/nvme0n1p1` and 458 GB free (resized from the 28 GB flash default
+via `scripts/post-install/grow_rootfs.sh`). LLM stack installed:
+Docker + nvidia runtime + `dustynv/llama_cpp:r35.4.1` pulled, `/mnt/llm-models/`
+exists, smoke test passes (`/dev/nvhost-as-gpu` visible in container,
+`llama-cli` works).
 
-```bash
-./scripts/probe/probe.sh docs/research/state-snapshots/before-next-mutation.txt
-cat docs/research/state-snapshots/before-next-mutation.txt | grep -E 'kernel|Linux|JetPack|nvpmodel|MODE'
-```
+User choices in effect:
+- `nvpmodel` stays at `MODE_15W` (baseline). Do not run `power.yml`.
+- NOPASSWD sudo is granted for `user` — ansible runs without `--ask-become-pass`.
+- `/usr/local/sbin/resize2fs.new` (e2fsprogs 1.47.3, built from source on
+  the Jetson) is kept for any future `FEATURE_C12`-class filesystem resize.
 
-Proceed only when:
-- Kernel: `5.10` (or newer 5.x)
-- `/etc/nvjetpack` reports `35.6.5`
-- `cat /etc/nvjetpack/sec` reports nothing about pending updates
+See `docs/research/state-snapshots/post-flash-jp517-20260805.txt` and
+`post-resize-nvme-app-20260805-064259Z.txt` for the before/after of the
+flash and resize.
 
 ---
 
@@ -79,13 +81,22 @@ Once the board is reachable via SSH:
 source ansible/.venv/bin/activate
 ansible-playbook ansible/playbooks/probe.yml
 
-# 3.2 Power mode + max clocks + swap + zram
+# 3.2 Grow the rootfs to fill the NVMe (28 GB → 458 GB)
+# The flash leaves a 28 GB ext4 on /dev/nvme0n1p1 even when the NVMe
+# is much bigger. The partition already spans the disk; only the
+# filesystem needs growing. The script builds e2fsprogs 1.47.3 from
+# source on the Jetson because focal's 1.45.5 can't read the
+# FEATURE_C12 flag the host's mkfs.ext4 set.
+./scripts/post-install/grow_rootfs.sh
+
+# 3.3 Power mode + max clocks + swap + zram
 # (Shell fallback)
 ./scripts/hacks/jetson-xavier-setup.sh
 # (Ansible — preferred, idempotent + dry-runnable)
+# SKIP if user wants to keep MODE_15W baseline.
 ansible-playbook ansible/playbooks/power.yml
 
-# 3.3 LLM stack bootstrap (Docker + jetson-containers + first llama.cpp run)
+# 3.4 LLM stack bootstrap (Docker + jetson-containers + first llama.cpp run)
 # (Shell fallback)
 ./scripts/post-install/bootstrap_llm.sh
 # (Ansible — preferred)
@@ -108,31 +119,69 @@ via `--check --diff`.
 
 ---
 
-## 4. Run a small model
+## 4. Download the default model
+
+The pinned default is **Gemma 4 12B QAT Q4_0** (~7 GB main + ~175 MB
+mmproj, fits the Xavier's 32 GB shared memory). One command downloads
+both files into `/mnt/llm-models/` idempotently:
 
 ```bash
-# Sanity check: 7B Q4_K_M, 2048 ctx
-./scripts/llm/run_llama_cpp.sh \
-  --hf TheBloke/Llama-2-7B-Chat-GGUF \
-  --gguf llama-2-7b-chat.Q4_K_M.gguf \
-  --ctx 2048 \
-  --prompt "Explain capacitance in 30 words."
+./scripts/llm/setup_default_model.sh
 ```
 
-A successful first run writes a `state-snapshots/first-llama-*.txt` and prints
-tok/s to stdout.
+Override per-run via env vars:
+
+```bash
+LLM_HF_REPO=other/repo LLM_GGUF=other.gguf ./scripts/llm/setup_default_model.sh
+```
+
+The defaults live in `ansible/inventory/group_vars/all.yml` under
+`llm_default_*`. See `docs/llm/gemma-4-12b.md` for the full model card
+(why QAT Q4_0, memory budget, multimodal notes).
+
+## 5. Run the model
+
+```bash
+# Text-only (uses defaults from group_vars: Gemma 4 12B, ctx=4096, 8 threads)
+./scripts/llm/run_llama_cpp.sh --prompt "Explain sm_72 vs sm_89 in 2 sentences."
+
+# Multimodal — describe an image
+./scripts/llm/run_llama_cpp.sh --image /path/to/photo.jpg \
+                                --prompt "What's in this image?"
+
+# Override model or parameters
+./scripts/llm/run_llama_cpp.sh --ctx 8192 --threads 8 --temp 0.3 \
+  --prompt "Write a haiku about Volta"
+
+# Benchmark prompt-eval + generation tok/s (5 reps, markdown table)
+./scripts/llm/bench.sh
+```
+
+A successful first run writes a `state-snapshots/first-llama-*.txt` and
+prints tok/s to stdout. `bench.sh` with no args uses the default model
+at ctx=4096 — compare runs across quantizations, context sizes, and
+power modes (MODE_15W vs MAXN).
 
 ---
 
-## 5. Promote to a service (optional)
+## 6. Promote to a service (optional)
 
 If you want the LLM listening on a port:
 
 ```bash
-# Option A: llama.cpp server mode
+# Option A: llama.cpp server mode (OpenAI-compatible API on port 8080)
 ./scripts/llm/run_llama_cpp.sh --server --port 8080
 
-# Option B: Ollama
+# From any client on the LAN:
+curl http://192.0.2.10:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "messages": [
+      {"role": "user", "content": "Explain sm_72 vs sm_89 in one sentence."}
+    ]
+  }'
+
+# Option B: Ollama (UX wrapper, different API)
 docker run --runtime nvidia --rm -d -p 11434:11434 \
   -v /mnt/llm-models:/models \
   dustynv/ollama:r35.4.1
@@ -186,15 +235,22 @@ This whole procedure is idempotent. Re-run any step:
 # Or:
 ansible-playbook ansible/playbooks/probe.yml
 
+# Grow rootfs to fill NVMe (no-op if already at full size; rebuilds
+# /usr/local/sbin/resize2fs.new only if missing)
+./scripts/post-install/grow_rootfs.sh
+
 # Re-apply power mode + clocks + swap (idempotent)
 ./scripts/hacks/jetson-xavier-setup.sh
 # Or:
 ansible-playbook ansible/playbooks/power.yml
 
-# Re-run bootstrap (idempotent — apt-get install and docker pull are safe)
+# Re-run LLM stack install (idempotent — apt-get install and docker pull are safe)
 ./scripts/post-install/bootstrap_llm.sh
 # Or:
 ansible-playbook ansible/playbooks/llm.yml
+
+# Download default model (no-op if files already in /mnt/llm-models)
+./scripts/llm/setup_default_model.sh
 
 # Dry-run: see what would change without applying
 ansible-playbook ansible/playbooks/site.yml --check --diff --tags power
