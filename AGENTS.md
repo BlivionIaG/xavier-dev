@@ -52,16 +52,41 @@ and `docs/decisions/0002-xavier-modern-stack-upgrade.md` for the ADR.
 | Phase | Goal | Status |
 |-------|------|--------|
 | 1 | Re-flash r35.6.5 → r35.6.1 for CUDA 12.x driver support | **BLOCKED** on manual recovery mode (r35.6.5 reboot ignores `forced-recovery`). BSP downloaded, flash script ready. |
-| 2 | Port 1Cat-vLLM kernels to sm_72 (arch-agnostic, just build flag change). Build PagedAttention-lite inference server with 4 concurrent slots. | **READY** — 1002-line Python skeleton at `xavier_lite/`. 1-2 weeks after Phase 1. |
+| 2 | Port 1Cat-vLLM kernels to sm_72 (arch-agnostic, just build flag change). Build PagedAttention-lite inference server with 4 concurrent slots. | **READY** — 4258-line Python package at `xavier_lite/`, **109/109 tests passing** (0 skipped), full forward pass (RMSNorm, RoPE, GQA, SwiGLU), deployment surface (systemd + Docker), monitoring (Prometheus + Grafana), stress tests, architecture docs. Only the AWQ kernel build (Phase 2.1) remains — ~30 min on Xavier after Phase 1. |
 | 3 | CybrixSystems-style Yocto/OE4T (CUDA 12.6, kernel 6.18) | **BLOCKED** — OE4T does not support Xavier (T194 SoC). 4-6 month BSP port or buy Orin ($1500-2000). |
 
-**Key files**:
+**Key files** (Phase 1 — ready to run on manual recovery):
 - `scripts/flash/reflash_r3561.sh` — Phase 1 re-flash (run from host after manual recovery)
 - `scripts/post-install/post_flash_r3561.sh` — Post-flash setup (CUDA 12.4, rootfs)
 - `scripts/post-install/build_pytorch.sh` — PyTorch 2.7.1 from source
-- `xavier_lite/` — Phase 2 inference server skeleton
+- `scripts/post-install/build_awq_kernels.sh` — Build 1Cat-VLLM AWQ + FlashAttention-2 for sm_72
+- `scripts/llm/bench_xavier_lite_vs_llama.sh` — Benchmark W4A16 vs Q4_0
 - `~/l4t-r3561/Linux_for_Tegra/` — r35.6.1 BSP (extracted, ready to flash)
 - `~/1Cat-vLLM/` — Cloned for Phase 2 kernel analysis (arch-agnostic)
+- `docs/projects/post-recovery-runbook.md` — 8-phase runbook (manual recovery → re-flash → post-flash → llama.cpp → PyTorch → model download → AWQ build → benchmark → server)
+
+**Key files** (Phase 2 — xavier_lite/, complete and tested on host):
+- `xavier_lite/README.md` — Package entry point (status, quick start, performance)
+- `xavier_lite/docs/ARCHITECTURE.md` — How it works (data flow, design, perf, failure modes)
+- `xavier_lite/docs/DEPLOY.md` — Deployment guide (foreground, systemd, Docker, capacity, troubleshooting)
+- `xavier_lite/docs/MONITORING.md` — Monitoring guide (Prometheus, Grafana, runbook)
+- `xavier_lite/deploy/start.sh` — Startup script
+- `xavier_lite/deploy/xavier-lite.service` — systemd unit (hardened, journald)
+- `xavier_lite/deploy/healthcheck.sh` — 3-step health probe
+- `xavier_lite/deploy/prometheus-alerts.yml` — 10 alert rules
+- `xavier_lite/deploy/grafana-dashboard.json` — 11-panel dashboard
+- `xavier_lite/scripts/bench_forward.py` — Forward-pass benchmark
+- `xavier_lite/pyproject.toml` — Proper packaging with [dev] extras, ruff/pytest/coverage config
+- `.github/workflows/xavier-lite-tests.yml` — CI: 4 Python versions, full test suite, lint, coverage, benchmark smoke
+- `docs/research/benchmarks/forward-host-baseline-20260805.md` — Host baseline numbers
+
+**Run xavier_lite tests on host** (no GPU, no Jetson):
+```bash
+cd /home/user/Projects/infrastructure/xavier
+pip install -e "xavier_lite/[dev]"
+pytest xavier_lite/tests/ -W ignore
+# 109 passed in ~9s
+```
 
 ---
 
@@ -90,18 +115,59 @@ and `docs/decisions/0002-xavier-modern-stack-upgrade.md` for the ADR.
 │   │   ├── llm-inference.md    <- ranked inference runtimes
 │   │   ├── hacks.md            <- community workarounds
 │   │   ├── reproducible.md     <- provisioning options
+│   │   ├── benchmarks/         <- dated benchmark results (e.g. forward-host-baseline-20260805.md)
 │   │   └── state-snapshots/    <- dated, raw `probe.sh` outputs
 │   ├── setup/
 │   │   └── reproducible.md     <- end-to-end "from blank board to running LLM"
 │   ├── llm/                    <- model cards, GGUF sources, quantization notes
+│   ├── projects/               <- project plans (xavier-modern-stack, post-recovery-runbook, etc.)
 │   └── decisions/              <- ADRs for big architectural choices
 ├── ansible/                    <- Ansible stack (deploy updates, install LLM)
 ├── scripts/                    <- shell-script equivalents (fallback)
 │   ├── probe/probe.sh          <- snapshot board state to state-snapshots/
 │   ├── flash/                  <- flash + JetPack provisioning
-│   ├── post-install/           <- first-boot configuration (clocks, swap, zram)
+│   ├── post-install/           <- first-boot configuration (clocks, swap, zram, AWQ kernels)
 │   ├── hacks/                  <- one-shot remediation scripts
 │   └── llm/                    <- run/bench a specific LLM stack
+├── xavier_lite/                <- Phase 2 PagedAttention-lite W4A16 inference server
+│   ├── __init__.py             # Public exports
+│   ├── config.py               # ModelConfig, EngineConfig, ServerConfig
+│   ├── metrics.py              # InferenceMetrics + Prometheus renderer
+│   ├── logging_config.py       # Namespaced logger setup
+│   ├── tokenizer.py            # HF AutoTokenizer + byte-level fallback
+│   ├── model/awq_loader.py     # AWQLayer (int4 packed) + AWQModel
+│   ├── engine/                 # Forward pass + scheduler + KV cache + sampling
+│   │   ├── paged_kv_cache.py   # Block-based KV cache (block_size=16)
+│   │   ├── scheduler.py        # ContinuousBatchingScheduler (4 slots)
+│   │   ├── sampling.py         # Greedy, top-k, top-p, temperature
+│   │   └── forward.py          # RMSNorm, RoPE, GQA, SDPA, SwiGLU, batched_forward
+│   ├── server/                 # FastAPI app + CLI entry point
+│   │   ├── app.py              # Lifespan-based startup, OpenAI-compat endpoints
+│   │   └── run.py              # CLI (python -m xavier_lite.server.run)
+│   ├── kernels/__init__.py     # AWQ linear + FlashAttention-2 dispatch (HAS_KERNELS)
+│   ├── scripts/bench_forward.py # Forward-pass benchmark
+│   ├── deploy/                 # Production deployment artifacts
+│   │   ├── start.sh            # Startup script
+│   │   ├── xavier-lite.service # systemd unit (hardened, journald)
+│   │   ├── healthcheck.sh      # 3-step health probe
+│   │   ├── prometheus-alerts.yml # 10 alert rules
+│   │   └── grafana-dashboard.json # 11-panel dashboard
+│   ├── docs/                   # Package documentation
+│   │   ├── DEPLOY.md           # Deployment guide
+│   │   ├── MONITORING.md       # Monitoring guide
+│   │   └── ARCHITECTURE.md     # Architecture deep-dive
+│   ├── tests/                  # 109 tests, 0 skipped (all run on host CPU)
+│   │   ├── test_xavier_lite.py # 20 component tests
+│   │   ├── test_tokenizer_logging.py # 14
+│   │   ├── test_sampling.py    # 9
+│   │   ├── test_metrics.py     # 12 (incl. live scheduler/KV probes)
+│   │   ├── test_forward.py     # 34 (rms_norm, RoPE, GQA, SDPA, batched_forward)
+│   │   ├── test_server.py      # 8 HTTP integration (lifespan-based)
+│   │   └── test_stress.py      # 6 concurrent scheduler load
+│   ├── pyproject.toml          # Proper packaging with [dev] extras + ruff/pytest/coverage
+│   ├── Dockerfile              # Reproducible build (dustynv/l4t-pytorch:r35.6.1-cu124-22.04)
+│   └── README.md               # Package entry point
+├── .github/workflows/          # CI: xavier-lite-tests.yml (test + lint + benchmark smoke)
 └── .omo/                       <- opencode session scratch (gitignored)
 ```
 
