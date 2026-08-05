@@ -56,12 +56,13 @@ def sample_token(
     presence_penalty: float = 0.0,
     frequency_penalty: float = 0.0,
     generated_tokens: Optional[List[int]] = None,
+    logit_bias: Optional[dict] = None,
 ) -> int:
     """Sample one token from a logits vector.
 
     Args:
         logits: [vocab_size] float tensor (raw logits, NOT softmaxed)
-        temperature: Sampling temperature. 0.0 or values <= 0 \u2192 greedy.
+        temperature: Sampling temperature. 0.0 or values <= 0 → greedy.
             1.0 = no change. Higher = more random.
         top_k: Keep only top-k tokens with highest probability.
             0 = no top-k filtering.
@@ -73,6 +74,10 @@ def sample_token(
         frequency_penalty: OpenAI-style frequency penalty (0.0 = disabled).
         generated_tokens: Tokens already generated in this sequence (for
             repetition penalty). None or empty list disables penalty.
+        logit_bias: dict mapping token_id -> bias value. Added to the
+            matching logit before sampling. OpenAI range -100 to 100;
+            -100 effectively bans the token, 100 effectively forces it.
+            None or empty dict disables.
 
     Returns:
         Sampled token ID (int).
@@ -84,6 +89,12 @@ def sample_token(
         logits = apply_repetition_penalty(
             logits, generated_tokens or [], presence_penalty, frequency_penalty
         )
+
+    if logit_bias:
+        for token_id, bias in logit_bias.items():
+            tid = int(token_id)
+            if 0 <= tid < logits.size(-1):
+                logits[tid] = logits[tid] + bias
 
     if greedy or temperature <= 0.0:
         return int(logits.argmax().item())
@@ -121,18 +132,20 @@ def batched_sample(
     presence_penalties: Optional[torch.Tensor] = None,
     frequency_penalties: Optional[torch.Tensor] = None,
     generated_tokens_per_slot: Optional[List[List[int]]] = None,
+    logit_biases_per_slot: Optional[List[Optional[dict]]] = None,
 ) -> torch.Tensor:
     """Sample one token per slot from a [batch, vocab] logits tensor.
 
     Args:
         logits: [batch, vocab_size] float tensor
-        temperatures: [batch] float \u2014 per-slot temperature
-        top_ks: [batch] long \u2014 per-slot top-k (0 = disabled)
-        top_ps: [batch] float \u2014 per-slot top-p (1.0 = disabled)
-        seeds: [batch] long \u2014 per-slot random seed (-1 = no seed)
-        presence_penalties: [batch] float \u2014 per-slot presence penalty (0.0 = disabled)
-        frequency_penalties: [batch] float \u2014 per-slot frequency penalty (0.0 = disabled)
+        temperatures: [batch] float — per-slot temperature
+        top_ks: [batch] long — per-slot top-k (0 = disabled)
+        top_ps: [batch] float — per-slot top-p (1.0 = disabled)
+        seeds: [batch] long — per-slot random seed (-1 = no seed)
+        presence_penalties: [batch] float — per-slot presence penalty (0.0 = disabled)
+        frequency_penalties: [batch] float — per-slot frequency penalty (0.0 = disabled)
         generated_tokens_per_slot: list of [batch] token-id lists, for repetition penalty
+        logit_biases_per_slot: list of [batch] dicts (token_id -> bias) or None
 
     Returns:
         [batch] long tensor of sampled token IDs
@@ -146,6 +159,7 @@ def batched_sample(
         pp = float(presence_penalties[i].item()) if presence_penalties is not None else 0.0
         fp = float(frequency_penalties[i].item()) if frequency_penalties is not None else 0.0
         gen_tokens = generated_tokens_per_slot[i] if generated_tokens_per_slot else None
+        lb = logit_biases_per_slot[i] if logit_biases_per_slot else None
         tokens[i] = sample_token(
             logits[i],
             temperature=float(temperatures[i].item()),
@@ -155,5 +169,6 @@ def batched_sample(
             presence_penalty=pp,
             frequency_penalty=fp,
             generated_tokens=gen_tokens,
+            logit_bias=lb,
         )
     return tokens

@@ -37,6 +37,7 @@ class GenerationRequest:
     seed: Optional[int] = None
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.0
+    logit_bias: Optional[Dict[int, float]] = None
 
 
 @dataclass
@@ -162,6 +163,7 @@ class ContinuousBatchingScheduler:
                 [s.request.frequency_penalty for s in active_slots], device=logits.device
             )
             generated_tokens_per_slot = [s.request.generated_tokens for s in active_slots]
+            logit_biases_per_slot = [s.request.logit_bias for s in active_slots]
             tokens = batched_sample(
                 logits,
                 temperatures,
@@ -171,6 +173,7 @@ class ContinuousBatchingScheduler:
                 presence_penalties=presence_penalties,
                 frequency_penalties=frequency_penalties,
                 generated_tokens_per_slot=generated_tokens_per_slot,
+                logit_biases_per_slot=logit_biases_per_slot,
             )
         except Exception:
             for slot in active_slots:

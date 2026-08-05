@@ -200,5 +200,55 @@ class TestSeedReproducibility:
         assert int(tokens[0].item()) == int(tokens[1].item())
 
 
+class TestLogitBias:
+    """OpenAI-style logit_bias: dict mapping token_id -> additive bias."""
+
+    def test_ban_token(self):
+        """A large negative bias should effectively ban the token (argmax moves)."""
+        logits = torch.tensor([1.0, 5.0, 2.0, 3.0])
+        token = sample_token(logits, temperature=0.0, logit_bias={1: -100.0})
+        assert token != 1
+
+    def test_force_token(self):
+        """A large positive bias should force the token (argmax shifts to it)."""
+        logits = torch.tensor([1.0, 5.0, 2.0, 3.0])
+        token = sample_token(logits, temperature=0.0, logit_bias={0: 100.0})
+        assert token == 0
+
+    def test_no_op_when_empty(self):
+        """Empty logit_bias dict is a no-op."""
+        logits = torch.tensor([1.0, 5.0, 2.0])
+        token = sample_token(logits, temperature=0.0, logit_bias={})
+        assert token == 1
+
+    def test_no_op_when_none(self):
+        """None logit_bias is a no-op."""
+        logits = torch.tensor([1.0, 5.0, 2.0])
+        token = sample_token(logits, temperature=0.0, logit_bias=None)
+        assert token == 1
+
+    def test_ignores_out_of_range_token_ids(self):
+        """Token IDs outside the vocab are silently skipped."""
+        logits = torch.tensor([1.0, 5.0, 2.0])
+        token = sample_token(logits, temperature=0.0, logit_bias={999: -100.0})
+        assert token == 1
+
+    def test_batched_per_slot_logit_bias(self):
+        """Per-slot logit_bias only affects that slot's logits."""
+        logits = torch.tensor([[1.0, 5.0, 2.0], [1.0, 5.0, 2.0]])
+        temps = torch.tensor([0.0, 0.0])
+        tops = torch.tensor([0, 0], dtype=torch.long)
+        ps = torch.tensor([1.0, 1.0])
+        tokens = batched_sample(
+            logits,
+            temps,
+            tops,
+            ps,
+            logit_biases_per_slot=[{1: -100.0}, None],
+        )
+        assert int(tokens[0].item()) != 1
+        assert int(tokens[1].item()) == 1
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v", "-W", "ignore"]))
