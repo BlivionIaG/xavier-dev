@@ -25,14 +25,14 @@ the **NVMe SSD** with UEFI bootloader on eMMC.
 | Rootfs | `/dev/nvme0n1p1` ext4 **458 GB** on **NVMe** (resized from 28 GB flash default; see `scripts/post-install/grow_rootfs.sh`) |
 | eMMC | bootloader + ESP only (no rootfs there) |
 | nvpmodel | MODE_15W (default; not changed — user kept defaults) |
-| Hostname | (user changed — check via `hostname`) |
+| Hostname | `xavier-board` (set by user post-flash) |
 | User | `user` (created via `l4t_create_default_user.sh`) |
 | Sudo | **NOPASSWD for user** (granted by user 2026-08-05 — ansible plays run without `--ask-become-pass`) |
 | SSH | key auth (host's `~/.ssh/<SSH_KEY>.pub` installed) + password fallback |
 | Python | 3.8.10 (Ubuntu 20.04 default) |
 | e2fsprogs | system `1.45.5` (focal); `/usr/local/sbin/resize2fs.new` is `1.47.3` built from source on Jetson for resize past `FEATURE_C12`-class feature flags (see `scripts/post-install/grow_rootfs.sh`) |
-| nvcc | not installed yet |
-| LLM stack | not installed yet — `ansible/playbooks/llm.yml` is the next step |
+| nvcc | **12.2.140** installed at `/usr/local/cuda-12.2/` (compiles sm_72, runtime blocked) |
+| LLM stack | llama.cpp installed at `/usr/local/bin/llama-{cli,bench,server}` (version 10285, commit `717dad5c8`). Gemma 4 12B QAT Q4_0 in HF cache. |
 
 **Mutations unblocked.** `ansible/playbooks/llm.yml` is safe to run.
 `ansible/playbooks/power.yml` is **deliberately skipped** — user wants the
@@ -42,6 +42,26 @@ and pip wheels (`jp/v51`) targeted at ADR-0001's end-state will match.
 See `docs/research/state-snapshots/post-flash-jp517-20260805.txt` for the
 pre-resize snapshot and `post-resize-nvme-app-20260805-064259Z.txt` for the
 post-resize snapshot.
+
+### 0.1 Modern Stack Upgrade Project (in progress)
+
+Three-phase plan to upgrade Xavier to modern CUDA/PyTorch for 1Cat-vLLM
+inference. See `docs/projects/xavier-modern-stack.md` for full roadmap
+and `docs/decisions/0002-xavier-modern-stack-upgrade.md` for the ADR.
+
+| Phase | Goal | Status |
+|-------|------|--------|
+| 1 | Re-flash r35.6.5 → r35.6.1 for CUDA 12.x driver support | **BLOCKED** on manual recovery mode (r35.6.5 reboot ignores `forced-recovery`). BSP downloaded, flash script ready. |
+| 2 | Port 1Cat-vLLM kernels to sm_72 (arch-agnostic, just build flag change). Build PagedAttention-lite inference server with 4 concurrent slots. | **READY** — 1002-line Python skeleton at `xavier_lite/`. 1-2 weeks after Phase 1. |
+| 3 | CybrixSystems-style Yocto/OE4T (CUDA 12.6, kernel 6.18) | **BLOCKED** — OE4T does not support Xavier (T194 SoC). 4-6 month BSP port or buy Orin ($1500-2000). |
+
+**Key files**:
+- `scripts/flash/reflash_r3561.sh` — Phase 1 re-flash (run from host after manual recovery)
+- `scripts/post-install/post_flash_r3561.sh` — Post-flash setup (CUDA 12.4, rootfs)
+- `scripts/post-install/build_pytorch.sh` — PyTorch 2.7.1 from source
+- `xavier_lite/` — Phase 2 inference server skeleton
+- `~/l4t-r3561/Linux_for_Tegra/` — r35.6.1 BSP (extracted, ready to flash)
+- `~/1Cat-vLLM/` — Cloned for Phase 2 kernel analysis (arch-agnostic)
 
 ---
 
