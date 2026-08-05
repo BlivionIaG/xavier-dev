@@ -29,7 +29,8 @@ logger = get_logger("server")
 _metrics = InferenceMetrics()
 
 try:
-    from fastapi import FastAPI, HTTPException, Request, Response
+    from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+    from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import StreamingResponse, JSONResponse
     from pydantic import BaseModel
 
@@ -109,6 +110,31 @@ def _init_engine(app: "FastAPI", config) -> None:
     logger.info(f"Engine initialized on {device}")
 
 
+def _make_api_key_dependency(config):
+    """Build a FastAPI dependency that enforces Bearer-token auth.
+
+    If config.server.api_key is None, auth is disabled (no-op).
+    Otherwise, the request must carry an "Authorization: Bearer <key>"
+    header matching the configured key. Matching OpenAI's API.
+    """
+    expected = config.server.api_key
+
+    async def verify_api_key(authorization: Optional[str] = Header(None)):
+        if expected is None:
+            return
+        if not authorization:
+            raise HTTPException(status_code=401, detail="Missing Authorization header")
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(
+                status_code=401, detail="Authorization header must start with 'Bearer '"
+            )
+        token = authorization[len("Bearer ") :].strip()
+        if token != expected:
+            raise HTTPException(status_code=401, detail="Invalid API key")
+
+    return verify_api_key
+
+
 def create_app(config) -> "FastAPI":
     """Create FastAPI app with the given config.
 
@@ -139,8 +165,16 @@ def create_app(config) -> "FastAPI":
             logger.info("Server shutdown complete")
 
     app = FastAPI(title="xavier_lite", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.server.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     app.state.config = config
+    verify_api_key = _make_api_key_dependency(config)
 
     @app.get("/health")
     async def health():
@@ -151,7 +185,7 @@ def create_app(config) -> "FastAPI":
         """Prometheus-format metrics for scraping."""
         return Response(content=render_prometheus(_metrics.snapshot()), media_type="text/plain")
 
-    @app.get("/v1/models")
+    @app.get("/v1/models", dependencies=[Depends(verify_api_key)])
     async def list_models():
         return {
             "object": "list",
@@ -165,7 +199,7 @@ def create_app(config) -> "FastAPI":
             ],
         }
 
-    @app.post("/v1/chat/completions")
+    @app.post("/v1/chat/completions", dependencies=[Depends(verify_api_key)])
     async def chat_completions(req: ChatCompletionRequest, request: Request):
         """OpenAI-compatible chat completions endpoint.
 
@@ -190,7 +224,7 @@ def create_app(config) -> "FastAPI":
             req.stop,
         )
 
-    @app.post("/v1/completions")
+    @app.post("/v1/completions", dependencies=[Depends(verify_api_key)])
     async def completions(req: CompletionRequest, request: Request):
         """OpenAI-compatible text completions endpoint."""
         tokenizer = getattr(app.state, "tokenizer", None)

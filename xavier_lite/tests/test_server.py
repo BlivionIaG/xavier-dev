@@ -469,5 +469,172 @@ class TestServerErrorHandling:
                 assert "not ready" in r.json()["detail"]
 
 
+class TestServerCORS:
+    """CORS headers from FastAPI's CORSMiddleware."""
+
+    def test_cors_headers_on_request(self):
+        """CORS middleware adds Access-Control-Allow-Origin to all responses."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.get("/v1/models", headers={"Origin": "http://example.com"})
+                assert r.status_code == 200
+                assert r.headers.get("access-control-allow-origin") == "http://example.com"
+
+    def test_cors_preflight_succeeds(self):
+        """OPTIONS preflight request returns 200 with CORS headers."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.options(
+                    "/v1/completions",
+                    headers={
+                        "Origin": "http://example.com",
+                        "Access-Control-Request-Method": "POST",
+                        "Access-Control-Request-Headers": "authorization,content-type",
+                    },
+                )
+                assert r.status_code == 200
+                assert "access-control-allow-origin" in r.headers
+                assert "POST" in r.headers.get("access-control-allow-methods", "")
+
+
+class TestServerAPIAuth:
+    """Optional Bearer-token auth on /v1/* endpoints (config.server.api_key)."""
+
+    def test_auth_disabled_by_default(self):
+        """Default config (api_key=None) accepts requests without Authorization header."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        assert config.server.api_key is None
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.get("/v1/models")
+                assert r.status_code == 200
+
+    def test_auth_required_when_api_key_set(self):
+        """With api_key configured, missing Authorization header → 401."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config(server={"api_key": "secret-key"})
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.get("/v1/models")
+                assert r.status_code == 401
+                assert "Missing Authorization" in r.json()["detail"]
+
+    def test_auth_rejects_invalid_key(self):
+        """With api_key configured, wrong Bearer token → 401."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config(server={"api_key": "secret-key"})
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.get("/v1/models", headers={"Authorization": "Bearer wrong-key"})
+                assert r.status_code == 401
+                assert "Invalid API key" in r.json()["detail"]
+
+    def test_auth_rejects_non_bearer_scheme(self):
+        """Authorization header must start with 'Bearer ' (OpenAI convention)."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config(server={"api_key": "secret-key"})
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.get("/v1/models", headers={"Authorization": "Basic secret-key"})
+                assert r.status_code == 401
+                assert "Bearer" in r.json()["detail"]
+
+    def test_auth_accepts_valid_key(self):
+        """With api_key configured, correct Bearer token → 200."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config(server={"api_key": "secret-key"})
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.get("/v1/models", headers={"Authorization": "Bearer secret-key"})
+                assert r.status_code == 200
+
+    def test_health_and_metrics_skip_auth(self):
+        """Health and metrics endpoints must remain open for monitoring tools."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config(server={"api_key": "secret-key"})
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+            patch("xavier_lite.server.app._init_engine"),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                assert client.get("/health").status_code == 200
+                assert client.get("/metrics").status_code == 200
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
