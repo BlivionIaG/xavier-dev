@@ -90,7 +90,7 @@ BATCH_SIZES = [1, 4]
 SEQ_LENS = [128, 512, 1024]
 
 print()
-        print(f"{'batch':>6} {'seq':>6} {'ms':>8} {'t/s':>8} {'method':>10}")
+print(f"{'batch':>6} {'seq':>6} {'ms':>8} {'t/s':>8} {'method':>10}")
 for bs in BATCH_SIZES:
     for seq in SEQ_LENS:
         x = torch.randn(bs, 128, dtype=torch.float16, device='cuda')
@@ -110,7 +110,7 @@ for bs in BATCH_SIZES:
         dt = (time.perf_counter() - t0) / reps * 1000
         tokens_per_sec = bs / (dt / 1000)
         method = 'kernel' if HAS_KERNELS else 'pytorch'
-        print(f'{bs:>6} {seq:>6} {dt:>8.2f} {tokens_per_sec:>8.1f} {method:>10}')
+        print(f"{bs:>6} {seq:>6} {dt:>8.2f} {tokens_per_sec:>8.1f} {method:>10}")
 " 2>&1 | tee -a "$RESULT_FILE"
 
 echo | tee -a "$RESULT_FILE"
