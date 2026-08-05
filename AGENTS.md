@@ -8,61 +8,49 @@
 
 ---
 
-## 0. Status — board is ready to flash
+## 0. Status — flashed to JetPack 5.1.7 (L4T R35.6.5)
 
-**The host has the L4T R35.6.5 BSP downloaded and SHA-256 verified** (see
-`~/l4t/Jetson_Linux_R35.6.5_aarch64.tbz2` and
-`~/l4t/tegra_linux_sample-root-filesystem_R35.6.5_aarch64.tbz2`). The flash
-is fully scripted in `scripts/flash/` and `docs/setup/flash-playbook.md`.
+**Board is flashed and running JP5.1.7.** The L4T R35.6.5 BSP has been downloaded,
+SHA-256 verified, extracted, and the board has been flashed end-to-end via
+`l4t_initrd_flash.sh` (with `BootOrderNvme.dtbo` overlay). The board boots from
+the **NVMe SSD** with UEFI bootloader on eMMC.
 
-**What's blocking the flash:** two physical steps that only the human can do:
+| Field | Value |
+|---|---|
+| OS | **Ubuntu 20.04.6 LTS** (focal) |
+| Kernel | **5.10.216-tegra** aarch64 |
+| L4T | **R35 (release), REVISION: 6.5** (`# R35 , REVISION: 6.5`) |
+| `/etc/nv_tegra_release` | `R35 (release), REVISION: 6.5, GCID: 46196569, BOARD: t186ref, EABI: aarch64, DATE: Wed Jul  1 09:42:50 UTC 2026` |
+| Boot chain | UEFI (eMMC bootloader) → kernel 5.10 from NVMe → rootfs on NVMe |
+| Rootfs | `/dev/nvme0n1p1` ext4 27.4 GB on **NVMe** |
+| eMMC | bootloader + ESP only (no rootfs there) |
+| nvpmodel | MODE_15W (default; not changed — user kept defaults) |
+| Hostname | (user changed — check via `hostname`) |
+| User | `user` (created via `l4t_create_default_user.sh`) |
+| SSH | key auth (host's `~/.ssh/<SSH_KEY>.pub` installed) + password fallback |
+| Python | 3.8.10 (Ubuntu 20.04 default) |
+| nvcc | not installed yet |
+| LLM stack | not installed yet — `ansible/playbooks/llm.yml` is the next step |
 
-1. Power off the Jetson, install an M.2 NVMe SSD (PCIe, not SATA).
-2. Put the board in USB recovery mode (hold recovery button, press reset).
+**Mutations unblocked.** `ansible/playbooks/power.yml` and `ansible/playbooks/llm.yml`
+are now safe to run. The container pulls (`dustynv/llama_cpp:r35.4.1-cu126`) and
+pip wheels (`jp/v51`) targeted at ADR-0001's end-state will now match.
 
-After those two steps, an agent can run `./scripts/flash/flash_xavier.sh --nvme`
-end-to-end. See `docs/setup/flash-playbook.md` for the full procedure.
-
-**The mutation-playbook pause rules still apply** (`ansible/playbooks/{power,llm}.yml`):
-do NOT run them until post-flash `verify_post_flash.sh` confirms
-kernel=5.10.x-tegra and L4T=35.6.5.
+See `docs/research/state-snapshots/post-flash-jp517-20260805.txt` for the full
+post-flash snapshot.
 
 ---
 
 ## 1. The board
 
 - **Hardware**: NVIDIA Jetson AGX (Volta, sm_72, 32 GB shared LPDDR4 in our SKU)
-- **Hostname**: `xavier-board`
-- **Device tree model**: `Jetson-AGX` (confirmed initial `probe.sh` snapshot)
+- **Hostname**: (set by user post-flash; check with `hostname`)
+- **Device tree model**: `Jetson-AGX`
 - **SSH access**: `ssh user@192.0.2.10`
   - The first repo agent that needs SSH access MUST first verify with:
     `ssh -o ConnectTimeout=4 -o BatchMode=yes user@192.0.2.10 true`
   - If SSH is unreachable, do **not** retry blindly; raise the issue.
-
-> ⚠️ **Board is in a non-standard hybrid state as of 2026-08-03 (after the user "finished the upgrade").**
-> Current state (`docs/research/state-snapshots/post-apt-upgrade-2026-08-03.txt`):
->
-> | Field | Value |
-> |---|---|
-> | OS (userland) | **Ubuntu 20.04.6 LTS** (focal) — apt-upgraded from 18.04 |
-> | Kernel | **4.9.140-tegra** — UNCHANGED; still JetPack 4.3 / L4T R32.3.1 |
-> | L4T packages | `nvidia-l4t-core 32.3.1`, `nvidia-l4t-kernel 4.9.140-tegra-32.3.1` (built for 18.04) |
-> | `/etc/nv_tegra_release` | `R32 (release), REVISION: 3.1, ... DATE: Mon Dec 16 21:38:34 UTC 2019` |
-> | nvpmodel | MODE_15W (kernel sysfs still functional) |
-> | nvcc | not installed |
-> | /usr/local/cuda | not present |
-> | RAM | 31.9 GB |
-> | Swap | 15.9 GB (zram only — no NVMe detected) |
-> | Storage | 28 GB eMMC (`/dev/mmcblk0p1`) only — no NVMe |
-> | Python | 3.8.10 |
->
-> **What changed vs. earlier today:** the userland went 18.04 → 20.04 (`do-release-upgrade`). The kernel, L4T kernel-mode driver packages, and NVIDIA userspace did NOT update — they are still the JetPack 4.3 R32.3.1 versions from December 2019.
->
-> **What this means for ADR-0001:** ADR-0001 expects kernel 5.10 + L4T R35.6.5 (JetPack 5.1.7). The current state has userland 20.04 + kernel + L4T still on 4.3. That target has not been reached.
->
-> **To land at ADR-0001's target requires a board re-flash** via `l4t_initrd_flash.sh` from L4T R35.6.5 tarballs. **This cannot be done over SSH** — it requires the board in USB recovery mode (recovery button + reset, USB-C cable to a Linux host). The Ansible control machine can drive the host side, but the physical recovery-mode step must be done by a human.
->
-> **Mutations still paused.** Don't run `power.yml` or `llm.yml`. The container pulls (`dustynv/llama_cpp:r35.4.1-cu126`) and pip wheels (`jp/v51`) targeted at ADR-0001's end-state will mismatch the actual installed L4T 32.3.1. Read-only `probe.yml` is fine.
+  - <REDACTED_PASSWORD> / `user` (user changed post-flash)
 
 ---
 
@@ -163,7 +151,8 @@ ssh -t user@192.0.2.10 tegrastats
 | "Which LLM runtime actually works on Volta?" | `docs/research/llm-inference.md` |
 | "How do I enable NVMe swap / root on NVMe?" | `docs/research/hacks.md` + `scripts/hacks/` |
 | "Why did we pick JetPack X over Y?" | `docs/decisions/` |
-| "What did the board look like on 2026-08-03?" | `docs/research/state-snapshots/` |
+| "What did the board look like on 2026-08-03 (pre-flash)?" | `docs/research/state-snapshots/post-apt-upgrade-2026-08-03.txt` |
+| "What did the board look like on 2026-08-05 (post-flash)?" | `docs/research/state-snapshots/post-flash-jp517-20260805.txt` |
 | "How do I bring up a fresh board?" | `docs/setup/reproducible.md` |
 
 ---
@@ -183,8 +172,9 @@ ssh -t user@192.0.2.10 tegrastats
 - **`/home/user/Projects/infrastructure/xavier/ansible/`** — added 2026-08-03.
   Mutual: the Ansible stack is the canonical way to deploy changes (declarative,
   idempotent, dry-runnable). The shell scripts in `scripts/` remain as a fallback
-  for one-off actions. **Do NOT run any mutating playbook (`power.yml`,
-  `llm.yml`) until the JetPack 5.1.7 BSP flash lands.** Kernel + L4T must
-  be at 5.10 / 35.6.5 first; otherwise the `dustynv/llama_cpp:r35.4.1-cu126`
-  container, `nvcc` from `cuda-toolkit-11.8`, and pip wheels from the
-  `jp/v51` index all mismatch. Only `probe.yml` is safe — it's read-only.
+  for one-off actions. As of 2026-08-05 the board has been flashed to JP5.1.7
+  (kernel 5.10, L4T 35.6.5), so `power.yml` and `llm.yml` are now safe to run.
+  The `dustynv/llama_cpp:r35.4.1-cu126` container, `nvcc` from
+  `cuda-toolkit-11.8`, and pip wheels from the `jp/v51` index all match the
+  current installed L4T 35.6.5. Only `probe.yml` was safe to run before;
+  everything is safe now.
