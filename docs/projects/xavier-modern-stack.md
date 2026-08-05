@@ -67,16 +67,49 @@ available on the stock JetPack 5.1.7.
 - **Next step**: User must manually enter recovery mode, then run
   `scripts/flash/reflash_r3561.sh` from the host.
 
-### Phase 2: Port 1Cat-vLLM kernels to sm_72 + CUDA 12.2 (3-4 weeks)
+### Phase 2: Port 1Cat-vLLM kernels to sm_72 + CUDA 12.x (3-4 weeks)
 
-- Extract the valuable parts of 1Cat-vLLM: TurboMind SM70 AWQ kernels +
-  FlashAttention-2 V100 kernels.
-- Adapt for sm_72 (same Volta family, INT8 addition) + CUDA 12.2.
-- Build a minimal PagedAttention-lite inference server in Python:
-  - AWQ model loader (HF safetensors → AWQ format)
-  - Continuous batching with ~4 concurrent slots
-  - OpenAI-compatible HTTP API (FastAPI + SSE)
-- **Result:** 2-3× llama.cpp throughput with W4A16 models and concurrency.
+**KEY FINDING (2026-08-05): The 1Cat-vLLM kernels are arch-agnostic.**
+
+After cloning and analyzing `https://github.com/1CatAI/1Cat-vLLM`:
+
+- **15 TurboMind SM70 AWQ kernel files** in `csrc/sm70_turbomind/`
+  (`awq_sm70_gemm.cu` is 8396 lines, uses `SM70_MMA_884` atom with
+  `mma.sync.aligned.m8n8k4.row.col.f32.f16.f16.f32` PTX)
+- **8 FlashAttention-2 V100 kernel files** in `flash-attention-v100/kernel/`
+  (uses `nvcuda::wmma` intrinsics)
+- **Arch dispatch in `arch.h`**: `Sm70: Arch<700, 750>` — sm_72 (720) IS
+  in the compatible range
+- **Arch macro in `common.h`**: `#if (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 700))`
+  → `TURBOMIND_ARCH_SM70 1`. When compiling with `-arch=sm_72`,
+  `__CUDA_ARCH__` = 720, which automatically enables the SM70 path.
+- **Build system**: `setup.py` uses
+  `-gencode arch=compute_70,code=sm_70`. Change to `compute_72,sm_72`.
+- **Root CMakeLists.txt**: `cuda_archs_loose_intersection(SM70_TURBOMIND_ARCHS "7.0" ...)`
+  and `cuda_archs_loose_intersection(MARLIN_SM70_ARCHS "7.0" ...)`.
+  Change "7.0" to "7.2" and the `TORCH_CUDA_ARCH_LIST` env var.
+
+**Result: Phase 2 is a build-flag change, not a source-code port.**
+
+The Volta WMMA PTX `mma.sync.aligned.m8n8k4.row.col.f32.f16.f16.f32`
+works on sm_70 (V100) AND sm_72 (Xavier) — both are Volta. The only
+features that won't work on sm_72 are the SM80+ optimizations (BF16,
+FP8, async copies) which are gated by `#if __CUDA_ARCH__ >= 800` and
+will simply be skipped.
+
+**Remaining Phase 2 work** (estimated 1-2 weeks, not 3-4):
+1. Build a minimal PagedAttention-lite inference server in Python:
+   - AWQ model loader (HF safetensors → AWQ format)
+   - Continuous batching with ~4 concurrent slots
+   - OpenAI-compatible HTTP API (FastAPI + SSE)
+2. Benchmark W4A16 vs llama.cpp Q4_0 on Xavier at MODE_15W
+3. Package as Docker image for reproducibility
+
+**NOT needed:**
+- No source code changes to 1Cat-vLLM kernels
+- No PTX/SASS rewriting
+- No custom WMMA implementations
+- No Volta-specific intrinsics work
 
 ### Phase 3: CybrixSystems-style Yocto/OE4T (2-3 months)
 
