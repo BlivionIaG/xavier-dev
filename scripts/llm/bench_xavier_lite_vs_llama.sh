@@ -90,7 +90,7 @@ BATCH_SIZES = [1, 4]
 SEQ_LENS = [128, 512, 1024]
 
 print()
-print(f'{'batch':>6} {'seq':>6} {'ms':>8} {'t/s':>8} {'method':>10}')
+        print(f"{'batch':>6} {'seq':>6} {'ms':>8} {'t/s':>8} {'method':>10}")
 for bs in BATCH_SIZES:
     for seq in SEQ_LENS:
         x = torch.randn(bs, 128, dtype=torch.float16, device='cuda')
