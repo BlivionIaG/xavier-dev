@@ -20,7 +20,7 @@ import json
 import asyncio
 import torch
 from contextlib import asynccontextmanager
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from xavier_lite.metrics import InferenceMetrics, render_prometheus
 from xavier_lite.logging_config import get_logger
@@ -57,6 +57,7 @@ class ChatCompletionRequest(BaseModel):
     seed: Optional[int] = None
     presence_penalty: Optional[float] = 0.0
     frequency_penalty: Optional[float] = 0.0
+    logit_bias: Optional[Dict[str, float]] = None
 
 
 class CompletionRequest(BaseModel):
@@ -71,6 +72,7 @@ class CompletionRequest(BaseModel):
     seed: Optional[int] = None
     presence_penalty: Optional[float] = 0.0
     frequency_penalty: Optional[float] = 0.0
+    logit_bias: Optional[Dict[str, float]] = None
 
 
 def _init_engine(app: "FastAPI", config) -> None:
@@ -141,6 +143,17 @@ def _make_api_key_dependency(config):
             raise HTTPException(status_code=401, detail="Invalid API key")
 
     return verify_api_key
+
+
+def _logit_bias_int(bias: Optional[Dict[str, float]]) -> Optional[Dict[int, float]]:
+    """Convert OpenAI-style logit_bias (string keys) to int keys.
+
+    OpenAI's JSON uses string keys (since JSON object keys are strings),
+    but the internal sampling API uses int keys.
+    """
+    if bias is None:
+        return None
+    return {int(k): float(v) for k, v in bias.items()}
 
 
 def create_app(config) -> "FastAPI":
@@ -234,6 +247,7 @@ def create_app(config) -> "FastAPI":
             req.seed,
             req.presence_penalty,
             req.frequency_penalty,
+            _logit_bias_int(req.logit_bias),
         )
 
     @app.post("/v1/completions", dependencies=[Depends(verify_api_key)])
@@ -255,6 +269,7 @@ def create_app(config) -> "FastAPI":
             req.seed,
             req.presence_penalty,
             req.frequency_penalty,
+            _logit_bias_int(req.logit_bias),
         )
 
     return app
@@ -272,6 +287,7 @@ async def _generate_one_completion(
     seed: Optional[int] = None,
     presence_penalty: float = 0.0,
     frequency_penalty: float = 0.0,
+    logit_bias: Optional[Dict[int, float]] = None,
 ):
     """Generate one completion; returns (text, finish_reason, num_tokens)."""
     from xavier_lite.engine.scheduler import GenerationRequest
@@ -285,6 +301,7 @@ async def _generate_one_completion(
         seed=seed,
         presence_penalty=presence_penalty,
         frequency_penalty=frequency_penalty,
+        logit_bias=logit_bias,
     )
     generated: List[int] = []
     event = asyncio.Event()
@@ -328,6 +345,7 @@ async def _handle_completion(
     seed: Optional[int] = None,
     presence_penalty: float = 0.0,
     frequency_penalty: float = 0.0,
+    logit_bias: Optional[Dict[int, float]] = None,
 ):
     """Handle a completion request (shared logic for chat + text).
 
@@ -342,6 +360,8 @@ async def _handle_completion(
             even with the same seed.
         presence_penalty: OpenAI-style presence penalty (-2.0 to 2.0).
         frequency_penalty: OpenAI-style frequency penalty (-2.0 to 2.0).
+        logit_bias: dict mapping token_id -> bias value. OpenAI-style
+            logit bias (-100 to 100; -100 bans, 100 forces).
     """
     from xavier_lite.engine.scheduler import GenerationRequest
 
@@ -369,6 +389,7 @@ async def _handle_completion(
             seed=seed,
             presence_penalty=presence_penalty,
             frequency_penalty=frequency_penalty,
+            logit_bias=logit_bias,
         )
         return StreamingResponse(_stream_response(app, gen_req), media_type="text/event-stream")
 
@@ -387,6 +408,7 @@ async def _handle_completion(
                 seed=(seed + i) if seed is not None else None,
                 presence_penalty=presence_penalty,
                 frequency_penalty=frequency_penalty,
+                logit_bias=logit_bias,
             )
             for i in range(n)
         ]

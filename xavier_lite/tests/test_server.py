@@ -824,6 +824,60 @@ class TestServerSamplingParams:
                 body = r.json()
                 assert body["choices"][0]["text"] is not None
 
+    def test_completion_accepts_logit_bias(self):
+        """POST /v1/completions with logit_bias (string keys per OpenAI) returns 200."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hi",
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "logit_bias": {"5": -100.0, "10": 50.0},
+                    },
+                )
+                assert r.status_code == 200
+                assert r.json()["choices"][0]["text"] is not None
+
+    def test_chat_completion_accepts_logit_bias(self):
+        """POST /v1/chat/completions with logit_bias returns 200."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/chat/completions",
+                    json={
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "logit_bias": {"5": -100.0},
+                    },
+                )
+                assert r.status_code == 200
+                assert r.json()["choices"][0]["text"] is not None
+
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
