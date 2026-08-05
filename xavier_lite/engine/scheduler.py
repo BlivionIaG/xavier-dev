@@ -170,11 +170,16 @@ class ContinuousBatchingScheduler:
                 self._finish_slot(slot)
 
     def _finish_slot(self, slot: Slot) -> None:
-        """Mark a slot as finished and free its KV cache."""
-        slot.state = SlotState.FINISHED
+        """Mark a slot as finished and free its KV cache.
+
+        Resets the slot to EMPTY so _assign_pending can immediately reuse
+        it for a queued request. The finished GenerationRequest stays in
+        self.active_requests for the client to read final state (generated
+        tokens, finish_reason).
+        """
         self.kv_cache.free_slot(slot.slot_id)
-        # Keep the request around for the client to read final state
-        # TODO: emit a "done" event
+        slot.state = SlotState.EMPTY
+        slot.request = None
 
     def stop(self) -> None:
         """Stop the scheduler loop."""
