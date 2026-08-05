@@ -1,6 +1,8 @@
 # Jetson AGX Xavier — Knowledge Base
 
-Reproducible notes and provisioning for `user@192.0.2.10`.
+Reproducible notes and provisioning for `user@192.0.2.10`, plus the
+Phase 2 inference server (`xavier_lite/`) built on top of the provisioned
+board.
 
 **Read [`AGENTS.md`](./AGENTS.md) first.** It points at every directory in this repo.
 
@@ -11,28 +13,91 @@ Reproducible notes and provisioning for `user@192.0.2.10`.
 - Architectural decisions: [`docs/decisions/`](./docs/decisions/)
 - Reproducible provisioning: [`docs/setup/reproducible.md`](./docs/setup/reproducible.md)
 - Scripts: [`scripts/`](./scripts/)
+- Modern stack upgrade plan: [`docs/projects/xavier-modern-stack.md`](./docs/projects/xavier-modern-stack.md)
+- **`xavier_lite/`** — W4A16 inference server (current focus, see below)
 
 ## Current state
 
-**⚠️ Hybrid state as of 2026-08-03.** Ubuntu 20.04 userland + JetPack 4.3 kernel — not a finished OS.
+**Flashed to JetPack 5.1.7 (L4T R35.6.5) on 2026-08-05.** Vanilla Ubuntu 20.04
++ L4T R35.6.5 + kernel 5.10.216-tegra. Rootfs on NVMe (458 GB). NOPASSWD
+sudo for `user`. nvcc 12.2.140 installed (runtime blocked by r525 driver,
+waiting for r35.6.1 re-flash). llama.cpp v10285 built from source,
+serving Gemma 4 12B QAT Q4_0 at ~6 tok/s decode (1 slot).
 
 | Field | Value |
 |---|---|
 | Board | NVIDIA Jetson AGX Xavier (Volta, sm_72, 32 GB) |
 | Hostname | `xavier-board` |
-| SSH | `user@192.0.2.10` |
-| OS userland | Ubuntu 20.04.6 LTS (apt-upgraded from 18.04) |
-| L4T / JetPack | 32.3.1 / 4.3 — **UNCHANGED**; userland ≠ kernel |
-| Kernel | `4.9.140-tegra` — UNCHANGED |
-| Power mode | `MODE_15W` |
-| nvcc | not installed |
-| Target end-state | JetPack 5.1.7 / L4T r35.6.5 (kernel 5.10) — **not yet reached** |
+| SSH | `user@192.0.2.10` (NOPASSWD sudo) |
+| OS userland | Ubuntu 20.04.6 LTS (focal) |
+| L4T / JetPack | **R35.6.5 / 5.1.7** (flashed 2026-08-05) |
+| Kernel | `5.10.216-tegra` |
+| Power mode | `MODE_15W` (baseline, user kept defaults) |
+| nvcc | 12.2.140 (compile-only; runtime needs r35.6.1 re-flash) |
+| llama.cpp | v10285 (commit `717dad5c8`), built for sm_72 |
+| xavier_lite | 4258 lines, 109/109 tests passing, ready for Phase 1 |
 
-See `docs/research/state-snapshots/post-apt-upgrade-2026-08-03.txt` for the full snapshot.
+See `docs/research/state-snapshots/post-resize-nvme-app-20260805-064259Z.txt`
+for the full post-flash snapshot.
+
+## Modern stack upgrade project
+
+Three-phase plan to get modern CUDA/PyTorch for 1Cat-vLLM inference. See
+[`docs/projects/xavier-modern-stack.md`](./docs/projects/xavier-modern-stack.md)
+for the full roadmap and
+[`docs/decisions/0002-xavier-modern-stack-upgrade.md`](./docs/decisions/0002-xavier-modern-stack-upgrade.md)
+for the ADR.
+
+| Phase | Goal | Status |
+|-------|------|--------|
+| 1 | Re-flash r35.6.5 → r35.6.1 for CUDA 12.x driver | **BLOCKED** on manual recovery mode. All scripts ready. |
+| 2 | Build `xavier_lite` W4A16 inference server | **READY** — 4258 lines, 109/109 tests. Only AWQ kernel build (Phase 2.1) remains. |
+| 3 | OE4T custom BSP for CUDA 12.6 | **BLOCKED** — OE4T does not support Xavier (T194 SoC). 4-6 months or buy Orin. |
+
+**Phase 1 unblock** is one physical action: hold the recovery button
+during power-on (2 s), then `bash scripts/flash/reflash_r3561.sh` from
+the host. Full runbook at
+[`docs/projects/post-recovery-runbook.md`](./docs/projects/post-recovery-runbook.md).
+
+## xavier_lite (Phase 2)
+
+PagedAttention-lite W4A16 inference server for Jetson AGX Xavier.
+Built on [1Cat-vLLM](https://github.com/1CatAI/1Cat-vLLM)'s arch-agnostic
+Volta kernels (TurboMind SM70 AWQ GEMM + FlashAttention-2 V100).
+
+**Targets**: 2-4× llama.cpp Q4_0 per-user throughput at 4-slot
+concurrent batching, with full OpenAI API compatibility, Prometheus
+monitoring, and systemd-deployable production surface.
+
+**Status**: 4258 lines, 109/109 tests passing, complete deployment
+surface. Only the AWQ kernel build remains — flag-only change
+(`compute_70 → compute_72`), ~30 minutes on Xavier after Phase 1.
+
+| Doc | What it covers |
+|---|---|
+| [`xavier_lite/README.md`](./xavier_lite/README.md) | Package entry point: status, quick start, performance |
+| [`xavier_lite/docs/ARCHITECTURE.md`](./xavier_lite/docs/ARCHITECTURE.md) | How it works: data flow, design, perf, failure modes |
+| [`xavier_lite/docs/DEPLOY.md`](./xavier_lite/docs/DEPLOY.md) | Deployment guide: foreground, systemd, Docker, capacity |
+| [`xavier_lite/docs/MONITORING.md`](./xavier_lite/docs/MONITORING.md) | Monitoring: Prometheus, Grafana, alert runbook |
+
+**Run the test suite on host** (no GPU needed):
+```bash
+cd /home/user/Projects/infrastructure/xavier
+pip install -e "xavier_lite/[dev]"
+pytest xavier_lite/tests/ -W ignore
+# 109 passed in ~9s
+```
 
 ## Why this repo exists
 
-The board is in a state of flux: stock JetPack 4.3 (Ubuntu 18.04 kernel) →
-hybrid 20.04 userland on 4.3 kernel (current) → JetPack 5.1.7 (Ubuntu 20.04
-+ kernel 5.10) → possibly Ubuntu 22.04. Each step has community hacks, dead-ends,
-and tradeoffs. This repo is the audit trail + the runnable reproduction.
+The board went through three upgrades tracked here:
+1. **Stock JetPack 4.3** (Ubuntu 18.04) → hybrid 20.04 userland on 4.3 kernel
+   (community workaround, documented in `docs/research/hacks.md`)
+2. **JetPack 5.1.7 / L4T R35.6.5** (Ubuntu 20.04 + kernel 5.10) — **current**,
+   flashed 2026-08-05
+3. **JetPack 5.1.5 / L4T R35.6.1** (CUDA 12.x driver) — Phase 1, blocked
+   on manual recovery
+
+Each jump has community hacks, dead-ends, and tradeoffs. This repo is
+the audit trail + the runnable reproduction + the `xavier_lite`
+inference server that runs on the result.
