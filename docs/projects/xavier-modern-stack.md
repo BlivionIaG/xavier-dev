@@ -56,15 +56,18 @@ available on the stock JetPack 5.1.7.
 - ✅ `BootOrderNvme.dtbo` overlay present in r35.6.1 BSP (no patch needed)
 - ✅ `flash_l4t_external.xml` identical between r35.6.1 and r35.6.5
 - ✅ Flash script ready: `scripts/flash/reflash_r3561.sh`
-- ❌ **Cannot enter recovery mode remotely on r35.6.5**:
-  - `reboot` is a symlink to `systemctl` (standard systemd, no `forced-recovery`)
+- ❌ **Cannot enter recovery mode remotely on r35.6.5** — all approaches
+  tried and failed:
+  - `sudo reboot --force forced-recovery` IGNORED (reboot is systemctl symlink)
+  - `reboot(LINUX_REBOOT_CMD_RESTART2, "forced-recovery")` syscall FAILED
+    (errno=0 but board rebooted normally)
+  - MAX77620 PMIC GPIO504 (GPIO0) set to output-low + reboot FAILED —
+    PMIC does not retain GPIO config across power cycles; kernel
+    auto-cleaned up GPIO after reboot (no stuck state)
+  - I2C read at MAX77620 address 0x3C on bus 0 FAILED ("Read failed");
+    BPMP bus 4 is busy (BPMP owns PMIC)
   - No `nvpower`, `tegrareset`, `nvbootctl` installed
-  - No sysfs entry for recovery mode
-  - `sudo reboot --force forced-recovery` was IGNORED — board rebooted
-    normally to r35.6.5 (not recovery mode)
-  - GPIO approach (set MAX77620 GPIO504 to output-low, reboot) FAILED —
-    PMIC does not retain GPIO config across power cycles, board booted
-    normally. Kernel auto-cleaned up GPIO after reboot (no stuck state).
+  - No `efibootmgr` recovery boot entry (UEFI has no recovery option)
 - **Blocker**: Only manual recovery works (recovery button + power button).
   This requires physical access to the board.
 - **Next step**: User must manually enter recovery mode, then run
