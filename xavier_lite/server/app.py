@@ -99,7 +99,9 @@ def _init_engine(app: "FastAPI", config) -> None:
     )
     scheduler.tokenizer = tokenizer
     app.state.scheduler = scheduler
+    app.state.kv_cache = kv_cache
     app.state.scheduler_task = asyncio.create_task(scheduler.run())
+    _metrics.attach(scheduler=scheduler, kv_cache=kv_cache)
     logger.info(f"Engine initialized on {device}")
 
 

@@ -9,6 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import pytest
 
 from xavier_lite.metrics import InferenceMetrics, _percentile, render_prometheus
+from xavier_lite.engine.paged_kv_cache import PagedKVCache
+from xavier_lite.engine.scheduler import (
+    ContinuousBatchingScheduler, Slot, SlotState, GenerationRequest,
+)
 
 
 class TestPercentile:
@@ -32,6 +36,12 @@ class TestPercentile:
         assert 98 <= p99 <= 100
 
 
+class _MockModel:
+    """Minimal model stub for scheduler.attach() in tests."""
+    class config:
+        vocab_size = 100
+
+
 class TestInferenceMetrics:
     """InferenceMetrics thread-safe collector."""
 
@@ -41,6 +51,11 @@ class TestInferenceMetrics:
         assert snap["total_requests"] == 0
         assert snap["total_tokens_generated"] == 0
         assert snap["uptime_s"] >= 0
+        assert snap["active_slots"] == 0
+        assert snap["kv_cache_blocks_used"] == 0
+        assert snap["kv_cache_blocks_total"] == 0
+        assert snap["kv_cache_usage_ratio"] == 0.0
+        assert snap["total_errors"] == 0
 
     def test_record_request(self):
         m = InferenceMetrics()
@@ -51,6 +66,14 @@ class TestInferenceMetrics:
         assert snap["total_prefill_tokens"] == 30
         assert snap["total_tokens_generated"] == 80
         assert snap["avg_request_duration_s"] == 1.75
+
+    def test_record_error(self):
+        m = InferenceMetrics()
+        m.record_error()
+        m.record_error()
+        m.record_error()
+        snap = m.snapshot()
+        assert snap["total_errors"] == 3
 
     def test_record_token_latency(self):
         m = InferenceMetrics()
@@ -88,6 +111,52 @@ class TestInferenceMetrics:
         assert snap["requests_per_min"] > 0
         assert snap["tokens_per_min"] > 0
 
+    def test_attach_scheduler_active_slots(self):
+        """attach(scheduler=...) populates active_slots in snapshot."""
+        cache = PagedKVCache(1, 1, 2, num_blocks=4, block_size=2, device="cpu")
+        sched = ContinuousBatchingScheduler(_MockModel(), cache, num_slots=4, block_size=2)
+        sched.slots[0].state = SlotState.PREFILL
+        sched.slots[2].state = SlotState.DECODE
+        m = InferenceMetrics()
+        m.attach(scheduler=sched)
+        snap = m.snapshot()
+        assert snap["active_slots"] == 2
+
+    def test_attach_kv_cache_usage(self):
+        """attach(kv_cache=...) populates kv_cache_* in snapshot."""
+        cache = PagedKVCache(
+            num_layers=1, num_kv_heads=8, head_dim=64,
+            num_blocks=64, block_size=16, device="cpu",
+        )
+        cache.allocate_slot(0)
+        for pos in range(20):
+            cache.append_token(0, 0, torch.zeros(8, 64), torch.zeros(8, 64))
+        m = InferenceMetrics()
+        m.attach(kv_cache=cache)
+        snap = m.snapshot()
+        assert snap["kv_cache_blocks_total"] == 64
+        assert snap["kv_cache_blocks_used"] == 2
+        assert abs(snap["kv_cache_usage_ratio"] - 0.03125) < 1e-2
+        assert snap["kv_cache_memory_mb"] > 0
+
+    def test_attach_handles_none(self):
+        """snapshot() works when nothing is attached (all probes return 0)."""
+        m = InferenceMetrics()
+        snap = m.snapshot()
+        assert snap["active_slots"] == 0
+        assert snap["kv_cache_blocks_used"] == 0
+
+    def test_attach_handles_exceptions(self):
+        """snapshot() is robust to broken scheduler/kv_cache refs."""
+        m = InferenceMetrics()
+        class Broken:
+            @property
+            def slots(self):
+                raise RuntimeError("simulated failure")
+        m.attach(scheduler=Broken())
+        snap = m.snapshot()
+        assert snap["active_slots"] == 0
+
 
 class TestPrometheusFormat:
     """render_prometheus produces valid text-format metrics."""
@@ -101,6 +170,14 @@ class TestPrometheusFormat:
     def test_render_empty(self):
         out = render_prometheus({})
         assert out == "" or out == "\n"
+
+    def test_render_has_unit_lines(self):
+        """New UNIT hint lines (Prometheus best practice) are present."""
+        out = render_prometheus({"latency_ms": 12.3})
+        assert "# UNIT xavier_lite_latency_ms" in out
+
+
+import torch
 
 
 if __name__ == "__main__":
