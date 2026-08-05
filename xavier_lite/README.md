@@ -329,6 +329,32 @@ debugging prompt-template issues. Default is `false`.
 {"prompt": "Hello", "echo": true, "max_tokens": 20}
 ```
 
+### Logprobs (top-k token probabilities)
+
+`logprobs` on `/v1/completions` returns the top-k most likely tokens
+and their log probabilities for each generated step. Set to 0 (default)
+to disable, or 1-5 to return that many top tokens. The response
+includes `choice.logprobs.top_logprobs` as a list of dicts mapping
+token_id (as string) to logprob.
+
+```json
+{"prompt": "hi", "logprobs": 3, "max_tokens": 20}
+```
+
+```json
+{
+  "choices": [{
+    "text": "hello",
+    "logprobs": {
+      "top_logprobs": [
+        {"5": -0.2, "8": -1.5, "12": -2.1},
+        {"8": -0.1, "5": -1.8, "15": -2.3}
+      ]
+    }
+  }]
+}
+```
+
 ### User identifier (tracking)
 
 `user` is a free-form string on both endpoints for client-side

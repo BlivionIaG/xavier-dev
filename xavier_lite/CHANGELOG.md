@@ -24,6 +24,11 @@ this project follows [Semantic Versioning](https://semver.org/).
   effectively bans the token, 100 forces it). Per-slot in `batched_sample`.
   Request model uses string keys (JSON convention); helper converts to
   int keys at the API boundary.
+- `logprobs` parameter on `/v1/completions` (OpenAI API). Returns the
+  top-k log probabilities for each generated token. `logprobs: 0` (default)
+  disables; `logprobs: 1`..5 returns 1..5 most likely tokens per step.
+  Response includes `choice.logprobs.top_logprobs` as a list of dicts
+  mapping token_id (as string) to logprob.
 - `echo` parameter on `/v1/completions` (OpenAI API). When `true`, the
   decoded prompt is prepended to each choice's `text`. Defaults to
   `false` (prompt not included in output).
@@ -51,6 +56,11 @@ this project follows [Semantic Versioning](https://semver.org/).
   accept `logit_bias` (string keys per OpenAI JSON convention).
 - 4 new server tests: echo prepends the prompt, echo default omits it,
   user parameter accepted on both completions and chat completions.
+- 6 new sampling tests for logprobs: returns top-k, sorted descending,
+  greedy token matches top logprob, top_logprobs_k=0 returns empty,
+  batched_sample_with_logprobs (enabled + disabled).
+- 2 new server tests: logprobs in response (top_logprobs per token),
+  logprobs default omits the field.
 - `xavier_lite/Makefile` with `test`, `lint`, `format`, `run`, `bench`,
   `profile-memory`, `clean` targets.
 - `xavier_lite/CHANGELOG.md` (this file).
