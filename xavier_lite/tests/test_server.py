@@ -90,6 +90,14 @@ class MockTokenizer:
     def decode(self, ids):
         return "".join(chr(i + 96) for i in ids if 0 < i < 27)
 
+    def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True):
+        """Format messages as 'role: content' lines, optionally tokenize."""
+        parts = [f"{m['role']}: {m['content']}" for m in messages]
+        if add_generation_prompt:
+            parts.append("assistant:")
+        text = "\n".join(parts) + "\n"
+        return self.encode(text) if tokenize else text
+
 
 def _tiny_config(**overrides):
     """Build a tiny Config that runs fast on CPU."""
@@ -306,6 +314,133 @@ class TestServerEndpoints:
                 body = r.json()
                 assert body["object"] == "text_completion"
                 assert body["usage"]["prompt_tokens"] > 0
+
+    def test_chat_completion_uses_full_history(self):
+        """POST /v1/chat/completions: full chat template is applied, not just last message."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/chat/completions",
+                    json={
+                        "messages": [
+                            {"role": "system", "content": "you are a pirate"},
+                            {"role": "user", "content": "hello"},
+                            {"role": "assistant", "content": "ahoy"},
+                            {"role": "user", "content": "goodbye"},
+                        ],
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                    },
+                )
+                assert r.status_code == 200
+                body = r.json()
+                assert body["usage"]["prompt_tokens"] > 10
+
+    def test_completion_decodes_tokens_to_text(self):
+        """POST /v1/completions: response text is decoded, not the placeholder string."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 3, "temperature": 1.0},
+                )
+                assert r.status_code == 200
+                text = r.json()["choices"][0]["text"]
+                assert "tokens generated" not in text
+                assert all(c in "abcdefghijklmnopqrstuvwxyz" for c in text) or text == ""
+
+    def test_completion_stop_sequence_truncates(self):
+        """POST /v1/completions: stop sequence in decoded text truncates output."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hi",
+                        "max_tokens": 4,
+                        "temperature": 1.0,
+                        "stop": ["a"],
+                    },
+                )
+                assert r.status_code == 200
+                body = r.json()
+                text = body["choices"][0]["text"]
+                if "a" in text:
+                    assert body["choices"][0]["finish_reason"] == "stop"
+
+    def test_streaming_completion_returns_sse_events(self):
+        """POST /v1/completions (stream): SSE events with finish_reason and [DONE]."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                with client.stream(
+                    "POST",
+                    "/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 3, "temperature": 1.0, "stream": True},
+                ) as response:
+                    assert response.status_code == 200
+                    assert "text/event-stream" in response.headers["content-type"]
+                    events = []
+                    for line in response.iter_lines():
+                        if line.startswith("data: "):
+                            payload = line[len("data: ") :]
+                            if payload == "[DONE]":
+                                events.append("[DONE]")
+                            else:
+                                import json as _json
+
+                                events.append(_json.loads(payload))
+                assert len(events) >= 2
+                assert events[-1] == "[DONE]"
+                token_events = [
+                    e for e in events[:-1] if e.get("choices", [{}])[0].get("text") is not None
+                ]
+                assert len(token_events) >= 1
+                final = events[-2]
+                assert "finish_reason" in final["choices"][0]
 
 
 class TestServerErrorHandling:

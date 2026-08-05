@@ -167,10 +167,22 @@ def create_app(config) -> "FastAPI":
 
     @app.post("/v1/chat/completions")
     async def chat_completions(req: ChatCompletionRequest, request: Request):
-        """OpenAI-compatible chat completions endpoint."""
+        """OpenAI-compatible chat completions endpoint.
+
+        Applies the tokenizer's chat template to the full message history
+        (so system/user/assistant turns are formatted per the model's
+        expectations), then dispatches to the shared completion handler.
+        """
+        tokenizer = getattr(app.state, "tokenizer", None)
+        prompt_tokens: Optional[List[int]] = None
+        if tokenizer is not None and req.messages:
+            messages = [{"role": m.role, "content": m.content} for m in req.messages]
+            prompt_tokens = tokenizer.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=True
+            )
         return await _handle_completion(
             app,
-            req.messages[-1].content if req.messages else "",
+            prompt_tokens,
             req.max_tokens,
             req.temperature,
             req.top_p,
@@ -181,9 +193,13 @@ def create_app(config) -> "FastAPI":
     @app.post("/v1/completions")
     async def completions(req: CompletionRequest, request: Request):
         """OpenAI-compatible text completions endpoint."""
+        tokenizer = getattr(app.state, "tokenizer", None)
+        prompt_tokens: Optional[List[int]] = None
+        if tokenizer is not None:
+            prompt_tokens = tokenizer.encode(req.prompt)
         return await _handle_completion(
             app,
-            req.prompt,
+            prompt_tokens,
             req.max_tokens,
             req.temperature,
             req.top_p,
@@ -196,23 +212,25 @@ def create_app(config) -> "FastAPI":
 
 async def _handle_completion(
     app,
-    prompt: str,
+    prompt_tokens: Optional[List[int]],
     max_tokens: int,
     temperature: float,
     top_p: float,
     stream: bool,
     stop: Optional[List[str]],
 ):
-    """Handle a completion request (shared logic for chat + text)."""
+    """Handle a completion request (shared logic for chat + text).
+
+    Args:
+        prompt_tokens: Pre-tokenized prompt (e.g. chat-template-applied).
+            If None, uses a fallback token sequence so the engine still runs.
+    """
     from xavier_lite.engine.scheduler import GenerationRequest
 
     if not hasattr(app.state, "scheduler") or app.state.scheduler is None:
         raise HTTPException(status_code=503, detail="Server not ready: scheduler not initialized")
 
-    tokenizer = getattr(app.state, "tokenizer", None)
-    if tokenizer is not None:
-        prompt_tokens = tokenizer.encode(prompt)
-    else:
+    if prompt_tokens is None:
         prompt_tokens = [1, 2, 3, 4, 5]
 
     request_id = f"cmpl-{uuid.uuid4().hex[:8]}"
@@ -226,74 +244,119 @@ async def _handle_completion(
 
     if stream:
         return StreamingResponse(_stream_response(app, gen_req), media_type="text/event-stream")
-    else:
-        generated = []
-        event = asyncio.Event()
-        start = time.perf_counter()
 
-        async def on_token(token_id):
-            generated.append(token_id)
-            if len(generated) >= gen_req.max_new_tokens:
-                event.set()
-
-        gen_req.on_token = on_token
-
-        app.state.scheduler.submit(gen_req)
-        try:
-            await asyncio.wait_for(event.wait(), timeout=300.0)
-        except asyncio.TimeoutError:
-            gen_req.finish_reason = "timeout"
-            raise HTTPException(status_code=504, detail="Generation timeout")
-
-        duration_s = time.perf_counter() - start
-        _metrics.record_request(
-            prompt_tokens=len(prompt_tokens),
-            generated_tokens=len(generated),
-            duration_s=duration_s,
-        )
-
-        return JSONResponse(
-            {
-                "id": request_id,
-                "object": "text_completion",
-                "created": int(time.time()),
-                "model": app.state.config.model.model_path,
-                "choices": [
-                    {
-                        "text": f"[{len(generated)} tokens generated]",
-                        "index": 0,
-                        "finish_reason": gen_req.finish_reason or "length",
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": len(prompt_tokens),
-                    "completion_tokens": len(generated),
-                    "total_tokens": len(prompt_tokens) + len(generated),
-                },
-            }
-        )
-
-
-async def _stream_response(app, gen_req):
-    """SSE streaming response generator."""
+    tokenizer = getattr(app.state, "tokenizer", None)
+    generated: List[int] = []
     event = asyncio.Event()
+    start = time.perf_counter()
 
     async def on_token(token_id):
-        # Send SSE event
-        data = {
-            "id": gen_req.request_id,
-            "object": "text_completion",
-            "created": int(time.time()),
-            "choices": [{"text": f"[token_{token_id}]", "index": 0}],
-        }
-        yield f"data: {json.dumps(data)}\n\n"
-        if len(gen_req.generated_tokens) >= gen_req.max_new_tokens:
+        generated.append(token_id)
+        if len(generated) >= gen_req.max_new_tokens:
             event.set()
 
     gen_req.on_token = on_token
 
     app.state.scheduler.submit(gen_req)
-    await event.wait()
+    try:
+        await asyncio.wait_for(event.wait(), timeout=300.0)
+    except asyncio.TimeoutError:
+        gen_req.finish_reason = "timeout"
+        raise HTTPException(status_code=504, detail="Generation timeout")
+
+    if tokenizer is not None:
+        generated_text = tokenizer.decode(generated)
+    else:
+        generated_text = f"[{len(generated)} tokens generated]"
+
+    if stop and generated_text:
+        for s in stop:
+            if s in generated_text:
+                generated_text = generated_text[: generated_text.index(s)]
+                gen_req.finish_reason = "stop"
+                break
+
+    duration_s = time.perf_counter() - start
+    _metrics.record_request(
+        prompt_tokens=len(prompt_tokens),
+        generated_tokens=len(generated),
+        duration_s=duration_s,
+    )
+
+    return JSONResponse(
+        {
+            "id": request_id,
+            "object": "text_completion",
+            "created": int(time.time()),
+            "model": app.state.config.model.model_path,
+            "choices": [
+                {
+                    "text": generated_text,
+                    "index": 0,
+                    "finish_reason": gen_req.finish_reason or "length",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": len(prompt_tokens),
+                "completion_tokens": len(generated),
+                "total_tokens": len(prompt_tokens) + len(generated),
+            },
+        }
+    )
+
+
+async def _stream_response(app, gen_req):
+    """SSE streaming response generator.
+
+    The scheduler generates tokens asynchronously and calls ``on_token``
+    on the request. We bridge that to the SSE generator via an
+    ``asyncio.Queue``: ``on_token`` puts token IDs on the queue, and
+    the generator yields one SSE event per token. When the scheduler
+    sets ``finish_reason`` (or max_new_tokens is reached), we emit a
+    final event with ``finish_reason`` and the ``[DONE]`` sentinel.
+    """
+    queue: asyncio.Queue = asyncio.Queue()
+    tokenizer = getattr(app.state, "tokenizer", None)
+
+    async def on_token(token_id):
+        await queue.put(token_id)
+
+    gen_req.on_token = on_token
+    app.state.scheduler.submit(gen_req)
+
+    request_id = gen_req.request_id
+    model_path = app.state.config.model.model_path
+    n = 0
+    while True:
+        try:
+            token_id = await asyncio.wait_for(queue.get(), timeout=0.1)
+        except asyncio.TimeoutError:
+            if gen_req.finish_reason is not None:
+                break
+            continue
+        n += 1
+        if tokenizer is not None:
+            text = tokenizer.decode([token_id])
+        else:
+            text = f"[token_{token_id}]"
+        data = {
+            "id": request_id,
+            "object": "text_completion",
+            "created": int(time.time()),
+            "choices": [{"text": text, "index": 0}],
+        }
+        yield f"data: {json.dumps(data)}\n\n"
+        if n >= gen_req.max_new_tokens:
+            break
+
+    final_data = {
+        "id": request_id,
+        "object": "text_completion",
+        "created": int(time.time()),
+        "choices": [{"text": "", "index": 0, "finish_reason": gen_req.finish_reason or "length"}],
+        "model": model_path,
+    }
+    yield f"data: {json.dumps(final_data)}\n\n"
     yield "data: [DONE]\n\n"
 
 
