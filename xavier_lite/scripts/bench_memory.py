@@ -106,9 +106,7 @@ def profile_model(model: AWQModel) -> dict:
         "total_mb": (awq_bytes + tensor_bytes) / (1024 * 1024),
         "awq_layers_mb": awq_bytes / (1024 * 1024),
         "tensors_mb": tensor_bytes / (1024 * 1024),
-        "tensors_breakdown": {
-            k: v / (1024 * 1024) for k, v in tensor_breakdown.items()
-        },
+        "tensors_breakdown": {k: v / (1024 * 1024) for k, v in tensor_breakdown.items()},
     }
 
 
@@ -116,27 +114,21 @@ def profile_kv_cache(config: ModelConfig, block_counts: list) -> list:
     """Memory per KV cache size (one PagedKVCache per block count)."""
     results = []
     for n_blocks in block_counts:
-        kv = PagedKVCache(
-            num_layers=config.num_layers,
-            num_kv_heads=config.num_kv_heads,
-            head_dim=config.head_dim,
-            num_blocks=n_blocks, block_size=16, device="cpu",
-        )
         # Memory per token (K + V, fp16)
-        per_token_bytes = (
-            2 * config.num_layers * config.num_kv_heads * config.head_dim * 2
-        )
+        per_token_bytes = 2 * config.num_layers * config.num_kv_heads * config.head_dim * 2
         per_block_bytes = per_token_bytes * 16
         total_mb = (n_blocks * per_block_bytes) / (1024 * 1024)
         # Max context length (tokens) at this block count
         max_ctx_tokens = n_blocks * 16
-        results.append({
-            "num_blocks": n_blocks,
-            "total_mb": total_mb,
-            "max_ctx_tokens": max_ctx_tokens,
-            "per_block_kb": per_block_bytes / 1024,
-            "per_token_bytes": per_token_bytes,
-        })
+        results.append(
+            {
+                "num_blocks": n_blocks,
+                "total_mb": total_mb,
+                "max_ctx_tokens": max_ctx_tokens,
+                "per_block_kb": per_block_bytes / 1024,
+                "per_token_bytes": per_token_bytes,
+            }
+        )
     return results
 
 
@@ -147,7 +139,9 @@ def measure_peak_memory(model, kv_cache, batch_size: int, tokens: int) -> dict:
         kv_cache.allocate_slot(slot_id)
     slots = [
         Slot(
-            slot_id=i, state=SlotState.DECODE, seq_pos=tokens - 1,
+            slot_id=i,
+            state=SlotState.DECODE,
+            seq_pos=tokens - 1,
         )
         for i in range(batch_size)
     ]
@@ -175,7 +169,9 @@ def measure_peak_memory(model, kv_cache, batch_size: int, tokens: int) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--num-layers", type=int, default=28)
     parser.add_argument("--hidden-size", type=int, default=3584)
     parser.add_argument("--num-heads", type=int, default=16)
@@ -188,8 +184,11 @@ def main() -> int:
     parser.add_argument("--batch-sizes", type=str, default="1,2,4")
     parser.add_argument("--json", type=str, default=None)
     parser.add_argument("--markdown", type=str, default=None)
-    parser.add_argument("--tiny", action="store_true",
-                        help="Use a tiny config (1 layer, hidden=64) for quick sanity check")
+    parser.add_argument(
+        "--tiny",
+        action="store_true",
+        help="Use a tiny config (1 layer, hidden=64) for quick sanity check",
+    )
     args = parser.parse_args()
 
     if args.tiny:
@@ -217,9 +216,11 @@ def main() -> int:
     block_counts = [int(b) for b in args.block_counts.split(",") if b.strip()]
     batch_sizes = [int(b) for b in args.batch_sizes.split(",") if b.strip()]
 
-    print(f"=== Memory profile: {args.num_layers}L x {args.hidden_size}H x "
-          f"{args.num_heads}Q/{args.num_kv_heads}KV x {args.head_dim}D, "
-          f"inter={args.intermediate_size}, vocab={args.vocab_size} ===\n")
+    print(
+        f"=== Memory profile: {args.num_layers}L x {args.hidden_size}H x "
+        f"{args.num_heads}Q/{args.num_kv_heads}KV x {args.head_dim}D, "
+        f"inter={args.intermediate_size}, vocab={args.vocab_size} ===\n"
+    )
 
     # 1. Model
     print("Building model...")
@@ -227,48 +228,58 @@ def main() -> int:
     model = build_model(config)
     print(f"  model build: {time.perf_counter() - t0:.2f}s")
     model_profile = profile_model(model)
-    print(f"\n--- Model memory ---")
+    print("\n--- Model memory ---")
     print(f"  AWQ layers:  {model_profile['awq_layers_mb']:>8.1f} MB")
     print(f"  Tensors:      {model_profile['tensors_mb']:>8.1f} MB")
     print(f"  Total:        {model_profile['total_mb']:>8.1f} MB")
-    for name, mb in model_profile['tensors_breakdown'].items():
+    for name, mb in model_profile["tensors_breakdown"].items():
         print(f"    {name:50s} {mb:>8.1f} MB")
 
     # 2. KV cache
-    print(f"\n--- KV cache memory (per configuration) ---")
+    print("\n--- KV cache memory (per configuration) ---")
     kv_results = profile_kv_cache(config, block_counts)
     print(f"  {'blocks':>8} {'total_mb':>10} {'max_ctx':>10} {'per_block_kb':>12}")
     for r in kv_results:
-        print(f"  {r['num_blocks']:>8} {r['total_mb']:>10.1f} {r['max_ctx_tokens']:>10} {r['per_block_kb']:>12.1f}")
+        print(
+            f"  {r['num_blocks']:>8} {r['total_mb']:>10.1f} "
+            f"{r['max_ctx_tokens']:>10} {r['per_block_kb']:>12.1f}"
+        )
 
     # 3. Forward pass
-    print(f"\n--- Forward pass memory (per batch size, ctx=128) ---")
+    print("\n--- Forward pass memory (per batch size, ctx=128) ---")
     fp_results = []
     for bs in batch_sizes:
         kv = PagedKVCache(
             num_layers=config.num_layers,
             num_kv_heads=config.num_kv_heads,
             head_dim=config.head_dim,
-            num_blocks=2048, block_size=16, device="cpu",
+            num_blocks=2048,
+            block_size=16,
+            device="cpu",
         )
         fp = measure_peak_memory(model, kv, bs, tokens=128)
         fp_results.append(fp)
-        print(f"  bs={bs}: pre={fp['pre_forward_mb']:>8.1f} MB, "
-              f"post={fp['post_forward_mb']:>8.1f} MB, "
-              f"delta={fp['delta_mb']:>8.1f} MB")
+        print(
+            f"  bs={bs}: pre={fp['pre_forward_mb']:>8.1f} MB, "
+            f"post={fp['post_forward_mb']:>8.1f} MB, "
+            f"delta={fp['delta_mb']:>8.1f} MB"
+        )
 
     # 4. Capacity planning (Xavier: 32 GB shared LPDDR4)
     XAVIER_TOTAL_GB = 32.0
     OS_PYTORCH_OVERHEAD_GB = 3.0  # OS + drivers + PyTorch context
     available_for_inference_gb = XAVIER_TOTAL_GB - OS_PYTORCH_OVERHEAD_GB
-    print(f"\n--- Capacity planning (Xavier 32 GB shared LPDDR4) ---")
-    print(f"  Model:                  {model_profile['total_mb']/1024:>6.1f} GB")
+    print("\n--- Capacity planning (Xavier 32 GB shared LPDDR4) ---")
+    print(f"  Model:                  {model_profile['total_mb'] / 1024:>6.1f} GB")
     print(f"  OS + PyTorch overhead:  {OS_PYTORCH_OVERHEAD_GB:>6.1f} GB")
-    print(f"  Available for KV+ctx:   {available_for_inference_gb - model_profile['total_mb']/1024:>6.1f} GB")
-    print(f"\n  Max KV cache (all remaining memory):")
-    remaining_mb = (available_for_inference_gb * 1024) - model_profile['total_mb']
+    print(
+        f"  Available for KV+ctx:   "
+        f"{available_for_inference_gb - model_profile['total_mb'] / 1024:>6.1f} GB"
+    )
+    print("\n  Max KV cache (all remaining memory):")
+    remaining_mb = (available_for_inference_gb * 1024) - model_profile["total_mb"]
     if kv_results:
-        per_block_kb = kv_results[0]['per_block_kb']
+        per_block_kb = kv_results[0]["per_block_kb"]
         max_blocks = int(remaining_mb * 1024 / per_block_kb)
         max_ctx = max_blocks * 16
         print(f"    {max_blocks:>6} blocks = {max_ctx:>6} tokens of context (all 4 slots combined)")
@@ -314,7 +325,7 @@ def _format_markdown(results: dict) -> str:
         "",
         f"- AWQ layers: {m['awq_layers_mb']:.1f} MB",
         f"- Tensors:    {m['tensors_mb']:.1f} MB",
-        f"- **Total**:   **{m['total_mb']:.1f} MB** ({m['total_mb']/1024:.2f} GB)",
+        f"- **Total**:   **{m['total_mb']:.1f} MB** ({m['total_mb'] / 1024:.2f} GB)",
         "",
         "Tensors breakdown:",
         "",
@@ -322,13 +333,22 @@ def _format_markdown(results: dict) -> str:
     for name, mb in m["tensors_breakdown"].items():
         lines.append(f"- `{name}`: {mb:.1f} MB")
     lines += ["", "## KV cache memory", ""]
-    lines += ["| blocks | total (MB) | max ctx (tokens) | per block (KB) |", "|---:|---:|---:|---:|"]
+    lines += [
+        "| blocks | total (MB) | max ctx (tokens) | per block (KB) |",
+        "|---:|---:|---:|---:|",
+    ]
     for r in results["kv_cache_results"]:
-        lines.append(f"| {r['num_blocks']} | {r['total_mb']:.1f} | {r['max_ctx_tokens']} | {r['per_block_kb']:.1f} |")
+        lines.append(
+            f"| {r['num_blocks']} | {r['total_mb']:.1f} | "
+            f"{r['max_ctx_tokens']} | {r['per_block_kb']:.1f} |"
+        )
     lines += ["", "## Forward pass memory (ctx=128)", ""]
     lines += ["| batch_size | pre (MB) | post (MB) | delta (MB) |", "|---:|---:|---:|---:|"]
     for fp in results["forward_pass_results"]:
-        lines.append(f"| {fp['batch_size']} | {fp['pre_forward_mb']:.1f} | {fp['post_forward_mb']:.1f} | {fp['delta_mb']:.1f} |")
+        lines.append(
+            f"| {fp['batch_size']} | {fp['pre_forward_mb']:.1f} | "
+            f"{fp['post_forward_mb']:.1f} | {fp['delta_mb']:.1f} |"
+        )
     return "\n".join(lines) + "\n"
 
 
