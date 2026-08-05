@@ -22,22 +22,26 @@ the **NVMe SSD** with UEFI bootloader on eMMC.
 | L4T | **R35 (release), REVISION: 6.5** (`# R35 , REVISION: 6.5`) |
 | `/etc/nv_tegra_release` | `R35 (release), REVISION: 6.5, GCID: 46196569, BOARD: t186ref, EABI: aarch64, DATE: Wed Jul  1 09:42:50 UTC 2026` |
 | Boot chain | UEFI (eMMC bootloader) → kernel 5.10 from NVMe → rootfs on NVMe |
-| Rootfs | `/dev/nvme0n1p1` ext4 27.4 GB on **NVMe** |
+| Rootfs | `/dev/nvme0n1p1` ext4 **458 GB** on **NVMe** (resized from 28 GB flash default; see `scripts/post-install/grow_rootfs.sh`) |
 | eMMC | bootloader + ESP only (no rootfs there) |
 | nvpmodel | MODE_15W (default; not changed — user kept defaults) |
 | Hostname | (user changed — check via `hostname`) |
 | User | `user` (created via `l4t_create_default_user.sh`) |
+| Sudo | **NOPASSWD for user** (granted by user 2026-08-05 — ansible plays run without `--ask-become-pass`) |
 | SSH | key auth (host's `~/.ssh/<SSH_KEY>.pub` installed) + password fallback |
 | Python | 3.8.10 (Ubuntu 20.04 default) |
+| e2fsprogs | system `1.45.5` (focal); `/usr/local/sbin/resize2fs.new` is `1.47.3` built from source on Jetson for resize past `FEATURE_C12`-class feature flags (see `scripts/post-install/grow_rootfs.sh`) |
 | nvcc | not installed yet |
 | LLM stack | not installed yet — `ansible/playbooks/llm.yml` is the next step |
 
-**Mutations unblocked.** `ansible/playbooks/power.yml` and `ansible/playbooks/llm.yml`
-are now safe to run. The container pulls (`dustynv/llama_cpp:r35.4.1-cu126`) and
-pip wheels (`jp/v51`) targeted at ADR-0001's end-state will now match.
+**Mutations unblocked.** `ansible/playbooks/llm.yml` is safe to run.
+`ansible/playbooks/power.yml` is **deliberately skipped** — user wants the
+baseline `MODE_15W` to stay. The container pulls (`dustynv/llama_cpp:r35.4.1-cu126`)
+and pip wheels (`jp/v51`) targeted at ADR-0001's end-state will match.
 
-See `docs/research/state-snapshots/post-flash-jp517-20260805.txt` for the full
-post-flash snapshot.
+See `docs/research/state-snapshots/post-flash-jp517-20260805.txt` for the
+pre-resize snapshot and `post-resize-nvme-app-20260805-064259Z.txt` for the
+post-resize snapshot.
 
 ---
 
