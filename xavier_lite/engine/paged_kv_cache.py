@@ -6,13 +6,14 @@ and dynamic allocation.
 """
 
 import torch
-from typing import List, Optional, Tuple
-from dataclasses import dataclass, field
+from typing import List, Tuple
+from dataclasses import dataclass
 
 
 @dataclass
 class Block:
     """A single KV cache block holding `block_size` tokens."""
+
     block_id: int  # Physical block ID
     slot_id: int  # Owning slot
     ref_count: int = 1  # Reference count for sharing (future: beam search)
@@ -20,21 +21,28 @@ class Block:
 
 class PagedKVCache:
     """Paged KV cache for a single transformer layer.
-    
+
     Memory layout (per layer):
         K cache: [num_blocks, block_size, num_kv_heads, head_dim] fp16
         V cache: [num_blocks, block_size, num_kv_heads, head_dim] fp16
-    
+
     Total memory per layer = 2 * num_blocks * block_size * num_kv_heads * head_dim * 2 bytes
-    
+
     For Gemma 2 9B (28 layers, 8 KV heads, 256 head_dim, 2048 blocks, 16 block_size):
         per_layer = 2 * 2048 * 16 * 8 * 256 * 2 = 256 MB
         total = 28 * 256 MB = 7 GB
     """
-    
-    def __init__(self, num_layers: int, num_kv_heads: int, head_dim: int,
-                 num_blocks: int = 2048, block_size: int = 16,
-                 dtype: torch.dtype = torch.float16, device: str = "cuda"):
+
+    def __init__(
+        self,
+        num_layers: int,
+        num_kv_heads: int,
+        head_dim: int,
+        num_blocks: int = 2048,
+        block_size: int = 16,
+        dtype: torch.dtype = torch.float16,
+        device: str = "cuda",
+    ):
         self.num_layers = num_layers
         self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
@@ -76,8 +84,9 @@ class PagedKVCache:
         del self.page_tables[slot_id]
         del self.seq_lens[slot_id]
 
-    def append_token(self, slot_id: int, layer_idx: int,
-                     k_new: torch.Tensor, v_new: torch.Tensor) -> None:
+    def append_token(
+        self, slot_id: int, layer_idx: int, k_new: torch.Tensor, v_new: torch.Tensor
+    ) -> None:
         """Append a new token's K, V to the cache for a given layer.
 
         Args:
@@ -91,7 +100,9 @@ class PagedKVCache:
 
         if block_pos == 0 and layer_idx == 0:
             if not self.free_blocks:
-                raise RuntimeError(f"Out of KV cache blocks! Used {self.num_blocks}/{self.num_blocks}")
+                raise RuntimeError(
+                    f"Out of KV cache blocks! Used {self.num_blocks}/{self.num_blocks}"
+                )
             block_id = self.free_blocks.pop()
             self.allocated[block_id] = Block(block_id=block_id, slot_id=slot_id)
             self.page_tables[slot_id].append(block_id)
@@ -103,20 +114,38 @@ class PagedKVCache:
         if layer_idx == 0:
             self.seq_lens[slot_id] += 1
 
-    def get_kv_for_slot(self, slot_id: int, layer_idx: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def get_kv_for_slot(
+        self, slot_id: int, layer_idx: int
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Get all K, V for a slot at a given layer, as contiguous tensors.
-        
+
         Returns:
             (K, V) each of shape [seq_len, num_kv_heads, head_dim]
         """
         seq_len = self.seq_lens[slot_id]
         if seq_len == 0:
-            return (torch.empty(0, self.num_kv_heads, self.head_dim, dtype=self.dtype, device=self.device),
-                    torch.empty(0, self.num_kv_heads, self.head_dim, dtype=self.dtype, device=self.device))
-        
+            return (
+                torch.empty(
+                    0,
+                    self.num_kv_heads,
+                    self.head_dim,
+                    dtype=self.dtype,
+                    device=self.device,
+                ),
+                torch.empty(
+                    0,
+                    self.num_kv_heads,
+                    self.head_dim,
+                    dtype=self.dtype,
+                    device=self.device,
+                ),
+            )
+
         page_table = self.page_tables[slot_id]
         # Gather blocks
-        blocks = self.k_cache[layer_idx, page_table]  # [num_blocks, block_size, num_kv_heads, head_dim]
+        blocks = self.k_cache[
+            layer_idx, page_table
+        ]  # [num_blocks, block_size, num_kv_heads, head_dim]
         K = blocks.reshape(-1, self.num_kv_heads, self.head_dim)[:seq_len]
         blocks_v = self.v_cache[layer_idx, page_table]
         V = blocks_v.reshape(-1, self.num_kv_heads, self.head_dim)[:seq_len]

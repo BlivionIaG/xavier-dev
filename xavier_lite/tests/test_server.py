@@ -20,9 +20,8 @@ These tests verify:
 """
 
 import sys
-import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
@@ -31,14 +30,12 @@ import torch
 
 from xavier_lite.config import Config
 from xavier_lite.model.awq_loader import AWQLayer, AWQModel
-from xavier_lite.engine.paged_kv_cache import PagedKVCache
-from xavier_lite.engine.scheduler import ContinuousBatchingScheduler
-from xavier_lite.tokenizer import Tokenizer
 
 
 # ---------------------------------------------------------------------------
 # Mock factories
 # ---------------------------------------------------------------------------
+
 
 def _make_mock_awq_model(config):
     """Build a tiny AWQModel on CPU suitable for end-to-end testing."""
@@ -58,18 +55,32 @@ def _make_mock_awq_model(config):
         )
 
     entries = {
-        "model.embed_tokens.weight": torch.randn(vocab_size, hidden_size, dtype=torch.float16),
+        "model.embed_tokens.weight": torch.randn(
+            vocab_size, hidden_size, dtype=torch.float16
+        ),
         "model.norm.weight": torch.ones(hidden_size, dtype=torch.float16),
         "lm_head.weight": torch.randn(vocab_size, hidden_size, dtype=torch.float16),
     }
     for i in range(num_layers):
         prefix = f"model.layers.{i}"
-        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
-        entries[f"{prefix}.post_attention_layernorm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
-        entries[f"{prefix}.self_attn.q_proj"] = _awq_layer(num_heads * head_dim, hidden_size)
-        entries[f"{prefix}.self_attn.k_proj"] = _awq_layer(num_kv_heads * head_dim, hidden_size)
-        entries[f"{prefix}.self_attn.v_proj"] = _awq_layer(num_kv_heads * head_dim, hidden_size)
-        entries[f"{prefix}.self_attn.o_proj"] = _awq_layer(hidden_size, num_heads * head_dim)
+        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(
+            hidden_size, dtype=torch.float16
+        )
+        entries[f"{prefix}.post_attention_layernorm.weight"] = torch.ones(
+            hidden_size, dtype=torch.float16
+        )
+        entries[f"{prefix}.self_attn.q_proj"] = _awq_layer(
+            num_heads * head_dim, hidden_size
+        )
+        entries[f"{prefix}.self_attn.k_proj"] = _awq_layer(
+            num_kv_heads * head_dim, hidden_size
+        )
+        entries[f"{prefix}.self_attn.v_proj"] = _awq_layer(
+            num_kv_heads * head_dim, hidden_size
+        )
+        entries[f"{prefix}.self_attn.o_proj"] = _awq_layer(
+            hidden_size, num_heads * head_dim
+        )
         entries[f"{prefix}.mlp.gate_proj"] = _awq_layer(intermediate_size, hidden_size)
         entries[f"{prefix}.mlp.up_proj"] = _awq_layer(intermediate_size, hidden_size)
         entries[f"{prefix}.mlp.down_proj"] = _awq_layer(hidden_size, intermediate_size)
@@ -78,6 +89,7 @@ def _make_mock_awq_model(config):
 
 class MockTokenizer:
     """Stand-in for xavier_lite.tokenizer.Tokenizer on host tests."""
+
     eos_token_id = 99
 
     def __init__(self, model_path="mock"):
@@ -85,7 +97,11 @@ class MockTokenizer:
 
     def encode(self, text: str):
         # Deterministic: each char → a token id 1-26 (a-z) + space=27
-        return [min(98, max(1, ord(c.lower()) - 96)) for c in text if c.isalnum() or c == " "][:32]
+        return [
+            min(98, max(1, ord(c.lower()) - 96))
+            for c in text
+            if c.isalnum() or c == " "
+        ][:32]
 
     def decode(self, ids):
         return "".join(chr(i + 96) for i in ids if 0 < i < 27)
@@ -94,6 +110,7 @@ class MockTokenizer:
 def _tiny_config(**overrides):
     """Build a tiny Config that runs fast on CPU."""
     from xavier_lite.config import ModelConfig, EngineConfig, ServerConfig
+
     model_kwargs = dict(
         num_layers=1,
         hidden_size=16,
@@ -109,7 +126,9 @@ def _tiny_config(**overrides):
     model_kwargs.update(overrides.pop("model", {}))
     return Config(
         model=ModelConfig(**model_kwargs),
-        engine=EngineConfig(num_slots=2, block_size=4, max_blocks=16, **overrides.get("engine", {})),
+        engine=EngineConfig(
+            num_slots=2, block_size=4, max_blocks=16, **overrides.get("engine", {})
+        ),
         server=ServerConfig(**overrides.get("server", {})),
     )
 
@@ -117,6 +136,7 @@ def _tiny_config(**overrides):
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
 
 class TestServerHealth:
     """Health and info endpoints (don't require model load)."""
@@ -126,10 +146,14 @@ class TestServerHealth:
         from xavier_lite.server.app import create_app
 
         config = _tiny_config()
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer), \
-             patch("xavier_lite.server.app._init_engine") as mock_init:
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+            patch("xavier_lite.server.app._init_engine") as mock_init,
+        ):
             app = create_app(config)
             # Manually initialize state for the health endpoint (no scheduler needed)
             app.state.scheduler = None
@@ -147,10 +171,14 @@ class TestServerHealth:
         config = _tiny_config()
         # Record some metrics to verify rendering
         _metrics.record_request(prompt_tokens=10, generated_tokens=20, duration_s=0.5)
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer), \
-             patch("xavier_lite.server.app._init_engine"):
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+            patch("xavier_lite.server.app._init_engine"),
+        ):
             app = create_app(config)
             with TestClient(app) as client:
                 r = client.get("/metrics")
@@ -168,9 +196,13 @@ class TestServerLifespan:
         from xavier_lite.server.app import create_app
 
         config = _tiny_config()
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer):
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
             app = create_app(config)
             with TestClient(app) as client:
                 # After lifespan startup, state is populated
@@ -190,12 +222,16 @@ class TestServerLifespan:
         from xavier_lite.server.app import create_app
 
         config = _tiny_config()
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer), \
-             patch("xavier_lite.server.app.torch.cuda.is_available", return_value=False):
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+            patch("xavier_lite.server.app.torch.cuda.is_available", return_value=False),
+        ):
             app = create_app(config)
-            with TestClient(app) as client:
+            with TestClient(app):
                 assert app.state.device == "cpu"
 
 
@@ -207,9 +243,13 @@ class TestServerEndpoints:
         from xavier_lite.server.app import create_app
 
         config = _tiny_config()
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer):
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
             app = create_app(config)
             with TestClient(app) as client:
                 r = client.get("/v1/models")
@@ -225,16 +265,23 @@ class TestServerEndpoints:
         from xavier_lite.server.app import create_app
 
         config = _tiny_config()
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer):
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
             app = create_app(config)
             with TestClient(app) as client:
-                r = client.post("/v1/completions", json={
-                    "prompt": "hello world",
-                    "max_tokens": 4,
-                    "temperature": 1.0,
-                })
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hello world",
+                        "max_tokens": 4,
+                        "temperature": 1.0,
+                    },
+                )
                 assert r.status_code == 200
                 body = r.json()
                 assert body["object"] == "text_completion"
@@ -251,19 +298,26 @@ class TestServerEndpoints:
         from xavier_lite.server.app import create_app
 
         config = _tiny_config()
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer):
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
             app = create_app(config)
             with TestClient(app) as client:
-                r = client.post("/v1/chat/completions", json={
-                    "messages": [
-                        {"role": "system", "content": "You are helpful."},
-                        {"role": "user", "content": "hi"},
-                    ],
-                    "max_tokens": 3,
-                    "temperature": 1.0,
-                })
+                r = client.post(
+                    "/v1/chat/completions",
+                    json={
+                        "messages": [
+                            {"role": "system", "content": "You are helpful."},
+                            {"role": "user", "content": "hi"},
+                        ],
+                        "max_tokens": 3,
+                        "temperature": 1.0,
+                    },
+                )
                 assert r.status_code == 200
                 body = r.json()
                 assert body["object"] == "text_completion"
@@ -279,15 +333,21 @@ class TestServerErrorHandling:
         from xavier_lite.server.app import create_app
 
         config = _tiny_config()
-        with patch("xavier_lite.model.awq_loader.AWQModel.from_hf",
-                   side_effect=lambda *a, **kw: _make_mock_awq_model(config.model)), \
-             patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer), \
-             patch("xavier_lite.server.app._init_engine") as mock_init:
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+            patch("xavier_lite.server.app._init_engine") as mock_init,
+        ):
             # Make _init_engine a no-op so scheduler is never set
             mock_init.return_value = None
             app = create_app(config)
             with TestClient(app) as client:
-                r = client.post("/v1/completions", json={"prompt": "test", "max_tokens": 2})
+                r = client.post(
+                    "/v1/completions", json={"prompt": "test", "max_tokens": 2}
+                )
                 assert r.status_code == 503
                 assert "not ready" in r.json()["detail"]
 

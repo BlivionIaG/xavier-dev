@@ -5,13 +5,14 @@ Falls back to a simple character-level tokenizer if transformers is unavailable.
 """
 
 import logging
-from typing import List, Optional
+from typing import List
 
 logger = logging.getLogger(__name__)
 
 # Try to import transformers
 try:
     from transformers import AutoTokenizer
+
     HAS_TRANSFORMERS = True
 except ImportError:
     HAS_TRANSFORMERS = False
@@ -53,11 +54,17 @@ class Tokenizer:
     def decode(self, token_ids: List[int], skip_special_tokens: bool = True) -> str:
         """Detokenize a list of token IDs back to text."""
         if not self._fallback:
-            return self._tokenizer.decode(token_ids, skip_special_tokens=skip_special_tokens)
+            return self._tokenizer.decode(
+                token_ids, skip_special_tokens=skip_special_tokens
+            )
         return self._fallback_decode(token_ids)
 
-    def apply_chat_template(self, messages: List[dict], tokenize: bool = True,
-                            add_generation_prompt: bool = True) -> str:
+    def apply_chat_template(
+        self,
+        messages: List[dict],
+        tokenize: bool = True,
+        add_generation_prompt: bool = True,
+    ) -> str:
         """Apply the model's chat template to format messages.
 
         Args:
@@ -119,6 +126,8 @@ class Tokenizer:
     def _fallback_decode(self, token_ids: List[int]) -> str:
         """Decode byte-level token IDs back to text."""
         try:
-            return bytes([t for t in token_ids if 0 <= t < 256]).decode("utf-8", errors="replace")
+            return bytes([t for t in token_ids if 0 <= t < 256]).decode(
+                "utf-8", errors="replace"
+            )
         except Exception:
             return ""

@@ -7,6 +7,7 @@ from typing import Optional
 @dataclass
 class ModelConfig:
     """AWQ model configuration."""
+
     model_path: str = "google/gemma-4-12b-it-qat-q4_0-gguf"
     # NOTE: Phase 2 needs AWQ models, not GGUF. Use a W4A16 AWQ model.
     # Candidates: "google/gemma-2-9b-it-awq", "Qwen/Qwen2.5-7B-Instruct-AWQ"
@@ -27,6 +28,7 @@ class ModelConfig:
 @dataclass
 class EngineConfig:
     """Inference engine configuration."""
+
     num_slots: int = 4  # Concurrent request slots
     block_size: int = 16  # Tokens per KV cache block
     max_blocks: int = 2048  # Total KV cache blocks (~1 GB at f16)
@@ -45,6 +47,7 @@ class EngineConfig:
 @dataclass
 class ServerConfig:
     """HTTP server configuration."""
+
     host: str = "0.0.0.0"
     port: int = 8000
     # OpenAI API compatibility
@@ -56,6 +59,7 @@ class ServerConfig:
 @dataclass
 class Config:
     """Top-level configuration."""
+
     model: ModelConfig = field(default_factory=ModelConfig)
     engine: EngineConfig = field(default_factory=EngineConfig)
     server: ServerConfig = field(default_factory=ServerConfig)

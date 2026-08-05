@@ -8,7 +8,7 @@ from pathlib import Path
 # Try to import safetensors
 try:
     from safetensors import safe_open
-    from safetensors.torch import save_file
+
     HAS_SAFETENSORS = True
 except ImportError:
     HAS_SAFETENSORS = False
@@ -16,6 +16,7 @@ except ImportError:
 # Try to import huggingface_hub for model downloads
 try:
     from huggingface_hub import snapshot_download
+
     HAS_HF_HUB = True
 except ImportError:
     HAS_HF_HUB = False
@@ -30,8 +31,14 @@ class AWQLayer:
         qzeros: int4 zero points packed into int32, shape [out_features, num_groups/8]
         bias: fp16 bias, shape [out_features], optional
     """
-    def __init__(self, qweight: torch.Tensor, scales: torch.Tensor, qzeros: torch.Tensor,
-                 bias: Optional[torch.Tensor] = None):
+
+    def __init__(
+        self,
+        qweight: torch.Tensor,
+        scales: torch.Tensor,
+        qzeros: torch.Tensor,
+        bias: Optional[torch.Tensor] = None,
+    ):
         self.qweight = qweight  # [out, in/8], int32
         self.scales = scales  # [out, num_groups], fp16
         self.qzeros = qzeros  # [out, num_groups/8], int32
@@ -63,14 +70,18 @@ class AWQLayer:
         # Unpack int4 weights from int32.
         # Each int32 -> 8 int4 values (one per nibble).
         qw_int8 = self.qweight.to(torch.int8)  # [out, in/8]
-        qw = torch.zeros(out_features, in_features, dtype=torch.int8, device=qw_int8.device)
+        qw = torch.zeros(
+            out_features, in_features, dtype=torch.int8, device=qw_int8.device
+        )
         for nibble in range(8):
             qw[:, nibble::8] = (qw_int8 >> (nibble * 4)) & 0x0F
         # Subtract 8 to convert unsigned int4 [0, 15] -> signed int4 [-8, 7]
         qw = qw - 8
 
         qz_int8 = self.qzeros.to(torch.int8)  # [out, num_groups/8]
-        qz = torch.zeros(out_features, num_groups, dtype=torch.int8, device=qz_int8.device)
+        qz = torch.zeros(
+            out_features, num_groups, dtype=torch.int8, device=qz_int8.device
+        )
         for nibble in range(8):
             qz[:, nibble::8] = (qz_int8 >> (nibble * 4)) & 0x0F
         qz = qz - 8
@@ -116,6 +127,7 @@ class AWQModel:
       "model.layers.0.self_attn.q_proj"       -> AWQLayer
       "model.layers.0.mlp.gate_proj"          -> AWQLayer
     """
+
     def __init__(self, config, entries: Dict[str, ModelEntry]):
         self.config = config  # ModelConfig
         self.layers = entries  # Dict of layer_name -> AWQLayer | Tensor
@@ -163,7 +175,7 @@ class AWQModel:
         for key, tensor in all_tensors.items():
             if key.endswith(".qweight"):
                 # Find corresponding scales, qzeros, bias
-                base = key[:-len(".qweight")]
+                base = key[: -len(".qweight")]
                 scales = all_tensors.get(f"{base}.scales")
                 qzeros = all_tensors.get(f"{base}.qzeros")
                 bias = all_tensors.get(f"{base}.bias")

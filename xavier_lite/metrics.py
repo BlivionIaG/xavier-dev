@@ -46,7 +46,9 @@ class InferenceMetrics:
         if kv_cache is not None:
             self._kv_cache_ref = kv_cache
 
-    def record_request(self, prompt_tokens: int, generated_tokens: int, duration_s: float) -> None:
+    def record_request(
+        self, prompt_tokens: int, generated_tokens: int, duration_s: float
+    ) -> None:
         with self._lock:
             self.total_requests += 1
             self.total_prefill_tokens += prompt_tokens
@@ -84,7 +86,8 @@ class InferenceMetrics:
             if self._scheduler_ref is not None:
                 try:
                     active_slots = sum(
-                        1 for s in self._scheduler_ref.slots
+                        1
+                        for s in self._scheduler_ref.slots
                         if s.state.name in ("PREFILL", "DECODE")
                     )
                 except Exception:
@@ -114,8 +117,12 @@ class InferenceMetrics:
                 "p99_token_latency_ms": round(p99_latency, 2),
                 # Throughput
                 "avg_batch_size": round(avg_batch, 2),
-                "requests_per_min": round(self.total_requests / max(uptime_s / 60, 1e-6), 2),
-                "tokens_per_min": round(self.total_tokens_generated / max(uptime_s / 60, 1e-6), 2),
+                "requests_per_min": round(
+                    self.total_requests / max(uptime_s / 60, 1e-6), 2
+                ),
+                "tokens_per_min": round(
+                    self.total_tokens_generated / max(uptime_s / 60, 1e-6), 2
+                ),
                 # Scheduler state
                 "active_slots": active_slots,
                 # KV cache state

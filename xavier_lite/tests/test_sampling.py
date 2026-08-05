@@ -26,7 +26,9 @@ class TestSampleToken:
     def test_reproducibility_with_greedy(self):
         logits = torch.randn(1000)
         for _ in range(10):
-            assert sample_token(logits, greedy=True) == sample_token(logits, greedy=True)
+            assert sample_token(logits, greedy=True) == sample_token(
+                logits, greedy=True
+            )
 
     def test_output_in_range(self):
         torch.manual_seed(0)
@@ -47,8 +49,14 @@ class TestSampleToken:
         for _ in range(1000):
             counts_low[sample_token(logits, temperature=0.1)] += 1
             counts_high[sample_token(logits, temperature=5.0)] += 1
-        entropy_low = -(counts_low / counts_low.sum() * (counts_low / counts_low.sum() + 1e-9).log()).sum()
-        entropy_high = -(counts_high / counts_high.sum() * (counts_high / counts_high.sum() + 1e-9).log()).sum()
+        entropy_low = -(
+            counts_low / counts_low.sum() * (counts_low / counts_low.sum() + 1e-9).log()
+        ).sum()
+        entropy_high = -(
+            counts_high
+            / counts_high.sum()
+            * (counts_high / counts_high.sum() + 1e-9).log()
+        ).sum()
         assert entropy_high > entropy_low
 
     def test_top_p_filters_distribution(self):

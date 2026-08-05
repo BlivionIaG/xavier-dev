@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-import math
+import asyncio
 import torch
 import pytest
 
@@ -34,12 +34,12 @@ from xavier_lite.engine.forward import (
     _expand_kv_for_gqa,
     _rope_freqs,
 )
-from xavier_lite.kernels import awq_linear, HAS_KERNELS
 
 
 # ---------------------------------------------------------------------------
 # rms_norm
 # ---------------------------------------------------------------------------
+
 
 class TestRMSNorm:
     """Root-mean-square layer norm."""
@@ -65,7 +65,9 @@ class TestRMSNorm:
         w = torch.full((8,), 3.0, dtype=torch.float32)
         y = rms_norm(x, w)
         # After RMSNorm (var=1, so x*rsqrt(1+eps) ~ 1), then * 3.0 = 3.0
-        assert torch.allclose(y, torch.full((2, 8), 3.0, dtype=torch.float32), atol=1e-2)
+        assert torch.allclose(
+            y, torch.full((2, 8), 3.0, dtype=torch.float32), atol=1e-2
+        )
 
     def test_dtype_preserved(self):
         x = torch.randn(2, 8, dtype=torch.float16)
@@ -86,6 +88,7 @@ class TestRMSNorm:
 # ---------------------------------------------------------------------------
 # RoPE
 # ---------------------------------------------------------------------------
+
 
 class TestRoPE:
     """Rotary position embedding."""
@@ -156,6 +159,7 @@ class TestRoPE:
 # GQA expansion
 # ---------------------------------------------------------------------------
 
+
 class TestGQAExpand:
     """_expand_kv_for_gqa: MHA passthrough vs GQA repeat_interleave."""
 
@@ -196,6 +200,7 @@ class TestGQAExpand:
 # ---------------------------------------------------------------------------
 # Scaled dot-product attention
 # ---------------------------------------------------------------------------
+
 
 class TestScaledDotProductAttention:
     """Standard SDPA for a single query token (used as fallback)."""
@@ -248,6 +253,7 @@ class TestScaledDotProductAttention:
 # AWQModel: device, has/get with mixed entries
 # ---------------------------------------------------------------------------
 
+
 def _make_awq_layer(out_features: int, in_features: int, num_groups: int = 8):
     """Build a minimal AWQLayer on CPU."""
     assert in_features % 8 == 0
@@ -257,10 +263,15 @@ def _make_awq_layer(out_features: int, in_features: int, num_groups: int = 8):
     return AWQLayer(qweight, scales, qzeros)
 
 
-def _make_tiny_awq_model(num_layers: int = 1, hidden_size: int = 16,
-                         num_heads: int = 2, num_kv_heads: int = 1,
-                         head_dim: int = 8, intermediate_size: int = 32,
-                         vocab_size: int = 32) -> AWQModel:
+def _make_tiny_awq_model(
+    num_layers: int = 1,
+    hidden_size: int = 16,
+    num_heads: int = 2,
+    num_kv_heads: int = 1,
+    head_dim: int = 8,
+    intermediate_size: int = 32,
+    vocab_size: int = 32,
+) -> AWQModel:
     """Build a tiny AWQModel with embedding + norms + AWQ layers.
 
     All tensors on CPU. Small enough to run forward pass in <1s.
@@ -278,7 +289,9 @@ def _make_tiny_awq_model(num_layers: int = 1, hidden_size: int = 16,
     )
     entries = {}
     # Embedding
-    entries["model.embed_tokens.weight"] = torch.randn(vocab_size, hidden_size, dtype=torch.float16)
+    entries["model.embed_tokens.weight"] = torch.randn(
+        vocab_size, hidden_size, dtype=torch.float16
+    )
     # Final norm
     entries["model.norm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
     # LM head (unquantized, tied to embedding)
@@ -286,17 +299,35 @@ def _make_tiny_awq_model(num_layers: int = 1, hidden_size: int = 16,
     # Per-layer
     for i in range(num_layers):
         prefix = f"model.layers.{i}"
-        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
-        entries[f"{prefix}.post_attention_layernorm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
+        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(
+            hidden_size, dtype=torch.float16
+        )
+        entries[f"{prefix}.post_attention_layernorm.weight"] = torch.ones(
+            hidden_size, dtype=torch.float16
+        )
         # Q, K, V, O projections
-        entries[f"{prefix}.self_attn.q_proj"] = _make_awq_layer(num_heads * head_dim, hidden_size, num_groups=4)
-        entries[f"{prefix}.self_attn.k_proj"] = _make_awq_layer(num_kv_heads * head_dim, hidden_size, num_groups=4)
-        entries[f"{prefix}.self_attn.v_proj"] = _make_awq_layer(num_kv_heads * head_dim, hidden_size, num_groups=4)
-        entries[f"{prefix}.self_attn.o_proj"] = _make_awq_layer(hidden_size, num_heads * head_dim, num_groups=4)
+        entries[f"{prefix}.self_attn.q_proj"] = _make_awq_layer(
+            num_heads * head_dim, hidden_size, num_groups=4
+        )
+        entries[f"{prefix}.self_attn.k_proj"] = _make_awq_layer(
+            num_kv_heads * head_dim, hidden_size, num_groups=4
+        )
+        entries[f"{prefix}.self_attn.v_proj"] = _make_awq_layer(
+            num_kv_heads * head_dim, hidden_size, num_groups=4
+        )
+        entries[f"{prefix}.self_attn.o_proj"] = _make_awq_layer(
+            hidden_size, num_heads * head_dim, num_groups=4
+        )
         # MLP: gate, up, down
-        entries[f"{prefix}.mlp.gate_proj"] = _make_awq_layer(intermediate_size, hidden_size, num_groups=4)
-        entries[f"{prefix}.mlp.up_proj"] = _make_awq_layer(intermediate_size, hidden_size, num_groups=4)
-        entries[f"{prefix}.mlp.down_proj"] = _make_awq_layer(hidden_size, intermediate_size, num_groups=4)
+        entries[f"{prefix}.mlp.gate_proj"] = _make_awq_layer(
+            intermediate_size, hidden_size, num_groups=4
+        )
+        entries[f"{prefix}.mlp.up_proj"] = _make_awq_layer(
+            intermediate_size, hidden_size, num_groups=4
+        )
+        entries[f"{prefix}.mlp.down_proj"] = _make_awq_layer(
+            hidden_size, intermediate_size, num_groups=4
+        )
     return AWQModel(config, entries)
 
 
@@ -344,6 +375,7 @@ class TestAWQModelMixed:
 # batched_forward end-to-end
 # ---------------------------------------------------------------------------
 
+
 class TestBatchedForward:
     """End-to-end forward pass with a tiny mock model on host (CPU, PyTorch fallback)."""
 
@@ -354,7 +386,9 @@ class TestBatchedForward:
             num_layers=model.config.num_layers,
             num_kv_heads=model.config.num_kv_heads,
             head_dim=model.config.head_dim,
-            num_blocks=8, block_size=4, device="cpu",
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
         )
         cache.allocate_slot(0)
         slot = Slot(slot_id=0, state=SlotState.PREFILL, seq_pos=0)
@@ -372,7 +406,9 @@ class TestBatchedForward:
             num_layers=model.config.num_layers,
             num_kv_heads=model.config.num_kv_heads,
             head_dim=model.config.head_dim,
-            num_blocks=16, block_size=4, device="cpu",
+            num_blocks=16,
+            block_size=4,
+            device="cpu",
         )
         slots = []
         for i in range(3):
@@ -392,7 +428,9 @@ class TestBatchedForward:
             num_layers=model.config.num_layers,
             num_kv_heads=model.config.num_kv_heads,
             head_dim=model.config.head_dim,
-            num_blocks=8, block_size=4, device="cpu",
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
         )
         cache.allocate_slot(0)
         slot = Slot(slot_id=0, state=SlotState.PREFILL, seq_pos=0)
@@ -406,12 +444,21 @@ class TestBatchedForward:
     def test_forward_with_gqa(self):
         """GQA: num_kv_heads < num_heads. Forward must handle expansion correctly."""
         model = _make_tiny_awq_model(
-            num_layers=1, hidden_size=16, num_heads=4, num_kv_heads=2,
-            head_dim=4, intermediate_size=32, vocab_size=32,
+            num_layers=1,
+            hidden_size=16,
+            num_heads=4,
+            num_kv_heads=2,
+            head_dim=4,
+            intermediate_size=32,
+            vocab_size=32,
         )
         cache = PagedKVCache(
-            num_layers=1, num_kv_heads=2, head_dim=4,
-            num_blocks=8, block_size=4, device="cpu",
+            num_layers=1,
+            num_kv_heads=2,
+            head_dim=4,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
         )
         cache.allocate_slot(0)
         slot = Slot(slot_id=0, state=SlotState.PREFILL, seq_pos=0)
@@ -428,8 +475,12 @@ class TestBatchedForward:
         # Remove lm_head to test weight tying fallback
         del model.layers["lm_head.weight"]
         cache = PagedKVCache(
-            num_layers=1, num_kv_heads=model.config.num_kv_heads, head_dim=model.config.head_dim,
-            num_blocks=8, block_size=4, device="cpu",
+            num_layers=1,
+            num_kv_heads=model.config.num_kv_heads,
+            head_dim=model.config.head_dim,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
         )
         cache.allocate_slot(0)
         slot = Slot(slot_id=0, state=SlotState.PREFILL, seq_pos=0)
@@ -445,12 +496,21 @@ class TestBatchedForward:
         Uses very small hidden/intermediate sizes to keep the test fast.
         """
         model = _make_tiny_awq_model(
-            num_layers=2, hidden_size=64, num_heads=8, num_kv_heads=2,
-            head_dim=8, intermediate_size=128, vocab_size=100,
+            num_layers=2,
+            hidden_size=64,
+            num_heads=8,
+            num_kv_heads=2,
+            head_dim=8,
+            intermediate_size=128,
+            vocab_size=100,
         )
         cache = PagedKVCache(
-            num_layers=2, num_kv_heads=2, head_dim=8,
-            num_blocks=16, block_size=4, device="cpu",
+            num_layers=2,
+            num_kv_heads=2,
+            head_dim=8,
+            num_blocks=16,
+            block_size=4,
+            device="cpu",
         )
         cache.allocate_slot(0)
         slot = Slot(slot_id=0, state=SlotState.PREFILL, seq_pos=0)
@@ -466,8 +526,12 @@ class TestBatchedForward:
         """Logits are float32 and contain no NaN/Inf."""
         model = _make_tiny_awq_model(num_layers=1, vocab_size=32)
         cache = PagedKVCache(
-            num_layers=1, num_kv_heads=model.config.num_kv_heads, head_dim=model.config.head_dim,
-            num_blocks=8, block_size=4, device="cpu",
+            num_layers=1,
+            num_kv_heads=model.config.num_kv_heads,
+            head_dim=model.config.head_dim,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
         )
         cache.allocate_slot(0)
         slot = Slot(slot_id=0, state=SlotState.PREFILL, seq_pos=0)
@@ -483,6 +547,7 @@ class TestBatchedForward:
 # Integration: forward + scheduler + sampling (host, no GPU)
 # ---------------------------------------------------------------------------
 
+
 class TestForwardSchedulerIntegration:
     """End-to-end: forward + scheduler + sampling on host (PyTorch fallback)."""
 
@@ -491,27 +556,47 @@ class TestForwardSchedulerIntegration:
 
         Replaces the previous random-logits fallback path.
         """
-        from xavier_lite.engine.sampling import batched_sample
 
         # Tiny model: 1 layer, 4 Q heads / 1 KV head, head_dim=4
         model = _make_tiny_awq_model(
-            num_layers=1, hidden_size=16, num_heads=4, num_kv_heads=1,
-            head_dim=4, intermediate_size=32, vocab_size=32,
+            num_layers=1,
+            hidden_size=16,
+            num_heads=4,
+            num_kv_heads=1,
+            head_dim=4,
+            intermediate_size=32,
+            vocab_size=32,
         )
         cache = PagedKVCache(
-            num_layers=1, num_kv_heads=1, head_dim=4,
-            num_blocks=8, block_size=4, device="cpu",
+            num_layers=1,
+            num_kv_heads=1,
+            head_dim=4,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
         )
         from xavier_lite.engine.scheduler import ContinuousBatchingScheduler
+
         sched = ContinuousBatchingScheduler(model, cache, num_slots=2, block_size=4)
-        sched.submit(GenerationRequest(
-            request_id="r0", prompt_tokens=[5], max_new_tokens=2, temperature=1.0, top_p=1.0, top_k=32,
-        ))
+        sched.submit(
+            GenerationRequest(
+                request_id="r0",
+                prompt_tokens=[5],
+                max_new_tokens=2,
+                temperature=1.0,
+                top_p=1.0,
+                top_k=32,
+            )
+        )
 
         # Run the scheduler for a few steps
         async def run():
             await sched._assign_pending()
-            active = [s for s in sched.slots if s.state in (SlotState.PREFILL, SlotState.DECODE)]
+            active = [
+                s
+                for s in sched.slots
+                if s.state in (SlotState.PREFILL, SlotState.DECODE)
+            ]
             assert len(active) == 1
             await sched._step(active)
             return active[0]
@@ -519,9 +604,6 @@ class TestForwardSchedulerIntegration:
         slot = asyncio.run(run())
         # The slot should have generated exactly 1 token
         assert len(slot.request.generated_tokens) == 1
-
-
-import asyncio
 
 
 if __name__ == "__main__":

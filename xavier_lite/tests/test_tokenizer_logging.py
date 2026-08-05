@@ -1,20 +1,19 @@
 """Tests for tokenizer and logging modules (host-runnable, no GPU)."""
 
 import sys
-import os
 import logging
-import io
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import pytest
 
-from xavier_lite.tokenizer import Tokenizer, HAS_TRANSFORMERS
+from xavier_lite.tokenizer import Tokenizer
 from xavier_lite.logging_config import setup_logging, get_logger
 
 
 # ─── Tokenizer (fallback path, no transformers needed) ─────────────────
+
 
 class TestTokenizerFallback:
     """Byte-level fallback tokenizer (active when transformers unavailable)."""
@@ -52,7 +51,9 @@ class TestTokenizerFallback:
             {"role": "system", "content": "You are helpful."},
             {"role": "user", "content": "Hi"},
         ]
-        result = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        result = tok.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
         assert "system: You are helpful." in result
         assert "user: Hi" in result
         assert "assistant:" in result
@@ -61,7 +62,9 @@ class TestTokenizerFallback:
         """Chat template with tokenize=True returns List[int]."""
         tok = Tokenizer("nonexistent")
         messages = [{"role": "user", "content": "Hi"}]
-        result = tok.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
+        result = tok.apply_chat_template(
+            messages, tokenize=True, add_generation_prompt=True
+        )
         assert isinstance(result, list)
         assert all(isinstance(i, int) for i in result)
 
@@ -79,6 +82,7 @@ class TestTokenizerFallback:
 
 
 # ─── Logging ─────────────────────────────────────────────────────────────
+
 
 class TestLogging:
     """Logging setup and logger helpers."""

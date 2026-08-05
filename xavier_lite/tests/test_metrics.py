@@ -7,11 +7,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import pytest
+import torch
 
 from xavier_lite.metrics import InferenceMetrics, _percentile, render_prometheus
 from xavier_lite.engine.paged_kv_cache import PagedKVCache
 from xavier_lite.engine.scheduler import (
-    ContinuousBatchingScheduler, Slot, SlotState, GenerationRequest,
+    ContinuousBatchingScheduler,
+    SlotState,
 )
 
 
@@ -38,6 +40,7 @@ class TestPercentile:
 
 class _MockModel:
     """Minimal model stub for scheduler.attach() in tests."""
+
     class config:
         vocab_size = 100
 
@@ -93,13 +96,18 @@ class TestInferenceMetrics:
     def test_thread_safety(self):
         """Concurrent record_request calls don't corrupt the counter."""
         import threading
+
         m = InferenceMetrics()
+
         def worker():
             for _ in range(100):
                 m.record_request(1, 1, 0.01)
+
         threads = [threading.Thread(target=worker) for _ in range(8)]
-        for t in threads: t.start()
-        for t in threads: t.join()
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
         snap = m.snapshot()
         assert snap["total_requests"] == 800
 
@@ -114,7 +122,9 @@ class TestInferenceMetrics:
     def test_attach_scheduler_active_slots(self):
         """attach(scheduler=...) populates active_slots in snapshot."""
         cache = PagedKVCache(1, 1, 2, num_blocks=4, block_size=2, device="cpu")
-        sched = ContinuousBatchingScheduler(_MockModel(), cache, num_slots=4, block_size=2)
+        sched = ContinuousBatchingScheduler(
+            _MockModel(), cache, num_slots=4, block_size=2
+        )
         sched.slots[0].state = SlotState.PREFILL
         sched.slots[2].state = SlotState.DECODE
         m = InferenceMetrics()
@@ -125,8 +135,12 @@ class TestInferenceMetrics:
     def test_attach_kv_cache_usage(self):
         """attach(kv_cache=...) populates kv_cache_* in snapshot."""
         cache = PagedKVCache(
-            num_layers=1, num_kv_heads=8, head_dim=64,
-            num_blocks=64, block_size=16, device="cpu",
+            num_layers=1,
+            num_kv_heads=8,
+            head_dim=64,
+            num_blocks=64,
+            block_size=16,
+            device="cpu",
         )
         cache.allocate_slot(0)
         for pos in range(20):
@@ -149,10 +163,12 @@ class TestInferenceMetrics:
     def test_attach_handles_exceptions(self):
         """snapshot() is robust to broken scheduler/kv_cache refs."""
         m = InferenceMetrics()
+
         class Broken:
             @property
             def slots(self):
                 raise RuntimeError("simulated failure")
+
         m.attach(scheduler=Broken())
         snap = m.snapshot()
         assert snap["active_slots"] == 0
@@ -175,9 +191,6 @@ class TestPrometheusFormat:
         """New UNIT hint lines (Prometheus best practice) are present."""
         out = render_prometheus({"latency_ms": 12.3})
         assert "# UNIT xavier_lite_latency_ms" in out
-
-
-import torch
 
 
 if __name__ == "__main__":

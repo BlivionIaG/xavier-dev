@@ -5,8 +5,6 @@ Runs forward pass for all active slots in a single batched call.
 """
 
 import asyncio
-import time
-import uuid
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 from enum import Enum
@@ -17,13 +15,14 @@ import torch
 class SlotState(Enum):
     EMPTY = "empty"
     PREFILL = "prefill"  # Processing input prompt
-    DECODE = "decode"    # Generating tokens
+    DECODE = "decode"  # Generating tokens
     FINISHED = "finished"
 
 
 @dataclass
 class GenerationRequest:
     """A single generation request from a user."""
+
     request_id: str
     prompt_tokens: List[int]
     max_new_tokens: int = 2048
@@ -40,6 +39,7 @@ class GenerationRequest:
 @dataclass
 class Slot:
     """A single generation slot in the scheduler."""
+
     slot_id: int
     state: SlotState = SlotState.EMPTY
     request: Optional[GenerationRequest] = None
@@ -49,7 +49,7 @@ class Slot:
 
 class ContinuousBatchingScheduler:
     """Continuous batching scheduler with N concurrent slots.
-    
+
     Iteration loop:
         1. Assign pending requests to free slots
         2. Build batched input tensor (all active slots, 1 token each for decode)
@@ -59,7 +59,7 @@ class ContinuousBatchingScheduler:
         6. Free finished slots
         7. Yield generated tokens via callbacks
     """
-    
+
     def __init__(self, model, kv_cache, num_slots: int = 4, block_size: int = 16):
         self.model = model  # AWQModel
         self.kv_cache = kv_cache  # PagedKVCache
@@ -83,7 +83,11 @@ class ContinuousBatchingScheduler:
             # 1. Assign pending requests to free slots
             await self._assign_pending()
             # 2. Get active slots
-            active_slots = [s for s in self.slots if s.state in (SlotState.PREFILL, SlotState.DECODE)]
+            active_slots = [
+                s
+                for s in self.slots
+                if s.state in (SlotState.PREFILL, SlotState.DECODE)
+            ]
             if not active_slots:
                 await asyncio.sleep(0.001)  # 1ms idle
                 continue
@@ -121,14 +125,19 @@ class ContinuousBatchingScheduler:
             return
 
         input_ids = torch.tensor(
-            [s.request.prompt_tokens[-1] if s.state == SlotState.DECODE
-             else s.request.prompt_tokens[0]
-             for s in active_slots],
+            [
+                s.request.prompt_tokens[-1]
+                if s.state == SlotState.DECODE
+                else s.request.prompt_tokens[0]
+                for s in active_slots
+            ],
             dtype=torch.long,
             device=self.model.device,
         )
         positions = torch.tensor(
-            [s.seq_pos for s in active_slots], dtype=torch.long, device=input_ids.device,
+            [s.seq_pos for s in active_slots],
+            dtype=torch.long,
+            device=input_ids.device,
         )
 
         try:
@@ -145,7 +154,7 @@ class ContinuousBatchingScheduler:
                 [s.request.top_p for s in active_slots], device=logits.device
             )
             tokens = batched_sample(logits, temperatures, top_ks, top_ps)
-        except Exception as e:
+        except Exception:
             for slot in active_slots:
                 slot.request.finish_reason = "error"
                 self._finish_slot(slot)
@@ -197,7 +206,7 @@ class ContinuousBatchingScheduler:
 # TODO: Replace _step() with actual model integration:
 #   from xavier_lite.engine.forward import batched_forward
 #   from xavier_lite.engine.sampling import sample_token
-#   
+#
 #   async def _step(self, active_slots):
 #       # 1. Build batched input
 #       input_ids, positions = self._build_batch(active_slots)

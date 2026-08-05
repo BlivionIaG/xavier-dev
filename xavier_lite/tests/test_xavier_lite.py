@@ -19,17 +19,19 @@ import torch
 import pytest
 import asyncio
 
-from xavier_lite.config import Config, ModelConfig, EngineConfig, ServerConfig
+from xavier_lite.config import Config
 from xavier_lite.model.awq_loader import AWQLayer
 from xavier_lite.engine.paged_kv_cache import PagedKVCache
 from xavier_lite.engine.scheduler import (
-    ContinuousBatchingScheduler, GenerationRequest, Slot, SlotState,
+    ContinuousBatchingScheduler,
+    GenerationRequest,
+    SlotState,
 )
-from xavier_lite.engine.forward import batched_forward
 from xavier_lite.kernels import awq_linear, flash_attn_paged, HAS_KERNELS
 
 
 # ─── AWQ dequantize ──────────────────────────────────────────────────────
+
 
 class TestAWQDeuantize:
     """AWQ W4A16 dequantization (PyTorch fallback, used when kernel not built)."""
@@ -80,19 +82,32 @@ class TestAWQDeuantize:
 
 # ─── Paged KV cache ─────────────────────────────────────────────────────
 
+
 class TestPagedKVCache:
     """Paged KV cache: block allocation, round-trip, exhaustion, free."""
 
     def test_initialization(self):
-        cache = PagedKVCache(num_layers=2, num_kv_heads=4, head_dim=8,
-                             num_blocks=16, block_size=4, device="cpu")
+        cache = PagedKVCache(
+            num_layers=2,
+            num_kv_heads=4,
+            head_dim=8,
+            num_blocks=16,
+            block_size=4,
+            device="cpu",
+        )
         assert cache.blocks_free == 16
         assert cache.blocks_used == 0
         assert cache.memory_mb() > 0
 
     def test_allocate_and_free_slot(self):
-        cache = PagedKVCache(num_layers=1, num_kv_heads=1, head_dim=2,
-                             num_blocks=8, block_size=4, device="cpu")
+        cache = PagedKVCache(
+            num_layers=1,
+            num_kv_heads=1,
+            head_dim=2,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
+        )
         cache.allocate_slot(0)
         assert cache.seq_lens[0] == 0
         assert cache.page_tables[0] == []
@@ -102,13 +117,22 @@ class TestPagedKVCache:
 
     def test_append_token_single_layer(self):
         """Single-layer append: 1 block per block_size tokens."""
-        cache = PagedKVCache(num_layers=1, num_kv_heads=2, head_dim=4,
-                             num_blocks=8, block_size=4, device="cpu")
+        cache = PagedKVCache(
+            num_layers=1,
+            num_kv_heads=2,
+            head_dim=4,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
+        )
         cache.allocate_slot(0)
         for pos in range(4):
-            cache.append_token(0, 0,
-                               torch.full((2, 4), float(pos), dtype=torch.float16),
-                               torch.full((2, 4), float(pos), dtype=torch.float16))
+            cache.append_token(
+                0,
+                0,
+                torch.full((2, 4), float(pos), dtype=torch.float16),
+                torch.full((2, 4), float(pos), dtype=torch.float16),
+            )
         assert cache.seq_lens[0] == 4
         assert cache.blocks_used == 1
 
@@ -118,26 +142,44 @@ class TestPagedKVCache:
         Regression test: previously allocated 3 blocks for 7 tokens with
         block_size=4 (one per layer at block boundary). Should be 2.
         """
-        cache = PagedKVCache(num_layers=2, num_kv_heads=2, head_dim=4,
-                             num_blocks=8, block_size=4, device="cpu")
+        cache = PagedKVCache(
+            num_layers=2,
+            num_kv_heads=2,
+            head_dim=4,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
+        )
         cache.allocate_slot(0)
         for pos in range(7):
             for li in range(2):
-                cache.append_token(0, li,
-                                   torch.full((2, 4), float(pos * 10 + li), dtype=torch.float16),
-                                   torch.full((2, 4), float(pos * 100 + li), dtype=torch.float16))
+                cache.append_token(
+                    0,
+                    li,
+                    torch.full((2, 4), float(pos * 10 + li), dtype=torch.float16),
+                    torch.full((2, 4), float(pos * 100 + li), dtype=torch.float16),
+                )
         assert cache.seq_lens[0] == 7
         assert cache.blocks_used == 2
 
     def test_get_kv_round_trip(self):
-        cache = PagedKVCache(num_layers=2, num_kv_heads=2, head_dim=4,
-                             num_blocks=8, block_size=4, device="cpu")
+        cache = PagedKVCache(
+            num_layers=2,
+            num_kv_heads=2,
+            head_dim=4,
+            num_blocks=8,
+            block_size=4,
+            device="cpu",
+        )
         cache.allocate_slot(0)
         for pos in range(7):
             for li in range(2):
-                cache.append_token(0, li,
-                                   torch.full((2, 4), float(pos * 10 + li), dtype=torch.float16),
-                                   torch.full((2, 4), float(pos * 100 + li), dtype=torch.float16))
+                cache.append_token(
+                    0,
+                    li,
+                    torch.full((2, 4), float(pos * 10 + li), dtype=torch.float16),
+                    torch.full((2, 4), float(pos * 100 + li), dtype=torch.float16),
+                )
         K, V = cache.get_kv_for_slot(0, 0)
         assert K.shape == (7, 2, 4)
         assert K[3, 0, 0].item() == 30.0
@@ -145,8 +187,14 @@ class TestPagedKVCache:
 
     def test_exhaustion_raises(self):
         """3 blocks × block_size 2 = 6 tokens; 7th token must raise."""
-        cache = PagedKVCache(num_layers=1, num_kv_heads=1, head_dim=2,
-                             num_blocks=3, block_size=2, device="cpu")
+        cache = PagedKVCache(
+            num_layers=1,
+            num_kv_heads=1,
+            head_dim=2,
+            num_blocks=3,
+            block_size=2,
+            device="cpu",
+        )
         cache.allocate_slot(0)
         for pos in range(6):
             cache.append_token(0, 0, torch.zeros(1, 2), torch.zeros(1, 2))
@@ -155,8 +203,14 @@ class TestPagedKVCache:
             cache.append_token(0, 0, torch.zeros(1, 2), torch.zeros(1, 2))
 
     def test_free_returns_blocks(self):
-        cache = PagedKVCache(num_layers=1, num_kv_heads=1, head_dim=2,
-                             num_blocks=4, block_size=2, device="cpu")
+        cache = PagedKVCache(
+            num_layers=1,
+            num_kv_heads=1,
+            head_dim=2,
+            num_blocks=4,
+            block_size=2,
+            device="cpu",
+        )
         cache.allocate_slot(0)
         cache.allocate_slot(1)
         for pos in range(3):
@@ -167,6 +221,7 @@ class TestPagedKVCache:
 
 
 # ─── Scheduler ───────────────────────────────────────────────────────────
+
 
 class MockModel:
     """Minimal mock for scheduler tests (needs .config.vocab_size)."""
@@ -180,15 +235,23 @@ class TestScheduler:
 
     def test_initial_state(self):
         cache = PagedKVCache(1, 1, 2, num_blocks=4, block_size=2, device="cpu")
-        sched = ContinuousBatchingScheduler(MockModel(), cache, num_slots=4, block_size=2)
+        sched = ContinuousBatchingScheduler(
+            MockModel(), cache, num_slots=4, block_size=2
+        )
         assert len(sched.slots) == 4
         assert all(s.state == SlotState.EMPTY for s in sched.slots)
 
     def test_assign_pending(self):
         cache = PagedKVCache(1, 1, 2, num_blocks=8, block_size=4, device="cpu")
-        sched = ContinuousBatchingScheduler(MockModel(), cache, num_slots=4, block_size=4)
+        sched = ContinuousBatchingScheduler(
+            MockModel(), cache, num_slots=4, block_size=4
+        )
         for i in range(3):
-            sched.submit(GenerationRequest(request_id=f"r{i}", prompt_tokens=[1, 2], max_new_tokens=5))
+            sched.submit(
+                GenerationRequest(
+                    request_id=f"r{i}", prompt_tokens=[1, 2], max_new_tokens=5
+                )
+            )
         asyncio.run(sched._assign_pending())
         n_active = sum(1 for s in sched.slots if s.state == SlotState.PREFILL)
         assert n_active == 3
@@ -196,9 +259,15 @@ class TestScheduler:
     def test_overflow_requests_queued(self):
         """Submitting more than num_slots leaves extras in the queue."""
         cache = PagedKVCache(1, 1, 2, num_blocks=16, block_size=4, device="cpu")
-        sched = ContinuousBatchingScheduler(MockModel(), cache, num_slots=2, block_size=4)
+        sched = ContinuousBatchingScheduler(
+            MockModel(), cache, num_slots=2, block_size=4
+        )
         for i in range(5):
-            sched.submit(GenerationRequest(request_id=f"r{i}", prompt_tokens=[1], max_new_tokens=2))
+            sched.submit(
+                GenerationRequest(
+                    request_id=f"r{i}", prompt_tokens=[1], max_new_tokens=2
+                )
+            )
         asyncio.run(sched._assign_pending())
         n_active = sum(1 for s in sched.slots if s.state == SlotState.PREFILL)
         assert n_active == 2
@@ -206,6 +275,7 @@ class TestScheduler:
 
 
 # ─── Kernel fallback (PyTorch path) ─────────────────────────────────────
+
 
 class TestKernelFallback:
     """awq_linear and flash_attn_paged when 1Cat-vLLM kernels are not built."""
@@ -249,6 +319,7 @@ class TestKernelFallback:
 
 # ─── Config ──────────────────────────────────────────────────────────────
 
+
 class TestConfig:
     """Default config values are sensible."""
 
@@ -263,11 +334,13 @@ class TestConfig:
         assert c.server.port == 8000
 
     def test_from_dict(self):
-        c = Config.from_dict({
-            "model": {"num_layers": 12},
-            "engine": {"num_slots": 8},
-            "server": {"port": 9000},
-        })
+        c = Config.from_dict(
+            {
+                "model": {"num_layers": 12},
+                "engine": {"num_slots": 8},
+                "server": {"port": 9000},
+            }
+        )
         assert c.model.num_layers == 12
         assert c.engine.num_slots == 8
         assert c.server.port == 9000

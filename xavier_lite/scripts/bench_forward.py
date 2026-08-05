@@ -55,9 +55,15 @@ from xavier_lite.engine.forward import batched_forward
 def _make_awq_layer(out_features: int, in_features: int, num_groups: int = 8):
     assert in_features % 8 == 0
     return AWQLayer(
-        qweight=torch.randint(0, 16, (out_features, in_features // 8), dtype=torch.int32),
-        scales=torch.ones(out_features, max(1, in_features // 128), dtype=torch.float16),
-        qzeros=torch.zeros(out_features, max(1, (in_features // 128) // 8), dtype=torch.int32),
+        qweight=torch.randint(
+            0, 16, (out_features, in_features // 8), dtype=torch.int32
+        ),
+        scales=torch.ones(
+            out_features, max(1, in_features // 128), dtype=torch.float16
+        ),
+        qzeros=torch.zeros(
+            out_features, max(1, (in_features // 128) // 8), dtype=torch.int32
+        ),
     )
 
 
@@ -84,7 +90,9 @@ def make_bench_model(config: ModelConfig) -> AWQModel:
     for i in range(nl):
         p = f"model.layers.{i}"
         entries[f"{p}.input_layernorm.weight"] = torch.ones(h, dtype=torch.float16)
-        entries[f"{p}.post_attention_layernorm.weight"] = torch.ones(h, dtype=torch.float16)
+        entries[f"{p}.post_attention_layernorm.weight"] = torch.ones(
+            h, dtype=torch.float16
+        )
         entries[f"{p}.self_attn.q_proj"] = _make_awq_layer(nh * hd, h, g)
         entries[f"{p}.self_attn.k_proj"] = _make_awq_layer(nkv * hd, h, g)
         entries[f"{p}.self_attn.v_proj"] = _make_awq_layer(nkv * hd, h, g)
@@ -113,7 +121,9 @@ def bench_one_config(model, kv_cache, num_slots, tokens_per_slot, warmup, runs, 
                 prompt_tokens=list(range(tokens_per_slot)),
                 max_new_tokens=tokens_per_slot,
             )
-        input_ids = torch.tensor([s.request.prompt_tokens[-1] for s in slots], dtype=torch.long)
+        input_ids = torch.tensor(
+            [s.request.prompt_tokens[-1] for s in slots], dtype=torch.long
+        )
         positions = torch.tensor([s.seq_pos for s in slots], dtype=torch.long)
 
         t0 = time.perf_counter()
@@ -146,7 +156,9 @@ def bench_one_config(model, kv_cache, num_slots, tokens_per_slot, warmup, runs, 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--num-layers", type=int, default=28)
     parser.add_argument("--hidden-size", type=int, default=3584)
     parser.add_argument("--num-heads", type=int, default=16)
@@ -155,16 +167,27 @@ def main() -> int:
     parser.add_argument("--intermediate-size", type=int, default=14336)
     parser.add_argument("--vocab-size", type=int, default=256000)
     parser.add_argument("--max-seq-len", type=int, default=4096)
-    parser.add_argument("--slots", type=str, default="1,2,4",
-                        help="Comma-separated slot counts to test (default: 1,2,4)")
+    parser.add_argument(
+        "--slots",
+        type=str,
+        default="1,2,4",
+        help="Comma-separated slot counts to test (default: 1,2,4)",
+    )
     parser.add_argument("--tokens-per-slot", type=int, default=50)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--tiny", action="store_true",
-                        help="Use a tiny config (1 layer, hidden=64) for quick sanity check")
-    parser.add_argument("--json", type=str, default=None,
-                        help="Write results to this JSON file (in addition to stdout)")
+    parser.add_argument(
+        "--tiny",
+        action="store_true",
+        help="Use a tiny config (1 layer, hidden=64) for quick sanity check",
+    )
+    parser.add_argument(
+        "--json",
+        type=str,
+        default=None,
+        help="Write results to this JSON file (in addition to stdout)",
+    )
     args = parser.parse_args()
 
     if args.tiny:
@@ -190,58 +213,82 @@ def main() -> int:
     )
     slot_counts = [int(s) for s in args.slots.split(",") if s.strip()]
 
-    print(f"Building model: {args.num_layers}L x {args.hidden_size}H x "
-          f"{args.num_heads}Q/{args.num_kv_heads}KV x {args.head_dim}D, "
-          f"inter={args.intermediate_size}, vocab={args.vocab_size}")
+    print(
+        f"Building model: {args.num_layers}L x {args.hidden_size}H x "
+        f"{args.num_heads}Q/{args.num_kv_heads}KV x {args.head_dim}D, "
+        f"inter={args.intermediate_size}, vocab={args.vocab_size}"
+    )
     t0 = time.perf_counter()
     model = make_bench_model(config)
-    print(f"  model build: {time.perf_counter() - t0:.2f}s, "
-          f"~{model.memory_mb():.1f} MB (random int4 weights on CPU)")
+    print(
+        f"  model build: {time.perf_counter() - t0:.2f}s, "
+        f"~{model.memory_mb():.1f} MB (random int4 weights on CPU)"
+    )
 
     results = []
-    print(f"\nBenchmarking forward pass: {args.warmup} warmup + {args.runs} timed runs, "
-          f"{args.tokens_per_slot} tokens/slot")
-    print(f"{'slots':>6} {'total_tok':>9} {'mean_s':>8} {'std_s':>7} "
-          f"{'tok/s':>8} {'tok/s/slot':>10} {'ms/tok':>8}")
+    print(
+        f"\nBenchmarking forward pass: {args.warmup} warmup + {args.runs} timed runs, "
+        f"{args.tokens_per_slot} tokens/slot"
+    )
+    print(
+        f"{'slots':>6} {'total_tok':>9} {'mean_s':>8} {'std_s':>7} "
+        f"{'tok/s':>8} {'tok/s/slot':>10} {'ms/tok':>8}"
+    )
     for n_slots in slot_counts:
         kv_cache = PagedKVCache(
             num_layers=config.num_layers,
             num_kv_heads=config.num_kv_heads,
             head_dim=config.head_dim,
-            num_blocks=2048, block_size=16, device="cpu",
+            num_blocks=2048,
+            block_size=16,
+            device="cpu",
         )
         result = bench_one_config(
-            model, kv_cache, n_slots, args.tokens_per_slot,
-            args.warmup, args.runs, args.seed,
+            model,
+            kv_cache,
+            n_slots,
+            args.tokens_per_slot,
+            args.warmup,
+            args.runs,
+            args.seed,
         )
         results.append(result)
-        print(f"{result['num_slots']:>6} {result['total_tokens']:>9} "
-              f"{result['mean_s']:>8.3f} {result['std_s']:>7.3f} "
-              f"{result['tokens_per_sec']:>8.2f} {result['tokens_per_sec_per_slot']:>10.2f} "
-              f"{result['ms_per_token']:>8.2f}")
+        print(
+            f"{result['num_slots']:>6} {result['total_tokens']:>9} "
+            f"{result['mean_s']:>8.3f} {result['std_s']:>7.3f} "
+            f"{result['tokens_per_sec']:>8.2f} {result['tokens_per_sec_per_slot']:>10.2f} "
+            f"{result['ms_per_token']:>8.2f}"
+        )
 
     print(f"\nLogits shape at end: {results[-1]['logits_shape']}")
     print(f"Device: {'cuda' if torch.cuda.is_available() else 'cpu'}")
     if not torch.cuda.is_available():
         print("WARNING: running on CPU with PyTorch fallback (dequantize+matmul).")
-        print("         On Xavier with 1Cat-VLLM AWQ kernel (Phase 2.1), expect ~10x speedup.")
+        print(
+            "         On Xavier with 1Cat-VLLM AWQ kernel (Phase 2.1), expect ~10x speedup."
+        )
     if args.json:
-        Path(args.json).write_text(json.dumps({
-            "config": {
-                "num_layers": config.num_layers,
-                "hidden_size": config.hidden_size,
-                "num_heads": config.num_heads,
-                "num_kv_heads": config.num_kv_heads,
-                "head_dim": config.head_dim,
-                "intermediate_size": config.intermediate_size,
-                "vocab_size": config.vocab_size,
-            },
-            "device": "cuda" if torch.cuda.is_available() else "cpu",
-            "warmup": args.warmup,
-            "runs": args.runs,
-            "tokens_per_slot": args.tokens_per_slot,
-            "results": results,
-        }, indent=2))
+        Path(args.json).write_text(
+            json.dumps(
+                {
+                    "config": {
+                        "num_layers": config.num_layers,
+                        "hidden_size": config.hidden_size,
+                        "num_heads": config.num_heads,
+                        "num_kv_heads": config.num_kv_heads,
+                        "head_dim": config.head_dim,
+                        "intermediate_size": config.intermediate_size,
+                        "vocab_size": config.vocab_size,
+                    },
+                    "device": "cuda" if torch.cuda.is_available() else "cpu",
+                    "warmup": args.warmup,
+                    "runs": args.runs,
+                    "tokens_per_slot": args.tokens_per_slot,
+                    "results": results,
+                },
+                indent=2,
+            )
+        )
         print(f"Results written to {args.json}")
 
     return 0

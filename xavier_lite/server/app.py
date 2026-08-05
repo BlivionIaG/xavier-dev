@@ -14,14 +14,13 @@ TestClient). Tests should use `with TestClient(app) as client:` so the
 lifespan startup actually runs.
 """
 
-import os
 import time
 import uuid
 import json
 import asyncio
 import torch
 from contextlib import asynccontextmanager
-from typing import List, Optional, Dict, Any
+from typing import List, Optional
 
 from xavier_lite.metrics import InferenceMetrics, render_prometheus
 from xavier_lite.logging_config import get_logger
@@ -32,15 +31,18 @@ _metrics = InferenceMetrics()
 try:
     from fastapi import FastAPI, HTTPException, Request, Response
     from fastapi.responses import StreamingResponse, JSONResponse
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel
+
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
+
 
 # Message format
 class Message(BaseModel):
     role: str  # "system", "user", "assistant"
     content: str
+
 
 class ChatCompletionRequest(BaseModel):
     model: str = "xavier-lite"
@@ -50,6 +52,7 @@ class ChatCompletionRequest(BaseModel):
     top_p: Optional[float] = 0.9
     stream: Optional[bool] = False
     stop: Optional[List[str]] = None
+
 
 class CompletionRequest(BaseModel):
     model: str = "xavier-lite"
@@ -93,7 +96,8 @@ def _init_engine(app: "FastAPI", config) -> None:
     )
 
     scheduler = ContinuousBatchingScheduler(
-        model=model, kv_cache=kv_cache,
+        model=model,
+        kv_cache=kv_cache,
         num_slots=config.engine.num_slots,
         block_size=config.engine.block_size,
     )
@@ -145,45 +149,69 @@ def create_app(config) -> "FastAPI":
     @app.get("/metrics")
     async def metrics():
         """Prometheus-format metrics for scraping."""
-        return Response(content=render_prometheus(_metrics.snapshot()), media_type="text/plain")
+        return Response(
+            content=render_prometheus(_metrics.snapshot()), media_type="text/plain"
+        )
 
     @app.get("/v1/models")
     async def list_models():
         return {
             "object": "list",
-            "data": [{
-                "id": app.state.config.model.model_path,
-                "object": "model",
-                "created": int(time.time()),
-                "owned_by": "xavier-lite",
-            }]
+            "data": [
+                {
+                    "id": app.state.config.model.model_path,
+                    "object": "model",
+                    "created": int(time.time()),
+                    "owned_by": "xavier-lite",
+                }
+            ],
         }
 
     @app.post("/v1/chat/completions")
     async def chat_completions(req: ChatCompletionRequest, request: Request):
         """OpenAI-compatible chat completions endpoint."""
         return await _handle_completion(
-            app, req.messages[-1].content if req.messages else "",
-            req.max_tokens, req.temperature, req.top_p, req.stream, req.stop
+            app,
+            req.messages[-1].content if req.messages else "",
+            req.max_tokens,
+            req.temperature,
+            req.top_p,
+            req.stream,
+            req.stop,
         )
 
     @app.post("/v1/completions")
     async def completions(req: CompletionRequest, request: Request):
         """OpenAI-compatible text completions endpoint."""
         return await _handle_completion(
-            app, req.prompt, req.max_tokens, req.temperature, req.top_p, req.stream, req.stop
+            app,
+            req.prompt,
+            req.max_tokens,
+            req.temperature,
+            req.top_p,
+            req.stream,
+            req.stop,
         )
 
     return app
 
 
-async def _handle_completion(app, prompt: str, max_tokens: int, temperature: float,
-                             top_p: float, stream: bool, stop: Optional[List[str]]):
+async def _handle_completion(
+    app,
+    prompt: str,
+    max_tokens: int,
+    temperature: float,
+    top_p: float,
+    stream: bool,
+    stop: Optional[List[str]],
+):
     """Handle a completion request (shared logic for chat + text)."""
     from xavier_lite.engine.scheduler import GenerationRequest
 
     if not hasattr(app.state, "scheduler") or app.state.scheduler is None:
-        raise HTTPException(status_code=503, detail="Server not ready: scheduler not initialized")
+        raise HTTPException(
+            status_code=503, detail="Server not ready: scheduler not initialized"
+        )
 
     tokenizer = getattr(app.state, "tokenizer", None)
     if tokenizer is not None:
@@ -202,17 +230,18 @@ async def _handle_completion(app, prompt: str, max_tokens: int, temperature: flo
 
     if stream:
         return StreamingResponse(
-            _stream_response(app, gen_req),
-            media_type="text/event-stream"
+            _stream_response(app, gen_req), media_type="text/event-stream"
         )
     else:
         generated = []
         event = asyncio.Event()
         start = time.perf_counter()
+
         async def on_token(token_id):
             generated.append(token_id)
             if len(generated) >= gen_req.max_new_tokens:
                 event.set()
+
         gen_req.on_token = on_token
 
         app.state.scheduler.submit(gen_req)
@@ -229,27 +258,32 @@ async def _handle_completion(app, prompt: str, max_tokens: int, temperature: flo
             duration_s=duration_s,
         )
 
-        return JSONResponse({
-            "id": request_id,
-            "object": "text_completion",
-            "created": int(time.time()),
-            "model": app.state.config.model.model_path,
-            "choices": [{
-                "text": f"[{len(generated)} tokens generated]",
-                "index": 0,
-                "finish_reason": gen_req.finish_reason or "length",
-            }],
-            "usage": {
-                "prompt_tokens": len(prompt_tokens),
-                "completion_tokens": len(generated),
-                "total_tokens": len(prompt_tokens) + len(generated),
+        return JSONResponse(
+            {
+                "id": request_id,
+                "object": "text_completion",
+                "created": int(time.time()),
+                "model": app.state.config.model.model_path,
+                "choices": [
+                    {
+                        "text": f"[{len(generated)} tokens generated]",
+                        "index": 0,
+                        "finish_reason": gen_req.finish_reason or "length",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": len(prompt_tokens),
+                    "completion_tokens": len(generated),
+                    "total_tokens": len(prompt_tokens) + len(generated),
+                },
             }
-        })
+        )
 
 
 async def _stream_response(app, gen_req):
     """SSE streaming response generator."""
     event = asyncio.Event()
+
     async def on_token(token_id):
         # Send SSE event
         data = {
@@ -261,6 +295,7 @@ async def _stream_response(app, gen_req):
         yield f"data: {json.dumps(data)}\n\n"
         if len(gen_req.generated_tokens) >= gen_req.max_new_tokens:
             event.set()
+
     gen_req.on_token = on_token
 
     app.state.scheduler.submit(gen_req)
@@ -271,5 +306,6 @@ async def _stream_response(app, gen_req):
 def run(config):
     """Run the HTTP server (blocking)."""
     import uvicorn
+
     app = create_app(config)
     uvicorn.run(app, host=config.server.host, port=config.server.port)
