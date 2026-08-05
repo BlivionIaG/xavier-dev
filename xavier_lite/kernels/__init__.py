@@ -17,6 +17,8 @@ Build status (Phase 2.1): NOT YET BUILT
         6. Build awq_sm70_gemm: cd csrc/sm70_turbomind && python setup.py build_ext
 """
 
+import torch
+
 # Placeholder imports — replaced after kernel build
 try:
     from xavier_lite.kernels import awq_gemm

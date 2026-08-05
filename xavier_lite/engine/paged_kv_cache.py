@@ -79,7 +79,7 @@ class PagedKVCache:
     def append_token(self, slot_id: int, layer_idx: int,
                      k_new: torch.Tensor, v_new: torch.Tensor) -> None:
         """Append a new token's K, V to the cache for a given layer.
-        
+
         Args:
             slot_id: The slot to append to
             layer_idx: Which layer (0 to num_layers-1)
@@ -88,22 +88,18 @@ class PagedKVCache:
         """
         seq_len = self.seq_lens[slot_id]
         block_pos = seq_len % self.block_size
-        
-        # Allocate a new block if needed
-        if block_pos == 0:
+
+        if block_pos == 0 and layer_idx == 0:
             if not self.free_blocks:
                 raise RuntimeError(f"Out of KV cache blocks! Used {self.num_blocks}/{self.num_blocks}")
             block_id = self.free_blocks.pop()
             self.allocated[block_id] = Block(block_id=block_id, slot_id=slot_id)
             self.page_tables[slot_id].append(block_id)
-        
+
         block_id = self.page_tables[slot_id][-1]
-        # Write to cache
-        # k_new shape: [num_kv_heads, head_dim]
         self.k_cache[layer_idx, block_id, block_pos] = k_new
         self.v_cache[layer_idx, block_id, block_pos] = v_new
-        
-        # Increment sequence length (only once per token, not per layer)
+
         if layer_idx == 0:
             self.seq_lens[slot_id] += 1
 

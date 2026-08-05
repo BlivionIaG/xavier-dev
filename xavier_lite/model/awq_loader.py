@@ -49,7 +49,11 @@ class AWQLayer:
 
     def dequantize(self) -> torch.Tensor:
         """Dequantize to fp16 weight matrix (for testing/fallback).
-        
+
+        Each int32 in qweight contains 8 int4 values (packed along the
+        in_features dimension). Layout: qweight[i, j] holds 8 consecutive
+        int4 weights for in_features indices [j*8, j*8+1, ..., j*8+7].
+
         Returns: [out_features, in_features] fp16 tensor
         """
         out_features, in_features_packed = self.qweight.shape
@@ -57,23 +61,20 @@ class AWQLayer:
         num_groups = self.scales.shape[1]
         group_size = in_features // num_groups
 
-        # Unpack int4 weights to int8
-        # Each int32 contains 8 int4 values
-        qw = self.qweight.to(torch.int8)  # [out, in/8]
-        # Extract low nibbles (0-3) and high nibbles (4-7)
-        qw_low = qw & 0x0F  # low 4 bits
-        qw_high = (qw >> 4) & 0x0F  # high 4 bits
-        # Interleave: [out, in/8] -> [out, in/4, 2] -> [out, in]
-        qw = torch.stack([qw_low, qw_high], dim=-1).reshape(out_features, in_features)
-        # Subtract 8 to convert unsigned int4 to signed int4
-        qw = qw - 8  # now in range [-8, 7]
+        # Unpack int4 weights from int32.
+        # Each int32 → 8 int4 values (one per nibble).
+        qw_int8 = self.qweight.to(torch.int8)  # [out, in/8]
+        qw = torch.zeros(out_features, in_features, dtype=torch.int8, device=qw_int8.device)
+        for nibble in range(8):
+            qw[:, nibble::8] = (qw_int8 >> (nibble * 4)) & 0x0F
+        # Subtract 8 to convert unsigned int4 [0, 15] → signed int4 [-8, 7]
+        qw = qw - 8
 
-        # Unpack int4 zeros
-        qz = self.qzeros.to(torch.int8)  # [out, num_groups/8]
-        qz_low = qz & 0x0F
-        qz_high = (qz >> 4) & 0x0F
-        qz = torch.stack([qz_low, qz_high], dim=-1).reshape(out_features, num_groups)
-        qz = qz - 8  # signed int4
+        qz_int8 = self.qzeros.to(torch.int8)  # [out, num_groups/8]
+        qz = torch.zeros(out_features, num_groups, dtype=torch.int8, device=qz_int8.device)
+        for nibble in range(8):
+            qz[:, nibble::8] = (qz_int8 >> (nibble * 4)) & 0x0F
+        qz = qz - 8
 
         # Dequantize: weight_fp16 = scale * (qweight - zero)
         # Reshape for broadcasting: [out, num_groups, group_size]
