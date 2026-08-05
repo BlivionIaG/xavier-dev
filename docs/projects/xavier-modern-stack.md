@@ -62,6 +62,9 @@ available on the stock JetPack 5.1.7.
   - No sysfs entry for recovery mode
   - `sudo reboot --force forced-recovery` was IGNORED — board rebooted
     normally to r35.6.5 (not recovery mode)
+  - GPIO approach (set MAX77620 GPIO504 to output-low, reboot) FAILED —
+    PMIC does not retain GPIO config across power cycles, board booted
+    normally. Kernel auto-cleaned up GPIO after reboot (no stuck state).
 - **Blocker**: Only manual recovery works (recovery button + power button).
   This requires physical access to the board.
 - **Next step**: User must manually enter recovery mode, then run
