@@ -70,18 +70,14 @@ class AWQLayer:
         # Unpack int4 weights from int32.
         # Each int32 -> 8 int4 values (one per nibble).
         qw_int8 = self.qweight.to(torch.int8)  # [out, in/8]
-        qw = torch.zeros(
-            out_features, in_features, dtype=torch.int8, device=qw_int8.device
-        )
+        qw = torch.zeros(out_features, in_features, dtype=torch.int8, device=qw_int8.device)
         for nibble in range(8):
             qw[:, nibble::8] = (qw_int8 >> (nibble * 4)) & 0x0F
         # Subtract 8 to convert unsigned int4 [0, 15] -> signed int4 [-8, 7]
         qw = qw - 8
 
         qz_int8 = self.qzeros.to(torch.int8)  # [out, num_groups/8]
-        qz = torch.zeros(
-            out_features, num_groups, dtype=torch.int8, device=qz_int8.device
-        )
+        qz = torch.zeros(out_features, num_groups, dtype=torch.int8, device=qz_int8.device)
         for nibble in range(8):
             qz[:, nibble::8] = (qz_int8 >> (nibble * 4)) & 0x0F
         qz = qz - 8

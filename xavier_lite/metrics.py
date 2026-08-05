@@ -46,9 +46,7 @@ class InferenceMetrics:
         if kv_cache is not None:
             self._kv_cache_ref = kv_cache
 
-    def record_request(
-        self, prompt_tokens: int, generated_tokens: int, duration_s: float
-    ) -> None:
+    def record_request(self, prompt_tokens: int, generated_tokens: int, duration_s: float) -> None:
         with self._lock:
             self.total_requests += 1
             self.total_prefill_tokens += prompt_tokens
@@ -99,9 +97,7 @@ class InferenceMetrics:
                     kv_memory_mb = self._kv_cache_ref.memory_mb()
                 except Exception:
                     pass
-            kv_usage_ratio = (
-                kv_blocks_used / kv_blocks_total if kv_blocks_total > 0 else 0.0
-            )
+            kv_usage_ratio = kv_blocks_used / kv_blocks_total if kv_blocks_total > 0 else 0.0
 
             return {
                 # Process
@@ -117,12 +113,8 @@ class InferenceMetrics:
                 "p99_token_latency_ms": round(p99_latency, 2),
                 # Throughput
                 "avg_batch_size": round(avg_batch, 2),
-                "requests_per_min": round(
-                    self.total_requests / max(uptime_s / 60, 1e-6), 2
-                ),
-                "tokens_per_min": round(
-                    self.total_tokens_generated / max(uptime_s / 60, 1e-6), 2
-                ),
+                "requests_per_min": round(self.total_requests / max(uptime_s / 60, 1e-6), 2),
+                "tokens_per_min": round(self.total_tokens_generated / max(uptime_s / 60, 1e-6), 2),
                 # Scheduler state
                 "active_slots": active_slots,
                 # KV cache state

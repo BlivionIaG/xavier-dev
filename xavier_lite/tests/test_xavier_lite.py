@@ -235,22 +235,16 @@ class TestScheduler:
 
     def test_initial_state(self):
         cache = PagedKVCache(1, 1, 2, num_blocks=4, block_size=2, device="cpu")
-        sched = ContinuousBatchingScheduler(
-            MockModel(), cache, num_slots=4, block_size=2
-        )
+        sched = ContinuousBatchingScheduler(MockModel(), cache, num_slots=4, block_size=2)
         assert len(sched.slots) == 4
         assert all(s.state == SlotState.EMPTY for s in sched.slots)
 
     def test_assign_pending(self):
         cache = PagedKVCache(1, 1, 2, num_blocks=8, block_size=4, device="cpu")
-        sched = ContinuousBatchingScheduler(
-            MockModel(), cache, num_slots=4, block_size=4
-        )
+        sched = ContinuousBatchingScheduler(MockModel(), cache, num_slots=4, block_size=4)
         for i in range(3):
             sched.submit(
-                GenerationRequest(
-                    request_id=f"r{i}", prompt_tokens=[1, 2], max_new_tokens=5
-                )
+                GenerationRequest(request_id=f"r{i}", prompt_tokens=[1, 2], max_new_tokens=5)
             )
         asyncio.run(sched._assign_pending())
         n_active = sum(1 for s in sched.slots if s.state == SlotState.PREFILL)
@@ -259,15 +253,9 @@ class TestScheduler:
     def test_overflow_requests_queued(self):
         """Submitting more than num_slots leaves extras in the queue."""
         cache = PagedKVCache(1, 1, 2, num_blocks=16, block_size=4, device="cpu")
-        sched = ContinuousBatchingScheduler(
-            MockModel(), cache, num_slots=2, block_size=4
-        )
+        sched = ContinuousBatchingScheduler(MockModel(), cache, num_slots=2, block_size=4)
         for i in range(5):
-            sched.submit(
-                GenerationRequest(
-                    request_id=f"r{i}", prompt_tokens=[1], max_new_tokens=2
-                )
-            )
+            sched.submit(GenerationRequest(request_id=f"r{i}", prompt_tokens=[1], max_new_tokens=2))
         asyncio.run(sched._assign_pending())
         n_active = sum(1 for s in sched.slots if s.state == SlotState.PREFILL)
         assert n_active == 2

@@ -39,9 +39,7 @@ def sample_token(
     if top_k > 0:
         k = min(top_k, scaled.size(-1))
         kth_vals = torch.kthvalue(scaled, k).values
-        scaled = torch.where(
-            scaled < kth_vals, torch.full_like(scaled, float("-inf")), scaled
-        )
+        scaled = torch.where(scaled < kth_vals, torch.full_like(scaled, float("-inf")), scaled)
 
     probs = F.softmax(scaled, dim=-1)
 

@@ -55,15 +55,9 @@ from xavier_lite.engine.forward import batched_forward
 def _make_awq_layer(out_features: int, in_features: int, num_groups: int = 8):
     assert in_features % 8 == 0
     return AWQLayer(
-        qweight=torch.randint(
-            0, 16, (out_features, in_features // 8), dtype=torch.int32
-        ),
-        scales=torch.ones(
-            out_features, max(1, in_features // 128), dtype=torch.float16
-        ),
-        qzeros=torch.zeros(
-            out_features, max(1, (in_features // 128) // 8), dtype=torch.int32
-        ),
+        qweight=torch.randint(0, 16, (out_features, in_features // 8), dtype=torch.int32),
+        scales=torch.ones(out_features, max(1, in_features // 128), dtype=torch.float16),
+        qzeros=torch.zeros(out_features, max(1, (in_features // 128) // 8), dtype=torch.int32),
     )
 
 
@@ -90,9 +84,7 @@ def make_bench_model(config: ModelConfig) -> AWQModel:
     for i in range(nl):
         p = f"model.layers.{i}"
         entries[f"{p}.input_layernorm.weight"] = torch.ones(h, dtype=torch.float16)
-        entries[f"{p}.post_attention_layernorm.weight"] = torch.ones(
-            h, dtype=torch.float16
-        )
+        entries[f"{p}.post_attention_layernorm.weight"] = torch.ones(h, dtype=torch.float16)
         entries[f"{p}.self_attn.q_proj"] = _make_awq_layer(nh * hd, h, g)
         entries[f"{p}.self_attn.k_proj"] = _make_awq_layer(nkv * hd, h, g)
         entries[f"{p}.self_attn.v_proj"] = _make_awq_layer(nkv * hd, h, g)
@@ -121,9 +113,7 @@ def bench_one_config(model, kv_cache, num_slots, tokens_per_slot, warmup, runs, 
                 prompt_tokens=list(range(tokens_per_slot)),
                 max_new_tokens=tokens_per_slot,
             )
-        input_ids = torch.tensor(
-            [s.request.prompt_tokens[-1] for s in slots], dtype=torch.long
-        )
+        input_ids = torch.tensor([s.request.prompt_tokens[-1] for s in slots], dtype=torch.long)
         positions = torch.tensor([s.seq_pos for s in slots], dtype=torch.long)
 
         t0 = time.perf_counter()
@@ -264,9 +254,7 @@ def main() -> int:
     print(f"Device: {'cuda' if torch.cuda.is_available() else 'cpu'}")
     if not torch.cuda.is_available():
         print("WARNING: running on CPU with PyTorch fallback (dequantize+matmul).")
-        print(
-            "         On Xavier with 1Cat-VLLM AWQ kernel (Phase 2.1), expect ~10x speedup."
-        )
+        print("         On Xavier with 1Cat-VLLM AWQ kernel (Phase 2.1), expect ~10x speedup.")
     if args.json:
         Path(args.json).write_text(
             json.dumps(

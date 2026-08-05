@@ -122,9 +122,7 @@ class TestInferenceMetrics:
     def test_attach_scheduler_active_slots(self):
         """attach(scheduler=...) populates active_slots in snapshot."""
         cache = PagedKVCache(1, 1, 2, num_blocks=4, block_size=2, device="cpu")
-        sched = ContinuousBatchingScheduler(
-            _MockModel(), cache, num_slots=4, block_size=2
-        )
+        sched = ContinuousBatchingScheduler(_MockModel(), cache, num_slots=4, block_size=2)
         sched.slots[0].state = SlotState.PREFILL
         sched.slots[2].state = SlotState.DECODE
         m = InferenceMetrics()

@@ -84,9 +84,7 @@ class ContinuousBatchingScheduler:
             await self._assign_pending()
             # 2. Get active slots
             active_slots = [
-                s
-                for s in self.slots
-                if s.state in (SlotState.PREFILL, SlotState.DECODE)
+                s for s in self.slots if s.state in (SlotState.PREFILL, SlotState.DECODE)
             ]
             if not active_slots:
                 await asyncio.sleep(0.001)  # 1ms idle
@@ -141,18 +139,14 @@ class ContinuousBatchingScheduler:
         )
 
         try:
-            logits = batched_forward(
-                self.model, input_ids, positions, active_slots, self.kv_cache
-            )
+            logits = batched_forward(self.model, input_ids, positions, active_slots, self.kv_cache)
             temperatures = torch.tensor(
                 [s.request.temperature for s in active_slots], device=logits.device
             )
             top_ks = torch.tensor(
                 [40 for _ in active_slots], dtype=torch.long, device=logits.device
             )
-            top_ps = torch.tensor(
-                [s.request.top_p for s in active_slots], device=logits.device
-            )
+            top_ps = torch.tensor([s.request.top_p for s in active_slots], device=logits.device)
             tokens = batched_sample(logits, temperatures, top_ks, top_ps)
         except Exception:
             for slot in active_slots:
@@ -211,10 +205,17 @@ class ContinuousBatchingScheduler:
 #       # 1. Build batched input
 #       input_ids, positions = self._build_batch(active_slots)
 #       # 2. Forward pass
-#       logits = await batched_forward(self.model, input_ids, positions, active_slots, self.kv_cache)
+#       logits = await batched_forward(
+#           self.model, input_ids, positions, active_slots, self.kv_cache,
+#       )
 #       # 3. Sample
 #       for i, slot in enumerate(active_slots):
-#           token = sample_token(logits[i], slot.request.temperature, slot.request.top_p, slot.request.top_k)
+#           token = sample_token(
+#               logits[i],
+#               slot.request.temperature,
+#               slot.request.top_p,
+#               slot.request.top_k,
+#           )
 #           slot.request.generated_tokens.append(token)
 #           if slot.request.on_token:
 #               await slot.request.on_token(token)

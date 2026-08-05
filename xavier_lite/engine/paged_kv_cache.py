@@ -114,9 +114,7 @@ class PagedKVCache:
         if layer_idx == 0:
             self.seq_lens[slot_id] += 1
 
-    def get_kv_for_slot(
-        self, slot_id: int, layer_idx: int
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    def get_kv_for_slot(self, slot_id: int, layer_idx: int) -> Tuple[torch.Tensor, torch.Tensor]:
         """Get all K, V for a slot at a given layer, as contiguous tensors.
 
         Returns:

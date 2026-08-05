@@ -65,9 +65,7 @@ class TestRMSNorm:
         w = torch.full((8,), 3.0, dtype=torch.float32)
         y = rms_norm(x, w)
         # After RMSNorm (var=1, so x*rsqrt(1+eps) ~ 1), then * 3.0 = 3.0
-        assert torch.allclose(
-            y, torch.full((2, 8), 3.0, dtype=torch.float32), atol=1e-2
-        )
+        assert torch.allclose(y, torch.full((2, 8), 3.0, dtype=torch.float32), atol=1e-2)
 
     def test_dtype_preserved(self):
         x = torch.randn(2, 8, dtype=torch.float16)
@@ -289,9 +287,7 @@ def _make_tiny_awq_model(
     )
     entries = {}
     # Embedding
-    entries["model.embed_tokens.weight"] = torch.randn(
-        vocab_size, hidden_size, dtype=torch.float16
-    )
+    entries["model.embed_tokens.weight"] = torch.randn(vocab_size, hidden_size, dtype=torch.float16)
     # Final norm
     entries["model.norm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
     # LM head (unquantized, tied to embedding)
@@ -299,9 +295,7 @@ def _make_tiny_awq_model(
     # Per-layer
     for i in range(num_layers):
         prefix = f"model.layers.{i}"
-        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(
-            hidden_size, dtype=torch.float16
-        )
+        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
         entries[f"{prefix}.post_attention_layernorm.weight"] = torch.ones(
             hidden_size, dtype=torch.float16
         )
@@ -592,11 +586,7 @@ class TestForwardSchedulerIntegration:
         # Run the scheduler for a few steps
         async def run():
             await sched._assign_pending()
-            active = [
-                s
-                for s in sched.slots
-                if s.state in (SlotState.PREFILL, SlotState.DECODE)
-            ]
+            active = [s for s in sched.slots if s.state in (SlotState.PREFILL, SlotState.DECODE)]
             assert len(active) == 1
             await sched._step(active)
             return active[0]

@@ -51,9 +51,7 @@ class TestTokenizerFallback:
             {"role": "system", "content": "You are helpful."},
             {"role": "user", "content": "Hi"},
         ]
-        result = tok.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
+        result = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         assert "system: You are helpful." in result
         assert "user: Hi" in result
         assert "assistant:" in result
@@ -62,9 +60,7 @@ class TestTokenizerFallback:
         """Chat template with tokenize=True returns List[int]."""
         tok = Tokenizer("nonexistent")
         messages = [{"role": "user", "content": "Hi"}]
-        result = tok.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True
-        )
+        result = tok.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
         assert isinstance(result, list)
         assert all(isinstance(i, int) for i in result)
 

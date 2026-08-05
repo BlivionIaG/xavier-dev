@@ -67,9 +67,7 @@ def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> torch.
 def _rope_freqs(head_dim: int, theta: float, device: torch.device) -> torch.Tensor:
     """Precompute RoPE inverse frequencies [head_dim/2]."""
     # Frequencies for half-rotation pairs (even/odd dim pairs)
-    inv_freq = 1.0 / (
-        theta ** (torch.arange(0, head_dim, 2, device=device).float() / head_dim)
-    )
+    inv_freq = 1.0 / (theta ** (torch.arange(0, head_dim, 2, device=device).float() / head_dim))
     return inv_freq
 
 
@@ -164,9 +162,7 @@ def scaled_dot_product_attention(
         attn_out: [num_heads, head_dim]
     """
     # GQA expansion
-    k, v = _expand_kv_for_gqa(
-        k, v, num_q_heads
-    )  # each [seq_len, num_q_heads, head_dim]
+    k, v = _expand_kv_for_gqa(k, v, num_q_heads)  # each [seq_len, num_q_heads, head_dim]
 
     # [num_heads, seq_len, head_dim]
     k = k.permute(1, 0, 2).to(torch.float32)
@@ -252,15 +248,9 @@ def batched_forward(
         q_proj: AWQLayer = model.get(f"{prefix}.self_attn.q_proj")
         k_proj: AWQLayer = model.get(f"{prefix}.self_attn.k_proj")
         v_proj: AWQLayer = model.get(f"{prefix}.self_attn.v_proj")
-        q = awq_linear(
-            x_norm, q_proj.qweight, q_proj.scales, q_proj.qzeros, q_proj.bias
-        )
-        k = awq_linear(
-            x_norm, k_proj.qweight, k_proj.scales, k_proj.qzeros, k_proj.bias
-        )
-        v = awq_linear(
-            x_norm, v_proj.qweight, v_proj.scales, v_proj.qzeros, v_proj.bias
-        )
+        q = awq_linear(x_norm, q_proj.qweight, q_proj.scales, q_proj.qzeros, q_proj.bias)
+        k = awq_linear(x_norm, k_proj.qweight, k_proj.scales, k_proj.qzeros, k_proj.bias)
+        v = awq_linear(x_norm, v_proj.qweight, v_proj.scales, v_proj.qzeros, v_proj.bias)
 
         # 2c. Reshape for multi-head attention
         # [batch, num_heads, head_dim] for Q; [batch, num_kv_heads, head_dim] for K, V
@@ -280,17 +270,13 @@ def batched_forward(
         for i, slot in enumerate(active_slots):
             K_slot, V_slot = kv_cache.get_kv_for_slot(slot.slot_id, layer_idx)
             # K_slot, V_slot: [seq_len, num_kv_heads, head_dim]
-            attn_outs.append(
-                scaled_dot_product_attention(q[i], K_slot, V_slot, num_heads)
-            )
+            attn_outs.append(scaled_dot_product_attention(q[i], K_slot, V_slot, num_heads))
         attn_out = torch.stack(attn_outs, dim=0)  # [batch, num_heads, head_dim]
         attn_out = attn_out.reshape(batch_size, hidden_size)
 
         # 2g. Output projection
         o_proj: AWQLayer = model.get(f"{prefix}.self_attn.o_proj")
-        o = awq_linear(
-            attn_out, o_proj.qweight, o_proj.scales, o_proj.qzeros, o_proj.bias
-        )
+        o = awq_linear(attn_out, o_proj.qweight, o_proj.scales, o_proj.qzeros, o_proj.bias)
 
         # 2h. Residual
         x = x + o
@@ -310,9 +296,7 @@ def batched_forward(
             gate_proj.qzeros,
             gate_proj.bias,
         )
-        up = awq_linear(
-            x_norm, up_proj.qweight, up_proj.scales, up_proj.qzeros, up_proj.bias
-        )
+        up = awq_linear(x_norm, up_proj.qweight, up_proj.scales, up_proj.qzeros, up_proj.bias)
         ffn_in = F.silu(gate) * up
         ffn_out = awq_linear(
             ffn_in,

@@ -39,9 +39,7 @@ def _awq_layer(out_features, in_features, num_groups=None):
     if num_groups is None:
         num_groups = max(1, in_features // 128)
     return AWQLayer(
-        qweight=torch.randint(
-            0, 16, (out_features, in_features // 8), dtype=torch.int32
-        ),
+        qweight=torch.randint(0, 16, (out_features, in_features // 8), dtype=torch.int32),
         scales=torch.ones(out_features, num_groups, dtype=torch.float16),
         qzeros=torch.zeros(out_features, max(1, num_groups // 8), dtype=torch.int32),
     )
@@ -67,27 +65,19 @@ def _make_stress_model(
         max_seq_len=64,
     )
     entries = {
-        "model.embed_tokens.weight": torch.randn(
-            vocab_size, hidden_size, dtype=torch.float16
-        ),
+        "model.embed_tokens.weight": torch.randn(vocab_size, hidden_size, dtype=torch.float16),
         "model.norm.weight": torch.ones(hidden_size, dtype=torch.float16),
         "lm_head.weight": torch.randn(vocab_size, hidden_size, dtype=torch.float16),
     }
     for i in range(num_layers):
         p = f"model.layers.{i}"
-        entries[f"{p}.input_layernorm.weight"] = torch.ones(
-            hidden_size, dtype=torch.float16
-        )
+        entries[f"{p}.input_layernorm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
         entries[f"{p}.post_attention_layernorm.weight"] = torch.ones(
             hidden_size, dtype=torch.float16
         )
         entries[f"{p}.self_attn.q_proj"] = _awq_layer(num_heads * head_dim, hidden_size)
-        entries[f"{p}.self_attn.k_proj"] = _awq_layer(
-            num_kv_heads * head_dim, hidden_size
-        )
-        entries[f"{p}.self_attn.v_proj"] = _awq_layer(
-            num_kv_heads * head_dim, hidden_size
-        )
+        entries[f"{p}.self_attn.k_proj"] = _awq_layer(num_kv_heads * head_dim, hidden_size)
+        entries[f"{p}.self_attn.v_proj"] = _awq_layer(num_kv_heads * head_dim, hidden_size)
         entries[f"{p}.self_attn.o_proj"] = _awq_layer(hidden_size, num_heads * head_dim)
         entries[f"{p}.mlp.gate_proj"] = _awq_layer(intermediate_size, hidden_size)
         entries[f"{p}.mlp.up_proj"] = _awq_layer(intermediate_size, hidden_size)
@@ -104,20 +94,14 @@ def _make_scheduler(model, num_slots=4, block_size=4, num_blocks=32):
         block_size=block_size,
         device="cpu",
     )
-    return ContinuousBatchingScheduler(
-        model, kv_cache, num_slots=num_slots, block_size=block_size
-    )
+    return ContinuousBatchingScheduler(model, kv_cache, num_slots=num_slots, block_size=block_size)
 
 
 async def _run_until_done(scheduler, max_iters=200):
     """Run the scheduler until all slots are empty or max_iters is reached."""
     for _ in range(max_iters):
         await scheduler._assign_pending()
-        active = [
-            s
-            for s in scheduler.slots
-            if s.state in (SlotState.PREFILL, SlotState.DECODE)
-        ]
+        active = [s for s in scheduler.slots if s.state in (SlotState.PREFILL, SlotState.DECODE)]
         if not active:
             return
         await scheduler._step(active)
@@ -148,7 +132,7 @@ class TestConcurrentRequests:
             req = sched.get_request(f"r{i}")
             assert req is not None, f"Request r{i} not found"
             assert 0 < len(req.generated_tokens) <= max_new_tokens, (
-                f"Request r{i} generated {len(req.generated_tokens)} tokens, expected 1-{max_new_tokens}"
+                f"r{i}: got {len(req.generated_tokens)} tokens, expected 1-{max_new_tokens}"
             )
 
     def test_no_kv_cache_leak_after_completion(self):
@@ -186,9 +170,7 @@ class TestConcurrentRequests:
         asyncio.run(_run_until_done(sched, max_iters=50))
 
         for s in sched.slots:
-            assert s.state == SlotState.EMPTY, (
-                f"Slot {s.slot_id} stuck in {s.state.name}"
-            )
+            assert s.state == SlotState.EMPTY, f"Slot {s.slot_id} stuck in {s.state.name}"
 
     def test_excess_requests_queue_dont_fail(self):
         model = _make_stress_model()
@@ -230,14 +212,10 @@ class TestConcurrentRequests:
         asyncio.run(_run_until_done(sched, max_iters=100))
         elapsed = time.perf_counter() - t0
 
-        total_tokens = sum(
-            len(sched.get_request(f"r{i}").generated_tokens) for i in range(4)
-        )
+        total_tokens = sum(len(sched.get_request(f"r{i}").generated_tokens) for i in range(4))
         assert total_tokens > 0
         assert elapsed > 0
-        assert elapsed < 10.0, (
-            f"Stress run too slow: {elapsed:.2f}s for {total_tokens} tokens"
-        )
+        assert elapsed < 10.0, f"Stress run too slow: {elapsed:.2f}s for {total_tokens} tokens"
 
 
 class TestSchedulerLifecycle:

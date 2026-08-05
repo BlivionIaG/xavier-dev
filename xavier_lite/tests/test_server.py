@@ -55,32 +55,20 @@ def _make_mock_awq_model(config):
         )
 
     entries = {
-        "model.embed_tokens.weight": torch.randn(
-            vocab_size, hidden_size, dtype=torch.float16
-        ),
+        "model.embed_tokens.weight": torch.randn(vocab_size, hidden_size, dtype=torch.float16),
         "model.norm.weight": torch.ones(hidden_size, dtype=torch.float16),
         "lm_head.weight": torch.randn(vocab_size, hidden_size, dtype=torch.float16),
     }
     for i in range(num_layers):
         prefix = f"model.layers.{i}"
-        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(
-            hidden_size, dtype=torch.float16
-        )
+        entries[f"{prefix}.input_layernorm.weight"] = torch.ones(hidden_size, dtype=torch.float16)
         entries[f"{prefix}.post_attention_layernorm.weight"] = torch.ones(
             hidden_size, dtype=torch.float16
         )
-        entries[f"{prefix}.self_attn.q_proj"] = _awq_layer(
-            num_heads * head_dim, hidden_size
-        )
-        entries[f"{prefix}.self_attn.k_proj"] = _awq_layer(
-            num_kv_heads * head_dim, hidden_size
-        )
-        entries[f"{prefix}.self_attn.v_proj"] = _awq_layer(
-            num_kv_heads * head_dim, hidden_size
-        )
-        entries[f"{prefix}.self_attn.o_proj"] = _awq_layer(
-            hidden_size, num_heads * head_dim
-        )
+        entries[f"{prefix}.self_attn.q_proj"] = _awq_layer(num_heads * head_dim, hidden_size)
+        entries[f"{prefix}.self_attn.k_proj"] = _awq_layer(num_kv_heads * head_dim, hidden_size)
+        entries[f"{prefix}.self_attn.v_proj"] = _awq_layer(num_kv_heads * head_dim, hidden_size)
+        entries[f"{prefix}.self_attn.o_proj"] = _awq_layer(hidden_size, num_heads * head_dim)
         entries[f"{prefix}.mlp.gate_proj"] = _awq_layer(intermediate_size, hidden_size)
         entries[f"{prefix}.mlp.up_proj"] = _awq_layer(intermediate_size, hidden_size)
         entries[f"{prefix}.mlp.down_proj"] = _awq_layer(hidden_size, intermediate_size)
@@ -97,11 +85,7 @@ class MockTokenizer:
 
     def encode(self, text: str):
         # Deterministic: each char → a token id 1-26 (a-z) + space=27
-        return [
-            min(98, max(1, ord(c.lower()) - 96))
-            for c in text
-            if c.isalnum() or c == " "
-        ][:32]
+        return [min(98, max(1, ord(c.lower()) - 96)) for c in text if c.isalnum() or c == " "][:32]
 
     def decode(self, ids):
         return "".join(chr(i + 96) for i in ids if 0 < i < 27)
@@ -345,9 +329,7 @@ class TestServerErrorHandling:
             mock_init.return_value = None
             app = create_app(config)
             with TestClient(app) as client:
-                r = client.post(
-                    "/v1/completions", json={"prompt": "test", "max_tokens": 2}
-                )
+                r = client.post("/v1/completions", json={"prompt": "test", "max_tokens": 2})
                 assert r.status_code == 503
                 assert "not ready" in r.json()["detail"]
 

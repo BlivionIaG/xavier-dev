@@ -149,9 +149,7 @@ def create_app(config) -> "FastAPI":
     @app.get("/metrics")
     async def metrics():
         """Prometheus-format metrics for scraping."""
-        return Response(
-            content=render_prometheus(_metrics.snapshot()), media_type="text/plain"
-        )
+        return Response(content=render_prometheus(_metrics.snapshot()), media_type="text/plain")
 
     @app.get("/v1/models")
     async def list_models():
@@ -209,9 +207,7 @@ async def _handle_completion(
     from xavier_lite.engine.scheduler import GenerationRequest
 
     if not hasattr(app.state, "scheduler") or app.state.scheduler is None:
-        raise HTTPException(
-            status_code=503, detail="Server not ready: scheduler not initialized"
-        )
+        raise HTTPException(status_code=503, detail="Server not ready: scheduler not initialized")
 
     tokenizer = getattr(app.state, "tokenizer", None)
     if tokenizer is not None:
@@ -229,9 +225,7 @@ async def _handle_completion(
     )
 
     if stream:
-        return StreamingResponse(
-            _stream_response(app, gen_req), media_type="text/event-stream"
-        )
+        return StreamingResponse(_stream_response(app, gen_req), media_type="text/event-stream")
     else:
         generated = []
         event = asyncio.Event()
