@@ -276,6 +276,39 @@ data: {"id":"cmpl-...","choices":[{"text":"","finish_reason":"length"}]}\n\n
 data: [DONE]\n\n
 ```
 
+### Multiple completions (n)
+
+Pass `"n": 2` to generate 2 independent completions from the same prompt
+in a single request. They run in parallel via `asyncio.gather` (capped
+by the scheduler's slot count). The response carries `n` choices in
+the `choices` array, each with its own `index`, `text`, and
+`finish_reason`. `n>1` with `stream=true` returns 400 (OpenAI rule).
+
+```json
+{"prompt": "hi", "n": 2, "max_tokens": 20}
+```
+
+### Reproducibility (seed)
+
+Pass `"seed": 42` to make the output deterministic. Same seed + same
+prompt + same parameters → same tokens. For `n>1`, each completion
+gets a distinct seed (`seed`, `seed+1`, ...) so they diverge.
+
+```json
+{"prompt": "hi", "seed": 42, "max_tokens": 20}
+```
+
+### Repetition control (presence + frequency penalty)
+
+`presence_penalty` (range -2.0 to 2.0) subtracts from the logit of any
+token that has already appeared at least once. `frequency_penalty`
+subtracts `count * penalty` from each repeated token's logit. Both
+default to 0.0 (disabled). Positive values suppress repetition.
+
+```json
+{"prompt": "hi", "presence_penalty": 0.5, "frequency_penalty": 0.5, "max_tokens": 20}
+```
+
 ### CORS
 
 `config.server.cors_origins` (default `["*"]`) controls which origins
