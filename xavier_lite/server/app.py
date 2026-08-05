@@ -58,6 +58,7 @@ class ChatCompletionRequest(BaseModel):
     presence_penalty: Optional[float] = 0.0
     frequency_penalty: Optional[float] = 0.0
     logit_bias: Optional[Dict[str, float]] = None
+    user: Optional[str] = None
 
 
 class CompletionRequest(BaseModel):
@@ -73,6 +74,8 @@ class CompletionRequest(BaseModel):
     presence_penalty: Optional[float] = 0.0
     frequency_penalty: Optional[float] = 0.0
     logit_bias: Optional[Dict[str, float]] = None
+    echo: Optional[bool] = False
+    user: Optional[str] = None
 
 
 def _init_engine(app: "FastAPI", config) -> None:
@@ -270,6 +273,7 @@ def create_app(config) -> "FastAPI":
             req.presence_penalty,
             req.frequency_penalty,
             _logit_bias_int(req.logit_bias),
+            req.echo,
         )
 
     return app
@@ -346,6 +350,7 @@ async def _handle_completion(
     presence_penalty: float = 0.0,
     frequency_penalty: float = 0.0,
     logit_bias: Optional[Dict[int, float]] = None,
+    echo: bool = False,
 ):
     """Handle a completion request (shared logic for chat + text).
 
@@ -362,6 +367,7 @@ async def _handle_completion(
         frequency_penalty: OpenAI-style frequency penalty (-2.0 to 2.0).
         logit_bias: dict mapping token_id -> bias value. OpenAI-style
             logit bias (-100 to 100; -100 bans, 100 forces).
+        echo: If True, prepend the decoded prompt to each choice's text.
     """
     from xavier_lite.engine.scheduler import GenerationRequest
 
@@ -416,7 +422,10 @@ async def _handle_completion(
 
     choices = []
     total_generated = 0
+    prompt_text = tokenizer.decode(prompt_tokens) if (echo and tokenizer is not None) else ""
     for i, (text, finish_reason, num_tokens) in enumerate(results):
+        if echo:
+            text = prompt_text + text
         choices.append({"text": text, "index": i, "finish_reason": finish_reason})
         total_generated += num_tokens
 

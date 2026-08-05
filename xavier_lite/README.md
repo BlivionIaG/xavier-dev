@@ -319,6 +319,27 @@ token, 100 forces it. Keys are strings (JSON object key convention).
 {"prompt": "hi", "logit_bias": {"99": -100, "100": 50}, "max_tokens": 20}
 ```
 
+### Echo (include prompt in output)
+
+`echo=true` on `/v1/completions` prepends the decoded prompt to each
+choice's `text`. Useful for inspecting what the model sees or for
+debugging prompt-template issues. Default is `false`.
+
+```json
+{"prompt": "Hello", "echo": true, "max_tokens": 20}
+```
+
+### User identifier (tracking)
+
+`user` is a free-form string on both endpoints for client-side
+identification (analytics, abuse detection). The server stores it
+on the request and logs it but does not enforce auth or rate limiting
+based on it.
+
+```json
+{"prompt": "hi", "user": "user-abc-123", "max_tokens": 20}
+```
+
 ### CORS
 
 `config.server.cors_origins` (default `["*"]`) controls which origins

@@ -879,5 +879,110 @@ class TestServerSamplingParams:
                 assert r.json()["choices"][0]["text"] is not None
 
 
+class TestServerEchoAndUser:
+    """echo and user parameters (OpenAI API tracking/debug fields)."""
+
+    def test_completion_echo_prepends_prompt(self):
+        """POST /v1/completions with echo=true includes the prompt in the output."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hello", "max_tokens": 2, "temperature": 1.0, "echo": True},
+                )
+                assert r.status_code == 200
+                text = r.json()["choices"][0]["text"]
+                prompt_decoded = app.state.tokenizer.decode(app.state.tokenizer.encode("hello"))
+                assert text.startswith(prompt_decoded)
+
+    def test_completion_echo_default_omits_prompt(self):
+        """POST /v1/completions without echo (default) does NOT prepend the prompt."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hello", "max_tokens": 2, "temperature": 1.0},
+                )
+                assert r.status_code == 200
+                text = r.json()["choices"][0]["text"]
+                prompt_decoded = app.state.tokenizer.decode(app.state.tokenizer.encode("hello"))
+                if text:
+                    assert not text.startswith(prompt_decoded)
+
+    def test_completion_accepts_user(self):
+        """POST /v1/completions with user parameter returns 200."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hi",
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "user": "user-abc-123",
+                    },
+                )
+                assert r.status_code == 200
+
+    def test_chat_completion_accepts_user(self):
+        """POST /v1/chat/completions with user parameter returns 200."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/chat/completions",
+                    json={
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "user": "user-abc-123",
+                    },
+                )
+                assert r.status_code == 200
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
