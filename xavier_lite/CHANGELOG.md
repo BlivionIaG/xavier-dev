@@ -10,6 +10,15 @@ this project follows [Semantic Versioning](https://semver.org/).
 - `n` parameter for multiple completions per request (OpenAI API). All
   `n` completions run in parallel via `asyncio.gather`. `n=1` with
   `stream=true` only; `n>1` with `stream=true` returns 400.
+- `seed` parameter for reproducible sampling (OpenAI API). Sets
+  `torch.manual_seed` before sampling; same seed → same token from
+  same logits. For `n>1`, each completion gets a distinct seed
+  (`seed`, `seed+1`, ...).
+- `presence_penalty` and `frequency_penalty` parameters (OpenAI API).
+  Implemented via new `apply_repetition_penalty()` in `sampling.py`:
+  subtracts `presence_penalty` from logits of any token that has
+  appeared at least once, and `frequency_penalty * count` from logits
+  of repeated tokens. Per-slot in `batched_sample`. Range -2.0 to 2.0.
 - CORS middleware (configurable via `config.server.cors_origins`,
   default `["*"]`). Browser clients can call the API without a proxy.
 - Optional Bearer-token auth on `/v1/*` endpoints (configurable via
@@ -18,8 +27,15 @@ this project follows [Semantic Versioning](https://semver.org/).
 - Edge case test suite (`xavier_lite/tests/test_edge_cases.py`): 20 new
   tests covering PagedKVCache, scheduler, sampling, and AWQModel edge
   paths.
+- 13 new sampling tests: 7 for repetition penalty (presence,
+  frequency, combined, no-op cases, immutability, out-of-range),
+  5 for seed reproducibility (same seed, different seeds, global RNG,
+  consecutive calls, batched), 1 for per-slot penalties.
+- 2 new server tests: `/v1/completions` and `/v1/chat/completions`
+  accept `seed`, `presence_penalty`, `frequency_penalty`.
 - `xavier_lite/Makefile` with `test`, `lint`, `format`, `run`, `bench`,
   `profile-memory`, `clean` targets.
+- `xavier_lite/CHANGELOG.md` (this file).
 - HTTP API section in `README.md` documenting chat template, stop
   sequences, streaming, CORS, and auth.
 
@@ -40,6 +56,8 @@ this project follows [Semantic Versioning](https://semver.org/).
   the first matching stop string and sets `finish_reason="stop"`.
 - Streaming final event lacked `finish_reason`. Now emits a final event
   with `finish_reason` plus the `[DONE]` sentinel.
+- Scheduler's `_step()` hardcoded `top_k=40` instead of reading
+  `s.request.top_k`. Now uses per-request value.
 
 ## [0.1.0] - 2026-08-05
 
