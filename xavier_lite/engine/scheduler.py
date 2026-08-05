@@ -125,7 +125,7 @@ class ContinuousBatchingScheduler:
              else s.request.prompt_tokens[0]
              for s in active_slots],
             dtype=torch.long,
-            device=next(self.model.layers.values()).qweight.device,
+            device=self.model.device,
         )
         positions = torch.tensor(
             [s.seq_pos for s in active_slots], dtype=torch.long, device=input_ids.device,

@@ -1,10 +1,8 @@
-"""AWQ model loader: HuggingFace safetensors → packed W4A16 weights for 1Cat-vLLM kernels."""
+"""AWQ model loader: HuggingFace safetensors -> packed W4A16 weights for 1Cat-vLLM kernels."""
 
 import os
-import json
 import torch
-import numpy as np
-from typing import Dict, Optional
+from typing import Dict, Optional, Union
 from pathlib import Path
 
 # Try to import safetensors
@@ -25,11 +23,12 @@ except ImportError:
 
 class AWQLayer:
     """A single AWQ-quantized linear layer (W4A16).
-    
+
     Attributes:
         qweight: int4 weights packed into int32, shape [out_features, in_features/8]
         scales: fp16 scales, shape [out_features, num_groups]
         qzeros: int4 zero points packed into int32, shape [out_features, num_groups/8]
+        bias: fp16 bias, shape [out_features], optional
     """
     def __init__(self, qweight: torch.Tensor, scales: torch.Tensor, qzeros: torch.Tensor,
                  bias: Optional[torch.Tensor] = None):
@@ -62,12 +61,12 @@ class AWQLayer:
         group_size = in_features // num_groups
 
         # Unpack int4 weights from int32.
-        # Each int32 → 8 int4 values (one per nibble).
+        # Each int32 -> 8 int4 values (one per nibble).
         qw_int8 = self.qweight.to(torch.int8)  # [out, in/8]
         qw = torch.zeros(out_features, in_features, dtype=torch.int8, device=qw_int8.device)
         for nibble in range(8):
             qw[:, nibble::8] = (qw_int8 >> (nibble * 4)) & 0x0F
-        # Subtract 8 to convert unsigned int4 [0, 15] → signed int4 [-8, 7]
+        # Subtract 8 to convert unsigned int4 [0, 15] -> signed int4 [-8, 7]
         qw = qw - 8
 
         qz_int8 = self.qzeros.to(torch.int8)  # [out, num_groups/8]
@@ -95,25 +94,46 @@ class AWQLayer:
         return self.qweight.shape[1] * 8
 
 
+# Type alias for entries in AWQModel: either an AWQLayer (quantized linear)
+# or a plain Tensor (embedding, norm weights, etc.)
+ModelEntry = Union[AWQLayer, torch.Tensor]
+
+
 class AWQModel:
     """AWQ-quantized transformer model loaded from HuggingFace.
-    
-    Stores all layers in a flat dict for efficient GPU access.
+
+    Stores all parameters in a flat dict for efficient GPU access. The dict
+    mixes AWQLayer entries (for quantized linear projections) and plain
+    Tensor entries (for embeddings, RMSNorm weights, and possibly the
+    unquantized LM head). Use get() to fetch by HF key name and let the
+    forward pass branch on isinstance(entry, AWQLayer).
+
+    Keys follow HuggingFace naming, e.g.:
+      "model.embed_tokens.weight"             -> Tensor [vocab, hidden]
+      "model.norm.weight"                     -> Tensor [hidden]
+      "lm_head.weight"                        -> Tensor or AWQLayer
+      "model.layers.0.input_layernorm.weight" -> Tensor [hidden]
+      "model.layers.0.self_attn.q_proj"       -> AWQLayer
+      "model.layers.0.mlp.gate_proj"          -> AWQLayer
     """
-    def __init__(self, config, layers: Dict[str, AWQLayer]):
+    def __init__(self, config, entries: Dict[str, ModelEntry]):
         self.config = config  # ModelConfig
-        self.layers = layers  # Dict of layer_name -> AWQLayer
+        self.layers = entries  # Dict of layer_name -> AWQLayer | Tensor
 
     @classmethod
     def from_hf(cls, model_path: str, config) -> "AWQModel":
         """Load AWQ model from HuggingFace model path.
-        
+
         Args:
             model_path: HuggingFace model ID or local path
             config: ModelConfig with model parameters
-        
+
         Returns:
-            AWQModel with all layers loaded into CPU memory
+            AWQModel with all parameters loaded into CPU memory
+
+        Raises:
+            ImportError: if safetensors is not installed
+            FileNotFoundError: if no safetensors files found in model_path
         """
         if not HAS_SAFETENSORS:
             raise ImportError("safetensors required: pip install safetensors")
@@ -136,8 +156,10 @@ class AWQModel:
                 for key in f.keys():
                     all_tensors[key] = f.get_tensor(key)
 
-        # Build AWQ layers
-        layers = {}
+        # Build entries: AWQLayer for quantized linears, plain Tensor for everything else
+        entries: Dict[str, ModelEntry] = {}
+        n_awq = 0
+        n_tensor = 0
         for key, tensor in all_tensors.items():
             if key.endswith(".qweight"):
                 # Find corresponding scales, qzeros, bias
@@ -148,32 +170,65 @@ class AWQModel:
                 if scales is None or qzeros is None:
                     print(f"WARNING: {base} missing scales or qzeros, skipping")
                     continue
-                layers[base] = AWQLayer(tensor, scales, qzeros, bias)
+                entries[base] = AWQLayer(tensor, scales, qzeros, bias)
+                n_awq += 1
+            else:
+                # Plain tensor: embedding, norm weights, possibly lm_head
+                entries[key] = tensor
+                n_tensor += 1
 
-        print(f"Loaded {len(layers)} AWQ layers from {model_path}")
-        return cls(config, layers)
+        print(f"Loaded {n_awq} AWQ layers + {n_tensor} tensors from {model_path}")
+        return cls(config, entries)
 
     def to(self, device: torch.device) -> "AWQModel":
-        """Move all layers to device."""
-        for layer in self.layers.values():
-            layer.to(device)
+        """Move all entries to device."""
+        for k, entry in self.layers.items():
+            if isinstance(entry, AWQLayer):
+                entry.to(device)
+            else:
+                self.layers[k] = entry.to(device)
         return self
 
-    def get(self, name: str) -> AWQLayer:
-        """Get a layer by name (e.g., 'model.layers.0.self_attn.q_proj')."""
+    def get(self, name: str) -> ModelEntry:
+        """Get an entry by name (e.g., 'model.layers.0.self_attn.q_proj').
+
+        Returns either an AWQLayer or a plain Tensor. The forward pass
+        branches on isinstance(entry, AWQLayer) to choose the kernel path.
+        """
         if name not in self.layers:
-            raise KeyError(f"Layer {name} not found. Available: {list(self.layers.keys())[:5]}...")
+            # Surface a small sample of available keys to aid debugging
+            sample = list(self.layers.keys())[:8]
+            raise KeyError(f"Entry {name!r} not found. Available (first 8): {sample}")
         return self.layers[name]
 
+    def has(self, name: str) -> bool:
+        """Check if an entry exists by name."""
+        return name in self.layers
+
+    @property
+    def device(self) -> torch.device:
+        """Device of the first available tensor/weight.
+
+        Used by the scheduler to place input/position tensors.
+        """
+        for entry in self.layers.values():
+            if isinstance(entry, AWQLayer):
+                return entry.qweight.device
+            return entry.device
+        raise RuntimeError("AWQModel has no entries; cannot determine device")
+
     def memory_mb(self) -> float:
-        """Total memory usage in MB."""
+        """Total memory usage in MB (AWQ layers + plain tensors)."""
         total_bytes = 0
-        for layer in self.layers.values():
-            total_bytes += layer.qweight.numel() * layer.qweight.element_size()
-            total_bytes += layer.scales.numel() * layer.scales.element_size()
-            total_bytes += layer.qzeros.numel() * layer.qzeros.element_size()
-            if layer.bias is not None:
-                total_bytes += layer.bias.numel() * layer.bias.element_size()
+        for entry in self.layers.values():
+            if isinstance(entry, AWQLayer):
+                total_bytes += entry.qweight.numel() * entry.qweight.element_size()
+                total_bytes += entry.scales.numel() * entry.scales.element_size()
+                total_bytes += entry.qzeros.numel() * entry.qzeros.element_size()
+                if entry.bias is not None:
+                    total_bytes += entry.bias.numel() * entry.bias.element_size()
+            else:
+                total_bytes += entry.numel() * entry.element_size()
         return total_bytes / (1024 * 1024)
 
 
