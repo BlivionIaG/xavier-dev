@@ -1,0 +1,205 @@
+"""FastAPI server: OpenAI-compatible HTTP API for xavier_lite.
+
+Endpoints:
+    POST /v1/chat/completions   - Chat completions (with messages array)
+    POST /v1/completions        - Text completions
+    GET  /v1/models             - List available models
+    GET  /health                - Health check
+"""
+
+import os
+import time
+import uuid
+import json
+import asyncio
+from typing import List, Optional, Dict, Any
+
+try:
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import StreamingResponse, JSONResponse
+    from pydantic import BaseModel, Field
+    HAS_FASTAPI = True
+except ImportError:
+    HAS_FASTAPI = False
+
+# Message format
+class Message(BaseModel):
+    role: str  # "system", "user", "assistant"
+    content: str
+
+class ChatCompletionRequest(BaseModel):
+    model: str = "xavier-lite"
+    messages: List[Message]
+    max_tokens: Optional[int] = 2048
+    temperature: Optional[float] = 0.7
+    top_p: Optional[float] = 0.9
+    stream: Optional[bool] = False
+    stop: Optional[List[str]] = None
+
+class CompletionRequest(BaseModel):
+    model: str = "xavier-lite"
+    prompt: str
+    max_tokens: Optional[int] = 2048
+    temperature: Optional[float] = 0.7
+    top_p: Optional[float] = 0.9
+    stream: Optional[bool] = False
+    stop: Optional[List[str]] = None
+
+
+def create_app(config) -> "FastAPI":
+    """Create FastAPI app with the given config."""
+    if not HAS_FASTAPI:
+        raise ImportError("FastAPI required: pip install fastapi uvicorn pydantic")
+    
+    app = FastAPI(title="xavier_lite", version="0.1.0")
+    
+    # Store config and scheduler in app state
+    app.state.config = config
+    app.state.scheduler = None  # Initialized on startup
+    app.state.model = None  # Initialized on startup
+    
+    @app.on_event("startup")
+    async def startup():
+        """Load model and start scheduler on startup."""
+        from xavier_lite.model.awq_loader import AWQModel
+        from xavier_lite.engine.paged_kv_cache import PagedKVCache
+        from xavier_lite.engine.scheduler import ContinuousBatchingScheduler
+        
+        # Load model
+        model = AWQModel.from_hf(config.model.model_path, config.model)
+        model = model.to("cuda")
+        app.state.model = model
+        
+        # Create KV cache
+        kv_cache = PagedKVCache(
+            num_layers=config.model.num_layers,
+            num_kv_heads=config.model.num_kv_heads,
+            head_dim=config.model.head_dim,
+            num_blocks=config.engine.max_blocks,
+            block_size=config.engine.block_size,
+        )
+        
+        # Start scheduler
+        scheduler = ContinuousBatchingScheduler(
+            model=model, kv_cache=kv_cache,
+            num_slots=config.engine.num_slots,
+            block_size=config.engine.block_size,
+        )
+        app.state.scheduler = scheduler
+        asyncio.create_task(scheduler.run())
+    
+    @app.get("/health")
+    async def health():
+        return {"status": "ok"}
+    
+    @app.get("/v1/models")
+    async def list_models():
+        return {
+            "object": "list",
+            "data": [{
+                "id": app.state.config.model.model_path,
+                "object": "model",
+                "created": int(time.time()),
+                "owned_by": "xavier-lite",
+            }]
+        }
+    
+    @app.post("/v1/chat/completions")
+    async def chat_completions(req: ChatCompletionRequest, request: Request):
+        """OpenAI-compatible chat completions endpoint."""
+        return await _handle_completion(
+            app, req.messages[-1].content if req.messages else "",
+            req.max_tokens, req.temperature, req.top_p, req.stream, req.stop
+        )
+    
+    @app.post("/v1/completions")
+    async def completions(req: CompletionRequest, request: Request):
+        """OpenAI-compatible text completions endpoint."""
+        return await _handle_completion(
+            app, req.prompt, req.max_tokens, req.temperature, req.top_p, req.stream, req.stop
+        )
+    
+    return app
+
+
+async def _handle_completion(app, prompt: str, max_tokens: int, temperature: float,
+                             top_p: float, stream: bool, stop: Optional[List[str]]):
+    """Handle a completion request (shared logic for chat + text)."""
+    from xavier_lite.engine.scheduler import GenerationRequest
+    
+    # Tokenize prompt (TODO: use actual tokenizer)
+    # For now, fake tokens
+    prompt_tokens = [1, 2, 3, 4, 5]  # placeholder
+    
+    # Create request
+    request_id = f"cmpl-{uuid.uuid4().hex[:8]}"
+    gen_req = GenerationRequest(
+        request_id=request_id,
+        prompt_tokens=prompt_tokens,
+        max_new_tokens=max_tokens or 2048,
+        temperature=temperature or 0.7,
+        top_p=top_p or 0.9,
+    )
+    
+    if stream:
+        return StreamingResponse(
+            _stream_response(app, gen_req),
+            media_type="text/event-stream"
+        )
+    else:
+        # Non-streaming: wait for completion
+        generated = []
+        event = asyncio.Event()
+        async def on_token(token_id):
+            generated.append(token_id)
+            if len(generated) >= gen_req.max_new_tokens:
+                event.set()
+        gen_req.on_token = on_token
+        
+        app.state.scheduler.submit(gen_req)
+        await event.wait()
+        
+        return JSONResponse({
+            "id": request_id,
+            "object": "text_completion",
+            "created": int(time.time()),
+            "model": app.state.config.model.model_path,
+            "choices": [{
+                "text": f"[{len(generated)} tokens generated]",
+                "index": 0,
+                "finish_reason": gen_req.finish_reason or "length",
+            }],
+            "usage": {
+                "prompt_tokens": len(prompt_tokens),
+                "completion_tokens": len(generated),
+                "total_tokens": len(prompt_tokens) + len(generated),
+            }
+        })
+
+
+async def _stream_response(app, gen_req):
+    """SSE streaming response generator."""
+    event = asyncio.Event()
+    async def on_token(token_id):
+        # Send SSE event
+        data = {
+            "id": gen_req.request_id,
+            "object": "text_completion",
+            "created": int(time.time()),
+            "choices": [{"text": f"[token_{token_id}]", "index": 0}],
+        }
+        yield f"data: {json.dumps(data)}\n\n"
+        if len(gen_req.generated_tokens) >= gen_req.max_new_tokens:
+            event.set()
+    gen_req.on_token = on_token
+    
+    app.state.scheduler.submit(gen_req)
+    await event.wait()
+    yield "data: [DONE]\n\n"
+
+
+def run(config):
+    """Run the HTTP server (blocking)."""
+    import uvicorn
+    app = create_app(config)
+    uvicorn.run(app, host=config.server.host, port=config.server.port)
