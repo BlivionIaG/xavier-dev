@@ -1039,6 +1039,62 @@ class TestServerEchoAndUser:
                 choice = r.json()["choices"][0]
                 assert "logprobs" not in choice
 
+    def test_completion_best_of_accepted(self):
+        """POST /v1/completions with best_of > n returns n choices (top by logprob)."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hi",
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "n": 1,
+                        "best_of": 3,
+                    },
+                )
+                assert r.status_code == 200
+                body = r.json()
+                assert len(body["choices"]) == 1
+
+    def test_completion_best_of_less_than_n_rejected(self):
+        """POST /v1/completions with best_of < n returns 400."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hi",
+                        "max_tokens": 2,
+                        "n": 2,
+                        "best_of": 1,
+                    },
+                )
+                assert r.status_code == 400
+                assert "best_of" in r.json()["detail"]
+
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

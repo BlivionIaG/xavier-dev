@@ -20,7 +20,7 @@ import json
 import asyncio
 import torch
 from contextlib import asynccontextmanager
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from xavier_lite.metrics import InferenceMetrics, render_prometheus
 from xavier_lite.logging_config import get_logger
@@ -70,6 +70,7 @@ class CompletionRequest(BaseModel):
     stream: Optional[bool] = False
     stop: Optional[List[str]] = None
     n: Optional[int] = 1
+    best_of: Optional[int] = None
     seed: Optional[int] = None
     presence_penalty: Optional[float] = 0.0
     frequency_penalty: Optional[float] = 0.0
@@ -158,6 +159,24 @@ def _logit_bias_int(bias: Optional[Dict[str, float]]) -> Optional[Dict[int, floa
     if bias is None:
         return None
     return {int(k): float(v) for k, v in bias.items()}
+
+
+def _compute_total_logprob(
+    generated_tokens: List[int],
+    token_logprobs: List[List[Tuple[int, float]]],
+) -> float:
+    """Compute the total log probability of a sequence from per-token top-k logprobs.
+
+    For each generated token, finds its logprob in the top-k list and sums
+    across all tokens. Used by best_of to score completions.
+    """
+    total = 0.0
+    for token_id, per_token in zip(generated_tokens, token_logprobs):
+        for tid, logprob in per_token:
+            if tid == token_id:
+                total += logprob
+                break
+    return total
 
 
 def create_app(config) -> "FastAPI":
@@ -276,6 +295,7 @@ def create_app(config) -> "FastAPI":
             _logit_bias_int(req.logit_bias),
             req.echo,
             req.logprobs or 0,
+            req.best_of,
         )
 
     return app
@@ -338,7 +358,16 @@ async def _generate_one_completion(
                 gen_req.finish_reason = "stop"
                 break
 
-    return text, gen_req.finish_reason or "length", len(generated), gen_req.generated_token_logprobs
+    total_logprob = _compute_total_logprob(
+        gen_req.generated_tokens, gen_req.generated_token_logprobs
+    )
+    return (
+        text,
+        gen_req.finish_reason or "length",
+        len(generated),
+        gen_req.generated_token_logprobs,
+        total_logprob,
+    )
 
 
 async def _handle_completion(
@@ -356,13 +385,14 @@ async def _handle_completion(
     logit_bias: Optional[Dict[int, float]] = None,
     echo: bool = False,
     logprobs: int = 0,
+    best_of: Optional[int] = None,
 ):
     """Handle a completion request (shared logic for chat + text).
 
     Args:
         prompt_tokens: Pre-tokenized prompt (e.g. chat-template-applied).
             If None, uses a fallback token sequence so the engine still runs.
-        n: Number of independent completions to generate (default 1).
+        n: Number of independent completions to return (default 1).
             All n completions run in parallel via asyncio.gather if the
             scheduler has enough slots. n=1 with stream=true only.
         seed: Random seed for reproducibility. Each completion in the n
@@ -376,6 +406,9 @@ async def _handle_completion(
         logprobs: OpenAI-style top-k logprobs (0 = disabled, 1-5 for
             top-k). Returns the top-k log probabilities for each generated
             token in the response.
+        best_of: OpenAI-style "best of N" — generates `best_of` completions
+            server-side and returns the top `n` by total log probability.
+            Must be >= n. None = same as n.
     """
     from xavier_lite.engine.scheduler import GenerationRequest
 
@@ -389,6 +422,8 @@ async def _handle_completion(
         raise HTTPException(status_code=400, detail="n must be >= 1")
     if stream and n > 1:
         raise HTTPException(status_code=400, detail="n>1 not supported with stream=true")
+    if best_of is not None and best_of < n:
+        raise HTTPException(status_code=400, detail="best_of must be >= n")
 
     request_id = f"cmpl-{uuid.uuid4().hex[:8]}"
     tokenizer = getattr(app.state, "tokenizer", None)
@@ -408,6 +443,8 @@ async def _handle_completion(
         )
         return StreamingResponse(_stream_response(app, gen_req), media_type="text/event-stream")
 
+    n_to_generate = best_of if (best_of is not None and best_of > n) else n
+
     start = time.perf_counter()
     results = await asyncio.gather(
         *[
@@ -426,14 +463,17 @@ async def _handle_completion(
                 logit_bias=logit_bias,
                 logprobs=logprobs,
             )
-            for i in range(n)
+            for i in range(n_to_generate)
         ]
     )
+
+    if n_to_generate > n:
+        results = sorted(results, key=lambda r: r[4], reverse=True)[:n]
 
     choices = []
     total_generated = 0
     prompt_text = tokenizer.decode(prompt_tokens) if (echo and tokenizer is not None) else ""
-    for i, (text, finish_reason, num_tokens, token_logprobs) in enumerate(results):
+    for i, (text, finish_reason, num_tokens, token_logprobs, _total_logprob) in enumerate(results):
         if echo:
             text = prompt_text + text
         choice = {"text": text, "index": i, "finish_reason": finish_reason}
