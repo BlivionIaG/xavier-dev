@@ -442,6 +442,131 @@ class TestServerEndpoints:
                 final = events[-2]
                 assert "finish_reason" in final["choices"][0]
 
+    def test_completion_n_default_returns_one_choice(self):
+        """POST /v1/completions without n returns exactly 1 choice."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 2, "temperature": 1.0},
+                )
+                assert r.status_code == 200
+                body = r.json()
+                assert len(body["choices"]) == 1
+                assert body["choices"][0]["index"] == 0
+
+    def test_completion_n_returns_n_choices(self):
+        """POST /v1/completions with n=2 returns exactly 2 choices."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 2, "temperature": 1.0, "n": 2},
+                )
+                assert r.status_code == 200
+                body = r.json()
+                assert len(body["choices"]) == 2
+                assert body["choices"][0]["index"] == 0
+                assert body["choices"][1]["index"] == 1
+                assert all(c["text"] is not None for c in body["choices"])
+                assert body["usage"]["completion_tokens"] >= 2
+
+    def test_completion_n_zero_rejected(self):
+        """POST /v1/completions with n=0 returns 400."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 2, "n": 0},
+                )
+                assert r.status_code == 400
+                assert "n must be" in r.json()["detail"]
+
+    def test_completion_n_with_stream_rejected(self):
+        """POST /v1/completions with stream=true and n>1 returns 400 (OpenAI rule)."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 2, "stream": True, "n": 2},
+                )
+                assert r.status_code == 400
+                assert "stream" in r.json()["detail"]
+
+    def test_chat_completion_n_returns_n_choices(self):
+        """POST /v1/chat/completions with n=2 returns exactly 2 choices."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/chat/completions",
+                    json={
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "n": 2,
+                    },
+                )
+                assert r.status_code == 200
+                body = r.json()
+                assert len(body["choices"]) == 2
+                assert body["choices"][0]["index"] == 0
+                assert body["choices"][1]["index"] == 1
+
 
 class TestServerErrorHandling:
     """Error paths: 503, 504."""

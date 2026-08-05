@@ -53,6 +53,7 @@ class ChatCompletionRequest(BaseModel):
     top_p: Optional[float] = 0.9
     stream: Optional[bool] = False
     stop: Optional[List[str]] = None
+    n: Optional[int] = 1
 
 
 class CompletionRequest(BaseModel):
@@ -63,6 +64,7 @@ class CompletionRequest(BaseModel):
     top_p: Optional[float] = 0.9
     stream: Optional[bool] = False
     stop: Optional[List[str]] = None
+    n: Optional[int] = 1
 
 
 def _init_engine(app: "FastAPI", config) -> None:
@@ -222,6 +224,7 @@ def create_app(config) -> "FastAPI":
             req.top_p,
             req.stream,
             req.stop,
+            req.n,
         )
 
     @app.post("/v1/completions", dependencies=[Depends(verify_api_key)])
@@ -239,9 +242,60 @@ def create_app(config) -> "FastAPI":
             req.top_p,
             req.stream,
             req.stop,
+            req.n,
         )
 
     return app
+
+
+async def _generate_one_completion(
+    app,
+    prompt_tokens: List[int],
+    max_tokens: int,
+    temperature: float,
+    top_p: float,
+    stop: Optional[List[str]],
+    tokenizer,
+    gen_id_prefix: str,
+):
+    """Generate one completion; returns (text, finish_reason, num_tokens)."""
+    from xavier_lite.engine.scheduler import GenerationRequest
+
+    gen_req = GenerationRequest(
+        request_id=f"{gen_id_prefix}-{uuid.uuid4().hex[:6]}",
+        prompt_tokens=prompt_tokens,
+        max_new_tokens=max_tokens or 2048,
+        temperature=temperature or 0.7,
+        top_p=top_p or 0.9,
+    )
+    generated: List[int] = []
+    event = asyncio.Event()
+
+    async def on_token(token_id):
+        generated.append(token_id)
+        if len(generated) >= gen_req.max_new_tokens:
+            event.set()
+
+    gen_req.on_token = on_token
+    app.state.scheduler.submit(gen_req)
+    try:
+        await asyncio.wait_for(event.wait(), timeout=300.0)
+    except asyncio.TimeoutError:
+        gen_req.finish_reason = "timeout"
+
+    if tokenizer is not None:
+        text = tokenizer.decode(generated)
+    else:
+        text = f"[{len(generated)} tokens generated]"
+
+    if stop and text:
+        for s in stop:
+            if s in text:
+                text = text[: text.index(s)]
+                gen_req.finish_reason = "stop"
+                break
+
+    return text, gen_req.finish_reason or "length", len(generated)
 
 
 async def _handle_completion(
@@ -252,12 +306,16 @@ async def _handle_completion(
     top_p: float,
     stream: bool,
     stop: Optional[List[str]],
+    n: int = 1,
 ):
     """Handle a completion request (shared logic for chat + text).
 
     Args:
         prompt_tokens: Pre-tokenized prompt (e.g. chat-template-applied).
             If None, uses a fallback token sequence so the engine still runs.
+        n: Number of independent completions to generate (default 1).
+            All n completions run in parallel via asyncio.gather if the
+            scheduler has enough slots. n=1 with stream=true only.
     """
     from xavier_lite.engine.scheduler import GenerationRequest
 
@@ -267,53 +325,44 @@ async def _handle_completion(
     if prompt_tokens is None:
         prompt_tokens = [1, 2, 3, 4, 5]
 
+    if n < 1:
+        raise HTTPException(status_code=400, detail="n must be >= 1")
+    if stream and n > 1:
+        raise HTTPException(status_code=400, detail="n>1 not supported with stream=true")
+
     request_id = f"cmpl-{uuid.uuid4().hex[:8]}"
-    gen_req = GenerationRequest(
-        request_id=request_id,
-        prompt_tokens=prompt_tokens,
-        max_new_tokens=max_tokens or 2048,
-        temperature=temperature or 0.7,
-        top_p=top_p or 0.9,
-    )
+    tokenizer = getattr(app.state, "tokenizer", None)
 
     if stream:
+        gen_req = GenerationRequest(
+            request_id=request_id,
+            prompt_tokens=prompt_tokens,
+            max_new_tokens=max_tokens or 2048,
+            temperature=temperature or 0.7,
+            top_p=top_p or 0.9,
+        )
         return StreamingResponse(_stream_response(app, gen_req), media_type="text/event-stream")
 
-    tokenizer = getattr(app.state, "tokenizer", None)
-    generated: List[int] = []
-    event = asyncio.Event()
     start = time.perf_counter()
+    results = await asyncio.gather(
+        *[
+            _generate_one_completion(
+                app, prompt_tokens, max_tokens, temperature, top_p, stop, tokenizer, request_id
+            )
+            for _ in range(n)
+        ]
+    )
 
-    async def on_token(token_id):
-        generated.append(token_id)
-        if len(generated) >= gen_req.max_new_tokens:
-            event.set()
-
-    gen_req.on_token = on_token
-
-    app.state.scheduler.submit(gen_req)
-    try:
-        await asyncio.wait_for(event.wait(), timeout=300.0)
-    except asyncio.TimeoutError:
-        gen_req.finish_reason = "timeout"
-        raise HTTPException(status_code=504, detail="Generation timeout")
-
-    if tokenizer is not None:
-        generated_text = tokenizer.decode(generated)
-    else:
-        generated_text = f"[{len(generated)} tokens generated]"
-
-    if stop and generated_text:
-        for s in stop:
-            if s in generated_text:
-                generated_text = generated_text[: generated_text.index(s)]
-                gen_req.finish_reason = "stop"
-                break
+    choices = []
+    total_generated = 0
+    for i, (text, finish_reason, num_tokens) in enumerate(results):
+        choices.append({"text": text, "index": i, "finish_reason": finish_reason})
+        total_generated += num_tokens
 
     duration_s = time.perf_counter() - start
     _metrics.record_request(
         prompt_tokens=len(prompt_tokens),
-        generated_tokens=len(generated),
+        generated_tokens=total_generated,
         duration_s=duration_s,
     )
 
@@ -323,17 +372,11 @@ async def _handle_completion(
             "object": "text_completion",
             "created": int(time.time()),
             "model": app.state.config.model.model_path,
-            "choices": [
-                {
-                    "text": generated_text,
-                    "index": 0,
-                    "finish_reason": gen_req.finish_reason or "length",
-                }
-            ],
+            "choices": choices,
             "usage": {
                 "prompt_tokens": len(prompt_tokens),
-                "completion_tokens": len(generated),
-                "total_tokens": len(prompt_tokens) + len(generated),
+                "completion_tokens": total_generated,
+                "total_tokens": len(prompt_tokens) + total_generated,
             },
         }
     )
