@@ -76,6 +76,7 @@ class CompletionRequest(BaseModel):
     logit_bias: Optional[Dict[str, float]] = None
     echo: Optional[bool] = False
     user: Optional[str] = None
+    logprobs: Optional[int] = 0
 
 
 def _init_engine(app: "FastAPI", config) -> None:
@@ -274,6 +275,7 @@ def create_app(config) -> "FastAPI":
             req.frequency_penalty,
             _logit_bias_int(req.logit_bias),
             req.echo,
+            req.logprobs or 0,
         )
 
     return app
@@ -292,8 +294,9 @@ async def _generate_one_completion(
     presence_penalty: float = 0.0,
     frequency_penalty: float = 0.0,
     logit_bias: Optional[Dict[int, float]] = None,
+    logprobs: int = 0,
 ):
-    """Generate one completion; returns (text, finish_reason, num_tokens)."""
+    """Generate one completion; returns (text, finish_reason, num_tokens, token_logprobs)."""
     from xavier_lite.engine.scheduler import GenerationRequest
 
     gen_req = GenerationRequest(
@@ -306,6 +309,7 @@ async def _generate_one_completion(
         presence_penalty=presence_penalty,
         frequency_penalty=frequency_penalty,
         logit_bias=logit_bias,
+        logprobs=logprobs,
     )
     generated: List[int] = []
     event = asyncio.Event()
@@ -334,7 +338,7 @@ async def _generate_one_completion(
                 gen_req.finish_reason = "stop"
                 break
 
-    return text, gen_req.finish_reason or "length", len(generated)
+    return text, gen_req.finish_reason or "length", len(generated), gen_req.generated_token_logprobs
 
 
 async def _handle_completion(
@@ -351,6 +355,7 @@ async def _handle_completion(
     frequency_penalty: float = 0.0,
     logit_bias: Optional[Dict[int, float]] = None,
     echo: bool = False,
+    logprobs: int = 0,
 ):
     """Handle a completion request (shared logic for chat + text).
 
@@ -368,6 +373,9 @@ async def _handle_completion(
         logit_bias: dict mapping token_id -> bias value. OpenAI-style
             logit bias (-100 to 100; -100 bans, 100 forces).
         echo: If True, prepend the decoded prompt to each choice's text.
+        logprobs: OpenAI-style top-k logprobs (0 = disabled, 1-5 for
+            top-k). Returns the top-k log probabilities for each generated
+            token in the response.
     """
     from xavier_lite.engine.scheduler import GenerationRequest
 
@@ -396,6 +404,7 @@ async def _handle_completion(
             presence_penalty=presence_penalty,
             frequency_penalty=frequency_penalty,
             logit_bias=logit_bias,
+            logprobs=logprobs,
         )
         return StreamingResponse(_stream_response(app, gen_req), media_type="text/event-stream")
 
@@ -415,6 +424,7 @@ async def _handle_completion(
                 presence_penalty=presence_penalty,
                 frequency_penalty=frequency_penalty,
                 logit_bias=logit_bias,
+                logprobs=logprobs,
             )
             for i in range(n)
         ]
@@ -423,10 +433,18 @@ async def _handle_completion(
     choices = []
     total_generated = 0
     prompt_text = tokenizer.decode(prompt_tokens) if (echo and tokenizer is not None) else ""
-    for i, (text, finish_reason, num_tokens) in enumerate(results):
+    for i, (text, finish_reason, num_tokens, token_logprobs) in enumerate(results):
         if echo:
             text = prompt_text + text
-        choices.append({"text": text, "index": i, "finish_reason": finish_reason})
+        choice = {"text": text, "index": i, "finish_reason": finish_reason}
+        if logprobs > 0 and token_logprobs:
+            choice["logprobs"] = {
+                "top_logprobs": [
+                    {str(tid): logprob for tid, logprob in per_token}
+                    for per_token in token_logprobs
+                ]
+            }
+        choices.append(choice)
         total_generated += num_tokens
 
     duration_s = time.perf_counter() - start

@@ -250,5 +250,74 @@ class TestLogitBias:
         assert int(tokens[1].item()) == 1
 
 
+class TestLogprobs:
+    """sample_token_with_logprobs returns top-k log probabilities per token."""
+
+    def test_returns_top_k_logprobs(self):
+        """top_logprobs_k=3 returns 3 (token_id, logprob) tuples."""
+        from xavier_lite.engine.sampling import sample_token_with_logprobs
+
+        logits = torch.tensor([1.0, 5.0, 2.0, 3.0])
+        token, top_logprobs = sample_token_with_logprobs(logits, temperature=0.0, top_logprobs_k=3)
+        assert len(top_logprobs) == 3
+        for tid, logprob in top_logprobs:
+            assert isinstance(tid, int)
+            assert isinstance(logprob, float)
+
+    def test_logprobs_sorted_descending(self):
+        """Top-k logprobs are sorted by logprob (highest first)."""
+        from xavier_lite.engine.sampling import sample_token_with_logprobs
+
+        logits = torch.tensor([1.0, 5.0, 2.0, 3.0])
+        _, top_logprobs = sample_token_with_logprobs(logits, temperature=0.0, top_logprobs_k=3)
+        logprobs = [lp for _, lp in top_logprobs]
+        assert logprobs == sorted(logprobs, reverse=True)
+
+    def test_greedy_token_matches_top_logprob(self):
+        """With temp=0, the greedy token should be the one with logprob closest to 0."""
+        from xavier_lite.engine.sampling import sample_token_with_logprobs
+
+        logits = torch.tensor([1.0, 5.0, 2.0, 3.0])
+        token, top_logprobs = sample_token_with_logprobs(logits, temperature=0.0, top_logprobs_k=4)
+        assert token == 1
+        assert top_logprobs[0][0] == 1
+
+    def test_top_logprobs_k_zero_returns_empty(self):
+        """top_logprobs_k=0 returns an empty list (no logprobs)."""
+        from xavier_lite.engine.sampling import sample_token_with_logprobs
+
+        logits = torch.tensor([1.0, 5.0, 2.0])
+        _, top_logprobs = sample_token_with_logprobs(logits, temperature=0.0, top_logprobs_k=0)
+        assert top_logprobs == []
+
+    def test_batched_sample_with_logprobs(self):
+        """batched_sample_with_logprobs returns (tokens, top_logprobs_per_slot)."""
+        from xavier_lite.engine.sampling import batched_sample_with_logprobs
+
+        logits = torch.softmax(torch.tensor([[1.0, 5.0, 2.0], [1.0, 5.0, 2.0]]), dim=-1)
+        temps = torch.tensor([0.0, 0.0])
+        tops = torch.tensor([0, 0], dtype=torch.long)
+        ps = torch.tensor([1.0, 1.0])
+        top_logprobs_ks = torch.tensor([2, 2], dtype=torch.long)
+        tokens, top_logprobs_per_slot = batched_sample_with_logprobs(
+            logits, temps, tops, ps, top_logprobs_ks=top_logprobs_ks
+        )
+        assert tokens.shape == (2,)
+        assert len(top_logprobs_per_slot) == 2
+        for per_slot in top_logprobs_per_slot:
+            assert len(per_slot) == 2
+
+    def test_batched_sample_with_logprobs_disabled(self):
+        """top_logprobs_ks=None (or all zeros) returns empty per-slot lists."""
+        from xavier_lite.engine.sampling import batched_sample_with_logprobs
+
+        logits = torch.softmax(torch.tensor([[1.0, 5.0, 2.0], [1.0, 5.0, 2.0]]), dim=-1)
+        temps = torch.tensor([0.0, 0.0])
+        tops = torch.tensor([0, 0], dtype=torch.long)
+        ps = torch.tensor([1.0, 1.0])
+        tokens, top_logprobs_per_slot = batched_sample_with_logprobs(logits, temps, tops, ps)
+        assert all(per_slot == [] for per_slot in top_logprobs_per_slot)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v", "-W", "ignore"]))

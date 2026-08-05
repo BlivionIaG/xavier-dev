@@ -983,6 +983,62 @@ class TestServerEchoAndUser:
                 )
                 assert r.status_code == 200
 
+    def test_completion_logprobs_in_response(self):
+        """POST /v1/completions with logprobs=3 returns top_logprobs per token."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={
+                        "prompt": "hi",
+                        "max_tokens": 2,
+                        "temperature": 1.0,
+                        "logprobs": 3,
+                    },
+                )
+                assert r.status_code == 200
+                body = r.json()
+                choice = body["choices"][0]
+                assert "logprobs" in choice
+                top_logprobs = choice["logprobs"]["top_logprobs"]
+                assert len(top_logprobs) >= 1
+                for per_token in top_logprobs:
+                    assert len(per_token) <= 3
+
+    def test_completion_logprobs_default_omits(self):
+        """POST /v1/completions without logprobs (default) does NOT include logprobs in response."""
+        from fastapi.testclient import TestClient
+        from xavier_lite.server.app import create_app
+
+        config = _tiny_config()
+        with (
+            patch(
+                "xavier_lite.model.awq_loader.AWQModel.from_hf",
+                side_effect=lambda *a, **kw: _make_mock_awq_model(config.model),
+            ),
+            patch("xavier_lite.tokenizer.Tokenizer", MockTokenizer),
+        ):
+            app = create_app(config)
+            with TestClient(app) as client:
+                r = client.post(
+                    "/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 2, "temperature": 1.0},
+                )
+                assert r.status_code == 200
+                choice = r.json()["choices"][0]
+                assert "logprobs" not in choice
+
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

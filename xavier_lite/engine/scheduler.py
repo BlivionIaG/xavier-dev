@@ -6,7 +6,7 @@ Runs forward pass for all active slots in a single batched call.
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from enum import Enum
 
 import torch
@@ -31,6 +31,7 @@ class GenerationRequest:
     top_k: int = 40
     stop_tokens: List[int] = field(default_factory=list)
     generated_tokens: List[int] = field(default_factory=list)
+    generated_token_logprobs: List[List[Tuple[int, float]]] = field(default_factory=list)
     finish_reason: Optional[str] = None
     on_token: Optional[Any] = None
     tokenizer: Optional[Any] = None
@@ -38,6 +39,7 @@ class GenerationRequest:
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.0
     logit_bias: Optional[Dict[int, float]] = None
+    logprobs: int = 0
 
 
 @dataclass
@@ -121,7 +123,7 @@ class ContinuousBatchingScheduler:
         returns random logits and the sampling is exercised on those.
         """
         from xavier_lite.engine.forward import batched_forward
-        from xavier_lite.engine.sampling import batched_sample
+        from xavier_lite.engine.sampling import batched_sample_with_logprobs
 
         if not active_slots:
             return
@@ -164,7 +166,12 @@ class ContinuousBatchingScheduler:
             )
             generated_tokens_per_slot = [s.request.generated_tokens for s in active_slots]
             logit_biases_per_slot = [s.request.logit_bias for s in active_slots]
-            tokens = batched_sample(
+            top_logprobs_ks = torch.tensor(
+                [s.request.logprobs for s in active_slots],
+                dtype=torch.long,
+                device=logits.device,
+            )
+            tokens, top_logprobs_per_slot = batched_sample_with_logprobs(
                 logits,
                 temperatures,
                 top_ks,
@@ -174,6 +181,7 @@ class ContinuousBatchingScheduler:
                 frequency_penalties=frequency_penalties,
                 generated_tokens_per_slot=generated_tokens_per_slot,
                 logit_biases_per_slot=logit_biases_per_slot,
+                top_logprobs_ks=top_logprobs_ks,
             )
         except Exception:
             for slot in active_slots:
@@ -187,6 +195,8 @@ class ContinuousBatchingScheduler:
                 slot.seq_pos = len(slot.request.prompt_tokens)
             token_id = int(tokens[i].item())
             slot.request.generated_tokens.append(token_id)
+            if slot.request.logprobs > 0 and top_logprobs_per_slot[i]:
+                slot.request.generated_token_logprobs.append(top_logprobs_per_slot[i])
             slot.seq_pos += 1
             if slot.request.on_token:
                 await slot.request.on_token(token_id)
