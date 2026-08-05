@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # scripts/llm/run_llama_cpp.sh
 #
-# Purpose: Run llama.cpp inside the dustynv/llama_cpp container on the
-#          Jetson AGX Xavier with nvidia runtime + model mount. Supports
+# Purpose: Run llama.cpp on the Jetson AGX Xavier using the binaries
+#          built from source by ansible/playbooks/build_llama_cpp.yml
+#          (installed at /usr/local/bin/). The dustynv/llama_cpp:r35.4.1
+#          container still ships llama.cpp b4835 (Sep 2024) which lacks
+#          Gemma 4 support — the source build replaces it. Supports
 #          text-only, multimodal, and OpenAI-compatible server modes.
 #
-# Why: The container is the reproducible unit. Re-running this script with
-#      the same args always produces the same inference environment. Defaults
-#      match ansible/inventory/group_vars/all.yml llm_default_* — keep in sync.
+# Why: The dustynv container is a convenient build environment (has
+#      cmake 3.30 + nvcc 11.4) but its pre-built binaries are too old.
+#      The host binaries at /usr/local/bin/ are built from a current
+#      llama.cpp and support Gemma 4, latest architectures, etc.
+#      The HF cache is canonical — no /mnt/llm-models/ folder.
 #
 # Usage:
 #   # Text-only with the pinned default model (Gemma 4 12B QAT Q4_0):
@@ -25,13 +30,14 @@
 #   # OpenAI-compatible server on port 8080:
 #   ./scripts/llm/run_llama_cpp.sh --server --port 8080
 #
-# Env: XAVIER_HOST, JETPACK_TAG, MODELS_DIR (default /mnt/llm-models)
+# Env: XAVIER_HOST
+# Models live in the HF cache on the Jetson
+# (/home/user/.cache/huggingface/hub/), not in a custom folder.
 
 set -euo pipefail
 
 HOST="${XAVIER_HOST:-user@192.0.2.10}"
 JP_TAG="${JETPACK_TAG:-r35.4.1}"
-MODELS_DIR="${MODELS_DIR:-/mnt/llm-models}"
 IMAGE="dustynv/llama_cpp:${JP_TAG}"
 
 # ---- defaults (mirror ansible/inventory/group_vars/all.yml llm_*) ----
@@ -100,24 +106,27 @@ echo "  parallel:   ${PARALLEL}    mode: $([ "$SERVER" = "1" ] && echo "server (
 echo
 
 ssh "$HOST" "set -euo pipefail; \
-  mkdir -p ${MODELS_DIR}; \
-  GGUF_PATH=\"${MODELS_DIR}/${GGUF_FILE}\"; \
-  if [ ! -f \"\$GGUF_PATH\" ]; then \
-    echo 'Downloading ${GGUF_FILE} from ${HF_REPO}...'; \
-    docker run --rm -v ${MODELS_DIR}:/models ${IMAGE} \
-      bash -lc 'huggingface-cli download ${HF_REPO} ${GGUF_FILE} --local-dir /models'; \
-  fi; \
-  $([ -n "${MMPROJ_FILE}" ] && echo "MMPROJ_PATH=\"${MODELS_DIR}/${MMPROJ_FILE}\"; [ ! -f \"\\\$MMPROJ_PATH\" ] && echo 'Downloading ${MMPROJ_FILE}...' && docker run --rm -v \${MODELS_DIR}:/models ${IMAGE} bash -lc 'huggingface-cli download ${HF_REPO} ${MMPROJ_FILE} --local-dir /models';"); \
-  echo 'Starting llama.cpp...'; \
+  echo 'Resolving model paths in HF cache...'; \
+  echo '  (run setup_default_model.sh if the download below errors)'; \
+  GGUF_DL=\$(docker run --rm \
+    --user \$(id -u user):\$(id -g user) \
+    -v /home/user/.cache/huggingface:/home/user/.cache/huggingface \
+    -e HOME=/home/user \
+    -e HF_HOME=/home/user/.cache/huggingface \
+    -e HF_HUB_CACHE=/home/user/.cache/huggingface/hub \
+    -w /home/user \
+    ${IMAGE} \
+    huggingface-cli download ${HF_REPO} ${GGUF_FILE}); \
+  echo \"  gguf:  \$GGUF_DL\"; \
+  $([ -n "${MMPROJ_FILE}" ] && echo "MMPROJ_DL=\$(docker run --rm --user \$(id -u user):\$(id -g user) -v /home/user/.cache/huggingface:/home/user/.cache/huggingface -e HOME=/home/user -e HF_HOME=/home/user/.cache/huggingface -e HF_HUB_CACHE=/home/user/.cache/huggingface/hub -w /home/user ${IMAGE} huggingface-cli download ${HF_REPO} ${MMPROJ_FILE}); echo \"  mmproj: \$MMPROJ_DL\""); \
+  echo; echo 'Run this on the Jetson (SSH in first, or run as-is from here):'; \
   $(if [ "$SERVER" = "1" ]; then
-    MMPROJ_FLAG=$([ -n "${MMPROJ_FILE}" ] && echo "--mmproj ${MMPROJ_FILE}" || echo "")
-    echo "docker run --runtime nvidia --rm -p ${PORT}:${PORT} -v ${MODELS_DIR}:/models ${IMAGE} \\"
-    echo "  /bin/bash -lc 'cd /models && ./llama-server -m ${GGUF_FILE} -c ${CTX} -ngl ${GPU_LAYERS} -t ${THREADS} -tb ${THREADS_BATCH} -b ${BATCH} -ub ${UBATCH} --flash-attn ${FLASH_ATTN} --cache-type-k ${CTK} --cache-type-v ${CTV} --mlock --split-mode ${SPLIT_MODE} --parallel ${PARALLEL} --cont-batching --cache-prompt --port ${PORT} --host 0.0.0.0 ${MMPROJ_FLAG}'"
+    MMPROJ_FLAG=$([ -n "${MMPROJ_FILE}" ] && echo '--mmproj \"\$MMPROJ_DL\"' || echo "")
+    echo "/usr/local/bin/llama-server -m \"\$GGUF_DL\" -c ${CTX} -ngl ${GPU_LAYERS} -t ${THREADS} -tb ${THREADS_BATCH} -b ${BATCH} -ub ${UBATCH} --flash-attn ${FLASH_ATTN} --cache-type-k ${CTK} --cache-type-v ${CTV} --mlock --split-mode ${SPLIT_MODE} --parallel ${PARALLEL} --cont-batching --cache-prompt --port ${PORT} --host 0.0.0.0 ${MMPROJ_FLAG}"
   else
-    MMPROJ_FLAG=$([ -n "${MMPROJ_FILE}" ] && echo "--mmproj ${MMPROJ_FILE}" || echo "")
+    MMPROJ_FLAG=$([ -n "${MMPROJ_FILE}" ] && echo '--mmproj \"\$MMPROJ_DL\"' || echo "")
     IMAGE_FLAG=$([ -n "${IMAGE_FILE}" ] && echo "--image ${IMAGE_FILE}" || echo "")
-    echo "docker run --runtime nvidia --rm -it -v ${MODELS_DIR}:/models ${IMAGE} \\"
-    echo "  /bin/bash -lc 'cd /models && ./llama-cli -m ${GGUF_FILE} -c ${CTX} -ngl ${GPU_LAYERS} -t ${THREADS} -tb ${THREADS_BATCH} -b ${BATCH} -ub ${UBATCH} --flash-attn ${FLASH_ATTN} --cache-type-k ${CTK} --cache-type-v ${CTV} --mlock --split-mode ${SPLIT_MODE} --temp ${TEMP} ${MMPROJ_FLAG} ${IMAGE_FLAG} -p \"${PROMPT}\"'"
+    echo "/usr/local/bin/llama-cli -m \"\$GGUF_DL\" -c ${CTX} -ngl ${GPU_LAYERS} -t ${THREADS} -tb ${THREADS_BATCH} -b ${BATCH} -ub ${UBATCH} --flash-attn ${FLASH_ATTN} --cache-type-k ${CTK} --cache-type-v ${CTV} --mlock --split-mode ${SPLIT_MODE} --temp ${TEMP} ${MMPROJ_FLAG} ${IMAGE_FLAG} -p \"${PROMPT}\""
   fi)"
 
 echo

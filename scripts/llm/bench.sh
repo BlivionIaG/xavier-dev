@@ -2,12 +2,16 @@
 # scripts/llm/bench.sh
 #
 # Purpose: Measure prompt-eval + text-generation tok/s for a GGUF model
-#          inside the dustynv/llama_cpp container on the Jetson AGX Xavier.
+#          on the Jetson AGX Xavier using the host llama-bench binary at
+#          /usr/local/bin/llama-bench (built from source by
+#          ansible/playbooks/build_llama_cpp.yml).
 #
 # Why: Single-number "feel" for a model is unreliable. We want hard tok/s
 #      numbers at a given context size and GPU offload, so we can compare
 #      quantizations, context sizes, and power modes (MODE_15W vs MAXN)
-#      without re-deriving them from chat sessions.
+#      without re-deriving them from chat sessions. The dustynv container
+#      ships llama.cpp b4835 (Sep 2024) which lacks Gemma 4 support, so
+#      we use the source build instead.
 #
 # Usage:
 #   # Benchmark the pinned default model at ctx=4096:
@@ -22,13 +26,12 @@
 #
 # Output: markdown table from llama-bench's -o md. Last row is the median run.
 #
-# Env: XAVIER_HOST, JETPACK_TAG, MODELS_DIR (default /mnt/llm-models)
+# Env: XAVIER_HOST
 
 set -euo pipefail
 
 HOST="${XAVIER_HOST:-user@192.0.2.10}"
 JP_TAG="${JETPACK_TAG:-r35.4.1}"
-MODELS_DIR="${MODELS_DIR:-/mnt/llm-models}"
 IMAGE="dustynv/llama_cpp:${JP_TAG}"
 
 # ---- defaults (mirror ansible/inventory/group_vars/all.yml llm_*) ----
@@ -84,27 +87,26 @@ echo "  (mmproj=${MMPROJ_FILE:-<none, not downloaded>; llama-bench ignores it})"
 echo
 
 ssh "$HOST" "set -euo pipefail; \
-  mkdir -p ${MODELS_DIR}; \
-  GGUF_PATH=\"${MODELS_DIR}/${GGUF_FILE}\"; \
-  if [ ! -f \"\$GGUF_PATH\" ]; then \
-    echo 'Downloading ${GGUF_FILE} from ${HF_REPO}...'; \
-    docker run --rm -v ${MODELS_DIR}:/models ${IMAGE} \
-      bash -lc 'huggingface-cli download ${HF_REPO} ${GGUF_FILE} --local-dir /models'; \
-  fi; \
-  $([ -n "${MMPROJ_FILE}" ] && echo "[ -f \"${MODELS_DIR}/${MMPROJ_FILE}\" ] || docker run --rm -v ${MODELS_DIR}:/models ${IMAGE} bash -lc 'huggingface-cli download ${HF_REPO} ${MMPROJ_FILE} --local-dir /models'"); \
-  echo 'Starting llama-bench...'; \
-  docker run --runtime nvidia --rm \
-    -v ${MODELS_DIR}:/models \
+  echo 'Resolving model path in HF cache...'; \
+  echo '  (run setup_default_model.sh if download below errors)'; \
+  GGUF_PATH=\$(docker run --rm \
+    --user \$(id -u user):\$(id -g user) \
+    -v /home/user/.cache/huggingface:/home/user/.cache/huggingface \
+    -e HOME=/home/user \
+    -e HF_HOME=/home/user/.cache/huggingface \
+    -e HF_HUB_CACHE=/home/user/.cache/huggingface/hub \
+    -w /home/user \
     ${IMAGE} \
-    /bin/bash -lc 'cd /models && \
-      llama-bench \
-        -m ${GGUF_FILE} \
-        -p ${N_PROMPT} -n ${N_GEN} \
-        -ngl ${GPU_LAYERS} -t ${THREADS} -tb ${THREADS_BATCH} \
-        -b ${BATCH} -ub ${UBATCH} \
-        -c ${CTX} \
-        -ctk ${CTK} -ctv ${CTV} \
-        -fa ${FLASH_ATTN} \
-        -sm ${SPLIT_MODE} \
-        -r ${REPS} \
-        -o md'"
+    huggingface-cli download ${HF_REPO} ${GGUF_FILE}); \
+  echo \"  gguf: \$GGUF_PATH\"; \
+  echo 'Starting llama-bench on host (source build at /usr/local/bin/llama-bench)...'; \
+  /usr/local/bin/llama-bench \
+    -m \"\$GGUF_PATH\" \
+    -p ${N_PROMPT} -n ${N_GEN} \
+    -ngl ${GPU_LAYERS} -t ${THREADS} \
+    -b ${BATCH} -ub ${UBATCH} \
+    -ctk ${CTK} -ctv ${CTV} \
+    -fa ${FLASH_ATTN} \
+    -sm ${SPLIT_MODE} \
+    -r ${REPS} \
+    -o md"
