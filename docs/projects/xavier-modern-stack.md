@@ -113,11 +113,47 @@ will simply be skipped.
 
 ### Phase 3: CybrixSystems-style Yocto/OE4T (2-3 months)
 
-- Custom kernel 6.18.22 with T194-specific patches (Xavier is T194 SoC)
-- nvidia-kernel-oot 36.5+git (provides nvidia.ko NVRM)
-- CUDA 12.6 + cuDNN userland
-- Reference: https://www.linkedin.com/posts/mateusz-krawczuk-9417936b_nvidia-jetson-llm-activity-7456810439998357505-oOH5
-- **Result:** Full modern AI stack on Xavier. vLLM/SGLang/1Cat-vLLM run natively.
+**KEY FINDING (2026-08-05): OE4T does not support Xavier.**
+
+After researching `https://github.com/OE4T/meta-tegra`:
+
+- **OE4T/meta-tegra** (564 stars, active): BSP layer for NVIDIA Jetson
+- **Latest release**: R36.5.0 (JetPack 6.2.2)
+- **Supported boards**: AGX Orin, Orin NX 16GB, Orin Nano, AGX Orin Industrial
+  (all T234/T264 SoCs — JetPack 6.x)
+- **NOT supported**: AGX Xavier (T194 SoC — JetPack 5.x)
+- **nvidia-kernel-oot** versions: 36.5.0 (scarthgap), 39.2.0 (master)
+- **Device tree sources** in OE4T: t264-dts (Thor), t23x-dts (Orin),
+  tegra-dts (generic) — no T194 (Xavier) support
+- **CUDA 12.6** support: requires gcc 13.2 toolchain (included in OE4T)
+- **linux-tegra-5.10** (36 stars): separate repo for R35.x kernel
+  (JetPack 5.x), but no BSP layer
+
+**Implication**: The CybrixSystems approach (kernel 6.18 + nvidia-kernel-oot
+36.5 + CUDA 12.6) is NOT a recipe we can follow. It's a custom BSP port
+from T234 to T194 that CybrixSystems did for their commercial product.
+
+**Revised Phase 3 effort**: 4-6 months (not 2-3), or pivot to buying Orin.
+
+**What would be needed**:
+1. Port OE4T/meta-tegra to support T194 (Xavier) — add T194 device tree
+   support, nvidia-kernel-oot T194 patches, UEFI bootloader signing
+2. Build custom kernel 6.18.22 with T194-specific patches
+3. Build nvidia-kernel-oot 36.5+git for T194 (nvidia.ko NVRM)
+4. Build CUDA 12.6 toolkit + cuDNN on top of new kernel
+5. Port all the T234-specific bits to T194
+
+**Why it's hard**:
+- NVIDIA stopped releasing T194 (Xavier) kernel sources after R35.6.5
+- nvidia-kernel-oot 36.5+ is T234-only (no T194 support)
+- No community has done this port publicly (CybrixSystems keeps it
+  proprietary)
+- UEFI bootloader signing requires NVIDIA keys (not available to community)
+
+**Alternatives to Phase 3**:
+- Buy Jetson AGX Orin ($1500-2000 used, pin-compatible carrier)
+- Accept 6 t/s ceiling on llama.cpp
+- Wait for community port (none known)
 
 ## Timeline
 
