@@ -6,6 +6,19 @@
 
 ---
 
+> **Skip the manual phase-by-phase commands? Just run the orchestrator.**
+> After Phase 1 completes (board boots on r35.6.1, SSH works):
+> ```bash
+> bash scripts/run_all_on_xavier.sh
+> ```
+> That one command runs post-flash + PyTorch build + AWQ kernel build +
+> model download + server start + benchmark. Every step is idempotent
+> (skips completed work) and logs to `/tmp/xavier_lite_setup_*.log`.
+> Total wall-clock: 5-10 hours (mostly unattended).
+> The rest of this runbook is for users who want finer control.
+
+---
+
 ## Phase 0: Manual Recovery (5 minutes)
 
 The board is currently on r35.6.5. The driver reports CUDA 11.4, which
