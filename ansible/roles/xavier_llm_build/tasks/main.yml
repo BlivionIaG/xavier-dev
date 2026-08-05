@@ -41,7 +41,7 @@
       docker run --rm
       -v {{ llama_cpp_source_dir }}:{{ llama_cpp_source_dir }}
       {{ llm_image_llama_cpp }}
-      bash -c 'cmake -S {{ llama_cpp_source_dir }} -B {{ llama_cpp_source_dir }}/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=72 -DCMAKE_BUILD_TYPE=Release && cmake --build {{ llama_cpp_source_dir }}/build --config Release -j{{ llama_cpp_build_jobs }}'
+      bash -c 'cmake -S {{ llama_cpp_source_dir }} -B {{ llama_cpp_source_dir }}/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=72 -DGGML_NATIVE=ON -DGGML_LLAMAFILE=ON -DCMAKE_BUILD_TYPE=Release && cmake --build {{ llama_cpp_source_dir }}/build --config Release -j{{ llama_cpp_build_jobs }}'
   when: not llama_cpp_binary.stat.exists
   async: 3600
   poll: 60
