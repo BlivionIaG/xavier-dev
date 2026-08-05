@@ -34,6 +34,9 @@ class GenerationRequest:
     finish_reason: Optional[str] = None
     on_token: Optional[Any] = None
     tokenizer: Optional[Any] = None
+    seed: Optional[int] = None
+    presence_penalty: float = 0.0
+    frequency_penalty: float = 0.0
 
 
 @dataclass
@@ -144,10 +147,31 @@ class ContinuousBatchingScheduler:
                 [s.request.temperature for s in active_slots], device=logits.device
             )
             top_ks = torch.tensor(
-                [40 for _ in active_slots], dtype=torch.long, device=logits.device
+                [s.request.top_k for s in active_slots], dtype=torch.long, device=logits.device
             )
             top_ps = torch.tensor([s.request.top_p for s in active_slots], device=logits.device)
-            tokens = batched_sample(logits, temperatures, top_ks, top_ps)
+            seeds = torch.tensor(
+                [s.request.seed if s.request.seed is not None else -1 for s in active_slots],
+                dtype=torch.long,
+                device=logits.device,
+            )
+            presence_penalties = torch.tensor(
+                [s.request.presence_penalty for s in active_slots], device=logits.device
+            )
+            frequency_penalties = torch.tensor(
+                [s.request.frequency_penalty for s in active_slots], device=logits.device
+            )
+            generated_tokens_per_slot = [s.request.generated_tokens for s in active_slots]
+            tokens = batched_sample(
+                logits,
+                temperatures,
+                top_ks,
+                top_ps,
+                seeds=seeds,
+                presence_penalties=presence_penalties,
+                frequency_penalties=frequency_penalties,
+                generated_tokens_per_slot=generated_tokens_per_slot,
+            )
         except Exception:
             for slot in active_slots:
                 slot.request.finish_reason = "error"

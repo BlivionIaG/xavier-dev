@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import torch
 import pytest
 
-from xavier_lite.engine.sampling import sample_token, batched_sample
+from xavier_lite.engine.sampling import sample_token, batched_sample, apply_repetition_penalty
 
 
 class TestSampleToken:
@@ -87,6 +87,117 @@ class TestBatchedSample:
         # Slot 0 (low temp) should be greedy; slot 1 (high temp) may vary
         assert 0 <= tokens[0] < 50
         assert 0 <= tokens[1] < 50
+
+    def test_batched_per_slot_penalties(self):
+        """Per-slot presence penalty is applied to that slot's logits only."""
+        logits = torch.tensor([[5.0, 3.0, 1.0, 0.5], [5.0, 3.0, 1.0, 0.5]])
+        temps = torch.tensor([0.0, 0.0])
+        tops = torch.tensor([0, 0], dtype=torch.long)
+        ps = torch.tensor([1.0, 1.0])
+        seeds = torch.tensor([-1, -1], dtype=torch.long)
+        pps = torch.tensor([100.0, 0.0])
+        fps = torch.tensor([0.0, 0.0])
+        gen_tokens = [[0], []]
+        tokens = batched_sample(
+            logits,
+            temps,
+            tops,
+            ps,
+            seeds=seeds,
+            presence_penalties=pps,
+            frequency_penalties=fps,
+            generated_tokens_per_slot=gen_tokens,
+        )
+        assert int(tokens[0].item()) == 1
+        assert int(tokens[1].item()) == 0
+
+
+class TestRepetitionPenalty:
+    """OpenAI-style repetition penalty (presence + frequency)."""
+
+    def test_presence_penalty_subtracts_from_seen_tokens(self):
+        logits = torch.tensor([5.0, 1.0, 1.0, 1.0])
+        out = apply_repetition_penalty(logits, [0], presence_penalty=2.0)
+        assert torch.allclose(out[0], torch.tensor(3.0))
+        assert torch.allclose(out[1:], torch.tensor(1.0))
+
+    def test_frequency_penalty_proportional_to_count(self):
+        logits = torch.tensor([5.0, 1.0, 1.0, 1.0])
+        out = apply_repetition_penalty(logits, [0, 0, 0], frequency_penalty=1.0)
+        assert torch.allclose(out[0], torch.tensor(2.0))
+        assert torch.allclose(out[1:], torch.tensor(1.0))
+
+    def test_combined_presence_and_frequency(self):
+        logits = torch.tensor([5.0, 1.0, 1.0, 1.0])
+        out = apply_repetition_penalty(logits, [0, 0], presence_penalty=0.5, frequency_penalty=1.0)
+        assert torch.allclose(out[0], torch.tensor(2.5))
+        assert torch.allclose(out[1:], torch.tensor(1.0))
+
+    def test_no_op_when_penalties_zero(self):
+        logits = torch.tensor([5.0, 1.0, 1.0, 1.0])
+        out = apply_repetition_penalty(logits, [0, 0, 0])
+        assert torch.equal(out, logits)
+
+    def test_no_op_when_generated_tokens_empty(self):
+        logits = torch.tensor([5.0, 1.0, 1.0, 1.0])
+        out = apply_repetition_penalty(logits, [], presence_penalty=2.0, frequency_penalty=2.0)
+        assert torch.equal(out, logits)
+
+    def test_does_not_mutate_input(self):
+        logits = torch.tensor([5.0, 1.0, 1.0, 1.0])
+        original = logits.clone()
+        apply_repetition_penalty(logits, [0], presence_penalty=10.0)
+        assert torch.equal(logits, original)
+
+    def test_ignores_out_of_range_token_ids(self):
+        logits = torch.tensor([5.0, 1.0, 1.0, 1.0])
+        out = apply_repetition_penalty(logits, [999], presence_penalty=2.0)
+        assert torch.equal(out, logits)
+
+
+class TestSeedReproducibility:
+    """Seed parameter produces reproducible sampling."""
+
+    def test_same_seed_same_output(self):
+        logits = torch.randn(100)
+        a = sample_token(logits, temperature=1.0, seed=42)
+        b = sample_token(logits, temperature=1.0, seed=42)
+        assert a == b
+
+    def test_different_seeds_likely_differ(self):
+        logits = torch.randn(100)
+        a = sample_token(logits, temperature=1.0, seed=42)
+        b = sample_token(logits, temperature=1.0, seed=43)
+        assert a != b
+
+    def test_no_seed_uses_global_rng(self):
+        """Without seed, sample_token is influenced by the global RNG state."""
+        torch.manual_seed(7)
+        logits = torch.randn(100)
+        a = sample_token(logits, temperature=1.0)
+        torch.manual_seed(7)
+        logits2 = torch.randn(100)
+        assert torch.equal(logits, logits2)
+        b = sample_token(logits2, temperature=1.0)
+        assert a == b
+
+    def test_no_seed_consecutive_calls_differ(self):
+        """Two consecutive calls without seed differ (RNG advances)."""
+        torch.manual_seed(7)
+        logits = torch.randn(100)
+        a = sample_token(logits, temperature=1.0)
+        b = sample_token(logits, temperature=1.0)
+        assert a != b
+
+    def test_batched_same_seed_same_output(self):
+        """Same seed on two slots of batched_sample produces the same token."""
+        logits = torch.softmax(torch.randn(2, 100), dim=-1)
+        temps = torch.tensor([1.0, 1.0])
+        tops = torch.tensor([0, 0], dtype=torch.long)
+        ps = torch.tensor([1.0, 1.0])
+        seeds = torch.tensor([42, 42], dtype=torch.long)
+        tokens = batched_sample(logits, temps, tops, ps, seeds=seeds)
+        assert int(tokens[0].item()) == int(tokens[1].item())
 
 
 if __name__ == "__main__":
