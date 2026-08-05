@@ -22,7 +22,7 @@ surface.
 | Phase | Goal | Status |
 |-------|------|--------|
 | 1 | Re-flash r35.6.5 → r35.6.1 for CUDA 12.x driver | **BLOCKED** on manual recovery mode. All remote recovery approaches failed. BSP downloaded, flash script ready. |
-| 2 | Port 1Cat-VLLM kernels, build W4A16 inference server | **READY** — 2035+ line Python package, **109/109 tests passing** (0 skipped), forward pass complete, deployment + monitoring surface done. |
+| 2 | Port 1Cat-VLLM kernels, build W4A16 inference server | **READY** — 5193-line Python package, **141/141 tests passing** (0 skipped), forward pass complete, deployment + monitoring surface done. |
 | 3 | CybrixSystems-style custom BSP for CUDA 12.6 | **BLOCKED** — OE4T does not support Xavier (T194 SoC). 4-6 month BSP port or buy Orin ($1,500-2,000). |
 
 See [`docs/projects/xavier-modern-stack.md`](../../docs/projects/xavier-modern-stack.md)
@@ -41,7 +41,7 @@ cd /home/user/Projects/infrastructure/xavier
 pip install -e xavier_lite/
 pip install pytest
 
-# 109 tests, ~10 s on a modern CPU
+# 141 tests, ~10 s on a modern CPU
 pytest xavier_lite/tests/ -v -W ignore
 ```
 
@@ -136,13 +136,14 @@ xavier_lite/
 │   ├── MONITORING.md      # Monitoring guide (Prometheus, Grafana, runbook)
 │   └── ARCHITECTURE.md    # Architecture deep-dive (data flow, design, perf)
 │
-└── tests/                 # 109 tests, 0 skipped
+└── tests/                 # 141 tests, 0 skipped
     ├── test_xavier_lite.py    # 20 component tests
     ├── test_tokenizer_logging.py  # 14
     ├── test_sampling.py       # 9
     ├── test_metrics.py        # 12 (incl. live scheduler/KV probes)
     ├── test_forward.py        # 34 (rms_norm, RoPE, GQA, SDPA, batched_forward)
-    ├── test_server.py         # 8 HTTP integration (lifespan-based)
+    ├── test_server.py         # 20 HTTP integration (lifespan, chat, CORS, auth)
+    ├── test_edge_cases.py     # 20 edge cases (extracted from review)
     └── test_stress.py         # 6 concurrent scheduler load
 ```
 
@@ -220,6 +221,76 @@ Wins come from two sources:
 The on-host baseline (PyTorch fallback, ~10× slower than the kernel) is
 documented in
 [`../../docs/research/benchmarks/forward-host-baseline-20260805.md`](../../docs/research/benchmarks/forward-host-baseline-20260805.md).
+
+---
+
+## HTTP API
+
+OpenAI-compatible REST endpoints. Both completions and chat-completions
+are supported, with streaming, stop sequences, CORS, and optional
+Bearer-token auth.
+
+| Endpoint | Method | Auth | Purpose |
+|---|---|---|---|
+| `/v1/completions` | POST | yes (if `api_key` set) | Text completions |
+| `/v1/chat/completions` | POST | yes (if `api_key` set) | Chat completions (full chat template) |
+| `/v1/models` | GET | yes (if `api_key` set) | List available models |
+| `/health` | GET | **no** | Liveness probe |
+| `/metrics` | GET | **no** | Prometheus metrics |
+
+### Chat template
+
+`/v1/chat/completions` applies the tokenizer's `apply_chat_template`
+to the full `messages` array — system, user, and assistant turns are
+formatted per the model's expectations. The `add_generation_prompt=True`
+flag is set so the model knows where to start generating.
+
+```bash
+curl -fsS -X POST http://localhost:8000/v1/chat/completions \
+    -H 'Content-Type: application/json' \
+    -d '{"messages":[
+        {"role":"system","content":"You are concise."},
+        {"role":"user","content":"hi"}],
+        "max_tokens": 20}'
+```
+
+### Stop sequences
+
+Pass `stop=["..."]` to truncate output at the first matching string.
+When matched, `finish_reason` is set to `"stop"`.
+
+```json
+{"prompt": "...", "stop": ["</answer>", "###"]}
+```
+
+### Streaming
+
+Set `"stream": true` to receive SSE events. Each token is one event
+with its decoded text, followed by a final event with `finish_reason`
+and the `[DONE]` sentinel:
+
+```
+data: {"id":"cmpl-...","choices":[{"text":"Hello","index":0}]}\n\n
+data: {"id":"cmpl-...","choices":[{"text":" world","index":0}]}\n\n
+data: {"id":"cmpl-...","choices":[{"text":"","finish_reason":"length"}]}\n\n
+data: [DONE]\n\n
+```
+
+### CORS
+
+`config.server.cors_origins` (default `["*"]`) controls which origins
+can call the API. Browser clients work without a proxy.
+
+### Authentication
+
+If `config.server.api_key` is set, requests to `/v1/*` must carry
+`Authorization: Bearer <key>`. `/health` and `/metrics` stay open
+for monitoring. Disabled by default — safe for internal networks.
+
+```bash
+curl -fsS http://localhost:8000/v1/models \
+    -H 'Authorization: Bearer my-secret-key'
+```
 
 ---
 
