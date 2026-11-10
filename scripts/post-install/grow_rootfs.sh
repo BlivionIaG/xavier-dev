@@ -47,6 +47,7 @@ ssh "$HOST" "set -euo pipefail; \
   echo; \
   echo '--- build newer resize2fs if missing ---'; \
   if [ ! -x '${LOCAL_BIN}' ]; then \
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl build-essential xz-utils >/dev/null; \
     if [ ! -d '${BUILD_DIR}' ]; then \
       cd /tmp; \
       if [ ! -f e2fsprogs-${E2FSPROGS_VERSION}.tar.xz ]; then \
@@ -56,8 +57,8 @@ ssh "$HOST" "set -euo pipefail; \
     fi; \
     cd '${BUILD_DIR}'; \
     ./configure --prefix=/usr/local >/dev/null; \
-    make -j4 -C lib >/dev/null 2>&1 || true; \
-    make -j4 -C resize >/dev/null 2>&1 || true; \
+    make -j4 >/dev/null 2>&1 || true; \
+    make -C resize resize2fs >/dev/null; \
     sudo -n install -m 0755 resize/resize2fs '${LOCAL_BIN}'; \
     echo 'installed ${LOCAL_BIN}'; \
   else \
