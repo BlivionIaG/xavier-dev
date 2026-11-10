@@ -197,6 +197,80 @@ The script writes the result to `docs/research/state-snapshots/post-flash-*.txt`
 
 ---
 
+## 6b. Host-side flash troubleshooting (learned 2026-08..11)
+
+**The flash host MUST be a real Linux x86_64 machine.** Apple-Silicon macOS
+(QEMU/UTM VM + `usb-host` passthrough, or native pyusb) cannot complete the
+boot-ROM RCM handshake: control transfers work, bulk transfers on EP `0x81`
+time out → `BootRom is not running`. Reproduced natively with the VM stopped.
+
+**`command is failed` right after `_BASE_KERNEL_VERSION=...`, then
+`flash.idx is not found`** — host OpenSSH ≥ 10.0 (Fedora 43+/44) has no DSA, but
+`tools/ota_tools/version_upgrade/ota_make_recovery_img_dtb.sh` runs
+`ssh-keygen -t dsa`. Fix: `./scripts/flash/patch_bsp_openssh10.sh`
+(drops the unused DSA line). The `gzip: Image: not in gzip format` line above it
+is harmless noise. **Do not** stub out the recovery-image function or fake
+`recovery.img`: the resulting initrd has no sshd, the host then waits forever at
+`Waiting for target to boot-up`, and the board falls back to its old NVMe
+rootfs (this is the likely cause of the failed 2026-08-09/10 attempts, which
+stubbed the function out). Likewise do NOT add `7020` to `fill_devpaths`:
+`7019` is the only recovery-mode ID the host must flash; `7020` is the board's
+normal running USB-gadget ID (`192.168.55.1`).
+
+**Every aborted attempt consumes the boot ROM.** Once `tegrarcm_v2` has loaded
+the applet the board needs a fresh recovery entry (power off → hold REC → tap
+power → release) before the next run; otherwise: `BootRom is not running` /
+`CPU Bootloader is not running`.
+
+**Never `dd`/`scp` an image over SSH into a booted board's rootfs** — a partial
+write corrupted the NVMe ext4 on 2026-08-09. Always use `l4t_initrd_flash.sh`.
+
+---
+
+## 6c. Flash OK but "logo, then black, never boots" — check the UEFI rootfs flag
+
+Symptom (2026-11-10): `l4t_initrd_flash` exits 0, kernel/initrd/extlinux on disk
+hash-match the BSP, yet the board never starts userspace (`/etc/machine-id`
+empty, no journal), never reaches the LAN or USB, and even an extlinux entry
+booting the flash ramdisk never shows up. The monitor shows the UEFI logo then
+black (the display also fails to come up under Linux, so black says nothing).
+
+**Cause:** UEFI variable `RootfsStatusSlotA = 0xFF` (Unbootable; 0 = Normal).
+L4TLauncher then takes the recovery-boot path instead of extlinux. The retry
+budget (`RootfsRetryCountMax`, default 3) is spent by consecutive *warm* resets
+(reset button, watchdog/panic, re-entering recovery) without
+`nv-l4t-bootloader-config.service` running `nvbootctrl verify` in userspace;
+a cold power-cycle resets the counter. A flash does not necessarily clear it.
+
+**Diagnose** (needs the flash initrd: `run --flash-only --initrd` then
+`ssh root@fe80::1%<usb-if>`, password `root`; never touches the rootfs):
+
+```bash
+dd if=/dev/mmcblk0p39 bs=512 > p39.bin            # partition name: uefi_variables
+./scripts/hacks/uefi_vars_dump.py p39.bin | grep -E 'RootfsStatus|L4TDefault'
+# RootfsStatusSlotA [4] ff000000   <- unbootable
+```
+
+**Fix (used 2026-11-10, backed up first, one byte changed):**
+
+```bash
+./scripts/hacks/uefi_vars_dump.py p39.bin --set RootfsStatusSlotA=00000000 -o p39.fixed.bin
+cmp -l p39.bin p39.fixed.bin                       # exactly one differing byte
+ssh root@fe80::1%<usb-if> 'dd of=/dev/mmcblk0p39 bs=512 conv=notrunc' < p39.fixed.bin
+# then reboot normally (cold power-cycle)
+```
+
+Documented alternatives (not exercised here): UEFI menu (serial, ESC →
+Device Manager → NVIDIA Configuration → L4T Configuration → OS chain A status =
+Normal), or write `EFI/NVDA/Variables/RootfsStatusSlotA-781e084c-a330-417c-b678-38e696380cb9`
+(`07 00 00 00 00 00 00 00`) on the **eMMC** ESP.
+
+**After boot** confirm `systemctl status nv-l4t-bootloader-config` exited 0 and
+`xxd /sys/firmware/efi/efivars/RootfsStatusSlotA-781e084c-a330-417c-b678-38e696380cb9`
+ends `00000000`.
+
+---
+
 ## 7. Tag the state and run the Ansible stack
 
 ```bash

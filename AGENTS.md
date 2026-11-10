@@ -8,6 +8,38 @@
 
 ---
 
+## 0.0 CURRENT STATUS (2026-11-10) — board boots, JP5.1.7 / L4T R35.6.5 on NVMe
+
+Board restored 2026-11-10. Reachable at **`192.0.2.11`** (DHCP, MAC
+`00:00:5e:00:53:01`; `192.0.2.10` is now an Epson printer), `ssh xavier`
+(Mac `~/.ssh/config` entry, passphrase-less `~/.ssh/<BOARD_KEY>`; the
+personal `id_ed25519` has a passphrase). Hostname `xavier-board`, user
+`user`/`user`, NOPASSWD sudo (`/etc/sudoers.d/90-user-nopasswd`), rootfs
+`/dev/nvme0n1p1` grown to 458 GB, stock extlinux (`root=/dev/nvme0n1p1`).
+Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
+`XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
+`bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
+
+**Root cause of the "NVIDIA logo, then black, never boots" failure (2026-08-09 →
+11-10):** UEFI variable `RootfsStatusSlotA = 0xFF` ("Unbootable"). L4TLauncher
+then forces a recovery boot and never loads the kernel from extlinux, so nothing
+(even a debug initrd entry) ran. The flag is set after the 3-warm-reset retry
+budget is spent without `nvbootctrl verify` running in userspace. Fix = reset it
+to 0; see `docs/setup/flash-playbook.md` §6c and
+`docs/decisions/0003-uefi-rootfs-status-unbootable.md`. Power-cycle between boot
+attempts when debugging (reset-button/warm resets burn the retry budget).
+
+**Debug access that works:** micro-USB debug port → FT4232 on the host
+(`/dev/ttyUSB0-3`, console = `ttyUSB3`, 115200 8N1). Needs a **data** micro-USB
+cable and DC power. The HDMI/DP display logs `tegradc ... failed head enable`
+under Linux, so a black monitor is NOT evidence of a dead boot ([INFERENCE]: the
+display may stay black with the OS up) — use serial or ARP for MAC `48:b0:2d`.
+
+Flash recipe (see `docs/setup/flash-playbook.md` §6b): real x86_64 Linux host
+(macOS cannot), `scripts/flash/patch_bsp_openssh10.sh` (OpenSSH>=10 has no DSA),
+NVIDIA's NVMe command **without** `--external-only`. Flash host: **build-host**
+(`builder@192.0.2.50`, Fedora 44, `~/l4t65/Linux_for_Tegra`).
+
 ## 0. Status — flashed to JetPack 5.1.7 (L4T R35.6.5)
 
 **Board is flashed and running JP5.1.7.** The L4T R35.6.5 BSP has been downloaded,
