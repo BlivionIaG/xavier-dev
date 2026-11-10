@@ -19,6 +19,11 @@ personal `id_ed25519` has a passphrase). Hostname `xavier-board`, user
 Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
 `XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
 `bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
+LLM stack after restore: `ansible/playbooks/llm.yml` ran OK (Docker with default
+`nvidia` runtime, `dustynv/llama_cpp:r35.4.1-cu126`, container smoke test saw
+`/dev/nvhost-as-gpu`). Native `/usr/local/bin/llama-*` and the Gemma model cache
+from §0 are gone with the reflash; re-run `ansible/playbooks/build_llama_cpp.yml`
+and `scripts/llm/setup_default_model.sh` if you want them back.
 
 **Root cause of the "NVIDIA logo, then black, never boots" failure (2026-08-09 →
 11-10):** UEFI variable `RootfsStatusSlotA = 0xFF` ("Unbootable"). L4TLauncher
