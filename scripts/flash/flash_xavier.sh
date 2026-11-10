@@ -77,7 +77,11 @@ check_recovery() {
 run_flash() {
   local nvme_dtb_overlay=""
 
-  local cmd=(sudo)
+  # Per NVIDIA README_initrd_flash.txt (NVMe example): NO --external-only, so the
+  # QSPI/eMMC boot chain is flashed from the same BSP as the NVMe rootfs and the
+  # BootOrderNvme overlay lands in the on-board UEFI. `sudo env` guarantees the
+  # overlay variable survives sudo's env_reset.
+  local cmd=(sudo env)
   if [ "$TARGET" = "nvme" ]; then
     cmd+=(ADDITIONAL_DTB_OVERLAY_OPT="BootOrderNvme.dtbo")
   fi
@@ -86,7 +90,6 @@ run_flash() {
     cmd+=(
       --external-device nvme0n1p1
       -c "$WORK/tools/kernel_flash/flash_l4t_external.xml"
-      --external-only
       --showlogs
       "$BOARD" nvme0n1p1
     )
@@ -109,6 +112,10 @@ echo "  Target: $TARGET"
 echo "  Mode:   $([ "$DRY_RUN" = "1" ] && echo "dry-run (no flash)" || echo "LIVE FLASH")"
 echo
 check_recovery
+echo
+# OpenSSH >= 10 dropped DSA; the BSP's recovery-image builder still calls
+# `ssh-keygen -t dsa` and aborts. Idempotent patch, see script header.
+"$(dirname "$0")/patch_bsp_openssh10.sh" "$WORK"
 echo
 echo "  About to run:"
 run_flash
