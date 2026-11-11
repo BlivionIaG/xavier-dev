@@ -1,0 +1,54 @@
+# Maintainer: xavier_os <local>
+# Host compiler for nvcc 12.2 (supports gcc <= 12). Neither Arch nor Arch Linux ARM ship gcc12
+# any more (ALARM core has gcc 16.x, `pacman -Ss ^gcc12` is empty), so we build it ourselves.
+# Installed into its own prefix /opt/gcc12 so it cannot collide with gcc / gcc-libs; only
+# /usr/bin/{gcc,g++,cpp}-12 symlinks are exported. C and C++ only (nvcc needs nothing else).
+pkgname=gcc12
+pkgver=12.5.0
+pkgrel=1
+pkgdesc='GNU C/C++ 12 compiler in /opt/gcc12, used as nvcc host compiler for CUDA 12.2'
+arch=(aarch64)
+url='https://gcc.gnu.org'
+license=(GPL-3.0-or-later GCC-exception-3.1)
+depends=(binutils glibc zlib zstd gmp mpfr libmpc)
+makedepends=(gmp mpfr libmpc zlib zstd)
+options=(!lto !emptydirs !docs staticlibs)
+source=("https://ftp.gnu.org/gnu/gcc/gcc-${pkgver}/gcc-${pkgver}.tar.xz")
+sha256sums=('71cd373d0f04615e66c5b5b14d49c1a4c1a08efa7b30625cd240b11bab4062b3')
+# GPG: gcc-12.5.0.tar.xz.sig verified against Richard Guenther's release key (7F74F97C103468EE5D750B583AB00996FC26A641).
+
+build() {
+  mkdir -p "$srcdir/build" && cd "$srcdir/build"
+  # gcc 12 sources vs. a gcc 16 build compiler: pin the host language standards (CC/CXX below).
+  # libsanitizer 12 does not build against glibc >= 2.41 (removed constants) -> disabled.
+  # Everything except C/C++ + libstdc++/libgcc is off: smaller, faster (this build ran under qemu-user first).
+  CC="gcc -std=gnu17" CXX="g++ -std=gnu++17" \
+  ../gcc-${pkgver}/configure \
+    --prefix=/opt/gcc12 \
+    --program-suffix=-12 \
+    --with-gcc-major-version-only \
+    --enable-languages=c,c++ \
+    --enable-shared --enable-threads=posix --enable-__cxa_atexit \
+    --enable-clocale=gnu --enable-default-pie --enable-linker-build-id \
+    --enable-plugin --enable-gnu-indirect-function \
+    --disable-bootstrap --disable-multilib --disable-werror --disable-nls \
+    --disable-libsanitizer --disable-libgomp --disable-libitm --disable-libquadmath \
+    --disable-libssp --disable-libvtv --disable-libstdcxx-pch --disable-lto \
+    --with-system-zlib --with-zstd --without-isl \
+    --with-bugurl=https://github.com/user/xavier/issues
+  make
+}
+
+package() {
+  cd "$srcdir/build"
+  make DESTDIR="$pkgdir" install-strip
+  # no docs/locale/info in this prefix
+  rm -rf "$pkgdir/opt/gcc12/share/"{man,info,locale} 2>/dev/null || true
+  # export only the versioned drivers
+  install -dm755 "$pkgdir/usr/bin"
+  for t in gcc g++ cpp; do
+    ln -s "/opt/gcc12/bin/$t-12" "$pkgdir/usr/bin/$t-12"
+  done
+  install -Dm644 "$srcdir/gcc-${pkgver}/COPYING3" "$pkgdir/usr/share/licenses/$pkgname/COPYING3"
+  install -Dm644 "$srcdir/gcc-${pkgver}/COPYING.RUNTIME" "$pkgdir/usr/share/licenses/$pkgname/COPYING.RUNTIME"
+}

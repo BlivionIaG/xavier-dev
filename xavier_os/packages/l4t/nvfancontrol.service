@@ -1,0 +1,16 @@
+[Unit]
+Description=NVIDIA nvfancontrol (thermal fan curve from /etc/nvfancontrol.conf)
+After=nvpower.service
+Requires=nvpower.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+ConditionVirtualization=!container
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nvfancontrol
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
