@@ -4,7 +4,7 @@ Researched 2026-11-11 (two read-only research agents, claims spot-checked agains
 Board: AGX Xavier, sm_72 (8 SMs, 96 KB shared mem/SM), 32 GB LPDDR4 (137 GB/s spec, ~110-114 GB/s
 measured D2D), JetPack 5.1.7 / L4T R35.6.5, Ubuntu 20.04, gcc 9.4, glibc 2.31, Python 3.8.10.
 Items marked [INFERENCE] were not verified by a source or by us on hardware. Nothing here has
-been run on our board yet.
+been run on our board yet, except where marked "verified on our board" (section 1, CUDA 12.2, 2026-11-11).
 
 ## 1. CUDA ceiling
 
@@ -42,7 +42,7 @@ plus "driver version is insufficient" is what you get when the BSP `libcuda` is 
 the compat one. [INFERENCE] The **re-flash to r35.6.1 (Phase 1) is probably unnecessary**: test
 compat on the current r35.6.5 board first; that costs minutes and needs no recovery mode.
 
-### Procedure: CUDA 12.2 beside 11.4 (not yet run on this board)
+### Procedure: CUDA 12.2 beside 11.4 (verified on our board 2026-11-11, see `cuda-122-install-20261111.md`)
 
 ```bash
 dpkg --get-selections > ~/pkgs.before; sudo cp -a /etc/apt ~/apt.bak
@@ -67,6 +67,12 @@ Network `cuda` metapackage silently picks 12.2; use the versioned local deb for 
 `apt-get purge 'cuda-*-12-2' cuda-compat-12-2`; remove `/etc/apt/preferences.d/cuda-low` and the CUDA
 `.list`; `apt-get install --reinstall nvidia-jetpack`; `apt-mark unhold` the container packages;
 if apt breaks, diff `dpkg --get-selections` against `~/pkgs.before` and restore `~/apt.bak`.
+
+**Verified on our board (2026-11-11, r35.6.5, no reflash needed):** with `compat` first in `LD_LIBRARY_PATH`,
+`cuDriverGetVersion()` = 12020 (11040 without it); nvcc 12.2.140; deviceQuery PASS "Xavier" 7.2, driver/runtime 12.2/12.2;
+bandwidthTest PASS; vector-add (`-arch=sm_72`) PASS. apt plan was 53 new packages, 0 removals/upgrades. The host had no
+CUDA 11.4 toolkit, so there was no `/usr/local/cuda` alternative to restore (role removes the one 12.2 creates). This
+confirms the "re-flash to r35.6.1 is probably unnecessary" inference above for 12.2.
 
 ### 12.4 route (practical max, higher risk)
 

@@ -26,14 +26,18 @@ build 3642; the `-cu126` tag does not exist), container smoke test saw
 from §0 are gone with the reflash; re-run `ansible/playbooks/build_llama_cpp.yml`
 and `scripts/llm/setup_default_model.sh` if you want them back.
 
-CUDA on the host (2026-11-11): **no CUDA toolkit installed** — only the L4T R35.6.5
-driver stack (`nvidia-l4t-core`, `libcuda.so`); no `nvcc`, `/usr/local/cuda*`, or
-`nvidia-jetpack`. apt offers `cuda-toolkit-11-4` 11.4.19 (JetPack 5.x bundled) and
-`nvidia-jetpack` 5.1.6-b5 from the `r35.6` Jetson repos; no 11.8/12.x in them. CUDA
-is only inside the container (11.4.315). Newer CUDA (11.8+, e.g. 12.2) is possible
-via NVIDIA's separate arm64 CUDA repo + `cuda-compat` without reflashing, but
-is unverified on this board and has reported apt/`nvidia-container-toolkit` conflicts
-(forum 316621). `docs/research/os-cuda.md` §3 recommends 11.8 as the safe ceiling.
+CUDA on the host (2026-11-11): **CUDA 12.2.2 toolkit + `cuda-compat-12-2` installed
+opt-in** (role `ansible/roles/xavier_cuda`, playbook `playbooks/cuda.yml`, ADR 0004,
+`docs/research/cuda-122-install-20261111.md`). No stock CUDA 11.4 toolkit is on the host
+(only the L4T driver stack, `nvidia-l4t-core`/`libcuda.so`), so there is **no system-default
+CUDA**: `/usr/local/cuda` does not exist and `nvcc` is not on PATH until you run
+`use-cuda-12.2` (login shells) or `cuda12-env <cmd>`; that puts `cuda-12.2/{bin,compat,lib64}`
+first. Verified on the board: `cuDriverGetVersion` 12020 with the helper (11040 without),
+nvcc 12.2.140, deviceQuery/bandwidthTest/vector-add PASS at `-arch=sm_72`. Never install the
+`cuda` metapackage or 12.3+; `nvidia-container-toolkit`, `libnvidia-container1/-tools` are
+`apt-mark hold`. CUDA 11.4.315 still lives in the `dustynv/llama_cpp:r35.4.1` container (unchanged).
+Containers wanting 12.2 need `-v /usr/local/cuda-12.2:/usr/local/cuda-12.2` plus `LD_LIBRARY_PATH`
+with `compat` first (untested). Rollback: see the install doc.
 
 Storage: **KIOXIA EXCERIA G2 500 GB** NVMe (serial `<NVME_SERIAL>`, fw `ECFA17.1`),
 PCIe Gen3 x4, SMART PASSED, 0% used, 89 unsafe shutdowns (from the 2026-08..11
