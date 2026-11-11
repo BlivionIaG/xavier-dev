@@ -20,6 +20,10 @@
 #                options: --kdir DIR   (default /boot/omarchy/mainline-6.18.63)
 #                         --krel REL   (default 6.18.63-xavier1)
 #                         --extra-args 'STR'   appended to the cmdline (one change at a time, e.g. 'panic=30')
+#   mainline-l2  label arch-mainline-L2, markers xavier-arch-mainline-L2 (report 15, rung E2): the same Image and DTB as L1
+#                (nothing new to stage on APP), cmdline = L1 without modprobe.blacklist=tegra_drm,host1x and with cma=256M.
+#                Coexists with L1 (menu digit 3 after arch-usb=1, L1=2). Fallback for a staged display bring-up:
+#                  --extra-args 'modprobe.blacklist=tegra_drm,host1x'  (then `modprobe host1x; modprobe tegra-drm` by hand)
 #   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid a0000000-0000-4000-8000-000000000011
 #
 # Options: --extlinux FILE   operate on FILE instead of /boot/extlinux/extlinux.conf (fixture tests, no root needed)
@@ -45,7 +49,12 @@ MAX_LABELS=10   # L4TLauncher honours at most 10 LABEL entries (edk2-nvidia L4TL
 #   console=ttyTCU0 LAST (= /dev/console, so systemd/emergency output reaches the serial capture); efi=noruntime (T194 UEFI
 #   runtime services fault in third-party ports); display modules held back (E1 is serial-only); no panic= (a panic hangs
 #   for a cold power-cycle instead of spending warm-reset retry decrements).
-MAINLINE_APPEND='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=tegra_drm,host1x'
+MAINLINE_APPEND_L1='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=tegra_drm,host1x'
+# mainline-l2 (E2, report 15): L1 minus the display blacklist (host1x/tegra-drm autoload from the DT aliases), plus cma=256M:
+#   the boot profile's default CMA is 32 MB and tegra-drm has no IOMMU for the display controllers (tegra194.dtsi of 6.18),
+#   so every scanout buffer is a contiguous dma_alloc_wc(): a 3840x2160 XRGB8888 fbdev (33 MB) would not fit.
+MAINLINE_APPEND_L2='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 cma=256M'
+MAINLINE_APPEND=$MAINLINE_APPEND_L1
 TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS=
 LABEL_NAME= MENU_LABEL= BEGIN_PREFIX= BEGIN= END_PREFIX=
 
@@ -66,16 +75,27 @@ set_target() {
       [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
       LABEL_NAME=arch-mainline-L1
       MENU_LABEL="Arch Linux ARM (USB key, mainline $KREL, E1)"
+      MAINLINE_APPEND=$MAINLINE_APPEND_L1
       BEGIN_PREFIX='# BEGIN xavier-arch-mainline-L1'
       BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l1; undo with: apply_extlinux_label.sh --target mainline-l1 remove)"
       END_PREFIX='# END xavier-arch-mainline-L1'
       ;;
-    *) die "unknown --target '$TARGET' (usb|mainline-l1)" ;;
+    mainline-l2)
+      [[ $KDIR == /* && $KDIR != *[[:space:]]* ]] || die "--kdir must be an absolute path without blanks: '$KDIR'"
+      [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
+      LABEL_NAME=arch-mainline-L2
+      MENU_LABEL="Arch Linux ARM (USB key, mainline $KREL, E2 display)"
+      MAINLINE_APPEND=$MAINLINE_APPEND_L2
+      BEGIN_PREFIX='# BEGIN xavier-arch-mainline-L2'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l2; undo with: apply_extlinux_label.sh --target mainline-l2 remove)"
+      END_PREFIX='# END xavier-arch-mainline-L2'
+      ;;
+    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2)" ;;
   esac
 }
 
 cmd=${1:-}
-[[ -n $cmd ]] || { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $cmd ]] || { sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
 PARTUUID= DRY=0 DEVCHECK=1 REMOVE=0 CUSTOM=0
 while (($#)); do
@@ -89,7 +109,7 @@ while (($#)); do
     --dry-run) DRY=1; shift ;;
     --no-device-check) DEVCHECK=0; shift ;;
     --remove) REMOVE=1; shift ;;
-    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -208,7 +228,7 @@ render_block_mainline() {
 render_block() {
   case $TARGET in
     usb) render_block_usb ;;
-    mainline-l1) render_block_mainline ;;
+    mainline-l1 | mainline-l2) render_block_mainline ;;
   esac
 }
 
@@ -275,11 +295,14 @@ verify_add() {
     [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL $LABEL_NAME APPEND carries the canary"; fail=1; }
     case $TARGET in
       usb) [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL $LABEL_NAME APPEND lacks \${cbootargs}"; fail=1; } ;;
-      mainline-l1)
+      mainline-l1 | mainline-l2)
         [[ ${lab_linux[found]} == "$KDIR/Image-$KREL" ]] || { echo "FAIL $LABEL_NAME LINUX is '${lab_linux[found]}'"; fail=1; }
         [[ ${lab_fdt[found]} == "$KDIR/tegra194-p2972-0000.dtb" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
         [[ -z ${lab_initrd[found]} ]] || { echo "FAIL $LABEL_NAME has an INITRD"; fail=1; }
         [[ ${lab_append[found]} == *"console=ttyTCU0,115200n8"* ]] || { echo "FAIL $LABEL_NAME APPEND lacks the serial console"; fail=1; }
+        if [[ $TARGET == mainline-l2 && $EXTRA_ARGS != *tegra_drm* && ${lab_append[found]} == *tegra_drm* ]]; then
+          echo "FAIL $LABEL_NAME APPEND blacklists tegra_drm (E2 is the display rung)"; fail=1
+        fi
         ;;
     esac
   fi
@@ -339,7 +362,7 @@ cmd_add() {
   if ((DEVCHECK)) && [[ ! -e /dev/disk/by-partuuid/$PARTUUID ]]; then
     die "/dev/disk/by-partuuid/$PARTUUID does not exist: the key is not plugged in or has another PARTUUID (--no-device-check overrides)"
   fi
-  if [[ $TARGET == mainline-l1 ]] && ((!CUSTOM)); then check_mainline_files; fi
+  if [[ $TARGET == mainline-l* ]] && ((!CUSTOM)); then check_mainline_files; fi
   snapshot_pre
   local i
   for i in "${!lab_names[@]}"; do
