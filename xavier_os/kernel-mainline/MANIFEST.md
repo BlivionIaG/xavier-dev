@@ -15,10 +15,10 @@ pahole 1.25), container `--cpus 4 --memory 8g`, `-j6`. Everything under `~/xavie
 
 | KVER | profile | kernel patches | config check | kernel build | OOT (R36.5 + 15+3+2+11 patches) | blockers |
 |---|---|---|---|---|---|---|
-| **6.18.63** | boot | `series.boot` 10 patches, all apply (offsets only) | 379+ symbols landed | **running at hand-off** (see §5) | n/a (no OOT in this profile) | first attempt failed late: `xusb.bin` missing because `fetch.sh` had not been re-run after the firmware step (fixed; resumed) |
-| **6.18.63** | gpu | `series.gpu` 15 patches, all apply | 398 symbols landed (hardening incl.) | queued after boot | **OOT patches (all 31) apply with zero fuzz.** Triage build on a `modules_prepare` tree: `nvgpu.ko`, `nvmap.ko`, `host1x.ko`, `host1x-nvhost.ko`, `host1x-fence.ko`, `nvhwpm.ko`, `mc-utils.ko`, `ivc_ext.ko`, ... compile **with zero errors, zero code changes** (modpost "undefined" warnings only because `Module.symvers` was absent). `nvidia.ko` (nvdisplay) stops only on 3 symbols (`del_timer_sync` x51, `hrtimer_init`, `sys_close`): these are conftest false negatives caused by the missing `Module.symvers` (`NV_IS_EXPORT_SYMBOL_PRESENT_*` reads it), not real drift. **Final OOT build against the full kernel build is pending.** | none known; needs full kernel tree |
-| **7.3.4** | boot | `series.boot` 10 patches apply after 2 rebases (see §8) | 379 symbols landed (after per-series fragment `hardening-kmalloc-7.3`) | queued (4th) | n/a | none known |
-| **7.3.4** | gpu | `series.gpu` 14 patches apply (nixos-0001 defconfig patch dropped: hunk gone, redundant); DTB builds (128454 B) | config check passes | queued (3rd) | not yet attempted (needs kernel build for `Module.symvers`; error categories to be recorded here) | forward-port work packages unknown until OOT compile |
+| **6.18.63** | boot | `series.boot` 10 patches, all apply (offsets only) | 379+ symbols landed | **built, E1-booted by Main** (§5) | n/a (no OOT in this profile) | first attempt failed late: `xusb.bin` missing because `fetch.sh` had not been re-run after the firmware step (fixed; resumed) |
+| **6.18.63** | gpu | `series.gpu` 15 patches, all apply | 398 symbols landed (hardening incl.) | built (§5) | **OOT patches (all 31) apply with zero fuzz.** Triage build on a `modules_prepare` tree: `nvgpu.ko`, `nvmap.ko`, `host1x.ko`, `host1x-nvhost.ko`, `host1x-fence.ko`, `nvhwpm.ko`, `mc-utils.ko`, `ivc_ext.ko`, ... compile **with zero errors, zero code changes** (modpost "undefined" warnings only because `Module.symvers` was absent). `nvidia.ko` (nvdisplay) stops only on 3 symbols (`del_timer_sync` x51, `hrtimer_init`, `sys_close`): these are conftest false negatives caused by the missing `Module.symvers` (`NV_IS_EXPORT_SYMBOL_PRESENT_*` reads it), not real drift. **Final OOT build against the full kernel build is pending.** | none known; needs full kernel tree |
+| **7.3.4** | boot | `series.boot` 10 patches apply after 2 rebases (see §8) | 379 symbols landed (after per-series fragment `hardening-kmalloc-7.3`) | built (§5) | n/a | none known |
+| **7.3.4** | gpu | `series.gpu` 14 patches apply (nixos-0001 defconfig patch dropped: hunk gone, redundant); DTB builds (128454 B) | config check passes | built (§5) | not yet attempted (needs kernel build for `Module.symvers`; error categories to be recorded here) | forward-port work packages unknown until OOT compile |
 
 R35.6.5 `public_sources` OOT route: **not attempted by design** (research 09/11: 5.10-only nvhost).
 
@@ -36,9 +36,32 @@ Module-signing cert fingerprint (public; key stays on build-host `~/xavier-build
 
 ## 5. Artifacts (sha256), timings, disk
 
-**At hand-off no kernel artifact existed yet**: the first full 6.18.63 boot build (4 cpus, host load 7-12 from other containers, ~1.7 h for the part compiled before the firmware error) was resumed and still running. The chain on build-host runs unattended from `~/xavier-build/mainline/tool-run` in this order: 6.18.63 boot -> 6.18.63 gpu -> 7.3.4 gpu -> 7.3.4 boot (each `./build.sh all`, logs `~/xavier-build/mainline/build-<KVER>-<profile>.log`). When done the artifacts are in `~/xavier-build/mainline/out/<KVER>-<profile>/`:
-`xavier-mainline-<profile>-boot-<KREL>.tar.zst` (Image-<KREL>, padded + unpadded p2972 DTB, System.map, config), `xavier-mainline-<profile>-modules-<KREL>.tar.zst`, `SHA256SUMS.kernel`, `timings.txt`, `dtb-padding.txt`, `disk-usage.txt`. Then run `KVER=6.18.63 PROFILE=gpu ./build.sh oot && ./build.sh ootpackage` (the OOT step needs the finished kernel build tree: `Module.symvers`). Record the sha256s here.
-Disk used so far: `tree/` 11 GB (4 source trees + 3 build trees), `src/` 835 MB, config-only runs ~15 s each. Compile time: the 6.18 boot kernel is ~4400 CC lines (tegra-only config; -j6 at 4 cpus under load): budget 2-3 h per profile on build-host; `TRIM_DGPU=1` (default for gpu) drops amdgpu/radeon/nouveau. `modules_prepare` 22 s; OOT triage compile ~25 min at -j4.
+All four kernel builds finished (build-host, `-j6`, container `--cpus 4`, `TEGRA_ONLY=1`; gpu profile `TRIM_DGPU=1`). Artifacts live in `~/xavier-build/mainline/out/<KVER>-<profile>/` (not in git). `KREL` is `<KVER>-xavier1`. `Image` is the raw (uncompressed) arm64 Image with `xusb.bin` built in; the DTB is `tegra194-p2972-0000.dtb`, padded by 64 KiB (`dtc -p 65536`, dts-equivalence checked) plus `…unpadded.dtb`.
+
+| out/ dir | file | bytes | sha256 |
+|---|---|---|---|
+| 6.18.63-boot | `xavier-mainline-boot-boot-6.18.63-xavier1.tar.zst` | 15637064 | `ec93ef125b4eb41c8ef388ab56b6476a36e8964c4d83ffa18692f25ea322e0d9` |
+| 6.18.63-boot | `xavier-mainline-boot-modules-6.18.63-xavier1.tar.zst` | 14137733 | `81f974bc7c22f1f096a1d546d26dd8512779a96060ee0dd998e8474ab26f02a8` |
+| 6.18.63-gpu | `xavier-mainline-gpu-boot-6.18.63-xavier1.tar.zst` | 15627246 | `e49df67008976cf62b72b4bb28a85efc521bd4941335be87953ef777449eed87` |
+| 6.18.63-gpu | `xavier-mainline-gpu-modules-6.18.63-xavier1.tar.zst` | 13111939 | `2f8c844a82cef20ff2a0dbbd0982cd5e2cc6570b36e2ea2a25d8777fe1ca86fd` |
+| 7.3.4-boot | `xavier-mainline-boot-boot-7.3.4-xavier1.tar.zst` | 15643059 | `1f074ef6acc72292d5163b50ac56827f87704a57bf6bde9b6b6788423db77f5c` |
+| 7.3.4-boot | `xavier-mainline-boot-modules-7.3.4-xavier1.tar.zst` | 15959970 | `c5c486c3150402b5b7dd2556adce894350d37d43f58a1c1b41b59c9c98485a0a` |
+| 7.3.4-gpu | `xavier-mainline-gpu-boot-7.3.4-xavier1.tar.zst` | 15652018 | `1c93a62f8f8eca64f4751256d22722ec3d01c8e0ab3ca48ba702f12de09e0acd` |
+| 7.3.4-gpu | `xavier-mainline-gpu-modules-7.3.4-xavier1.tar.zst` | 14865415 | `49b381e20cce35e39c9b6ab09fab251d1ffa634cc2183a2519fc8447c0ffcdd6` |
+
+Image sizes/sha256 (raw `boot/Image-<KREL>` inside the boot tarballs): 6.18.63-boot 48069120 B `1f1a257d2e8d3e2326bf492d2fbb9ea4e72e41fcb9faddb7a56faf4285f32357`; 6.18.63-gpu 48069120 B `7b368a4207a2c8c74160fdf42c59a3d6019355eb1ba99560623876ed9921e04c`; 7.3.4-boot 48712192 B `6944eb5054fff9b1a37c35a509fe9311957921a656c0de124365f6ecf3fc29e1`; 7.3.4-gpu 48712192 B `ddd69d7af543345ea1c7d530cb703bf8bc007564aa9a8e9bb6e698dc623b99b9`.
+
+| profile | kernel+dtb+modules (`timings.txt`) | padded DTB (`dtb-padding.txt`) | check-config | modules dir | build tree |
+|---|---|---|---|---|---|
+| 6.18.63 boot | 1665 s (resumed run: the first run died at the missing `xusb.bin` after ~1.7 h of compiling) | 128231 -> 193767 B (+65536) | 429 symbols, all landed | 71 MB | 8.4 GB |
+| 6.18.63 gpu | 3773 s (+22 s `modules_prepare`) | 128414 -> 193950 B | 452, all landed | 66 MB | 7.6 GB |
+| 7.3.4 boot | 4287 s | 128271 -> 193807 B | 431, all landed | 81 MB | 9.0 GB |
+| 7.3.4 gpu | 3931 s | 128454 -> 193990 B | 454, all landed | 75 MB | 8.2 GB |
+
+`check-config.log` NOTE common to all: `CONFIG_USB_XHCI_TEGRA` wanted `=m`, resolved `=y` (the built-in firmware variant needs it built in).
+**E1 result (Main, `docs/research/omarchy-port/14-e1-mainline-boot.md`): the 6.18.63 boot-profile Image booted on the board.**
+
+OOT_PLACEHOLDER
 
 ## 6. UAPI comparison for the userland-compatibility question (R35.6.5 vs R36.5 vs R39.2.1)
 
