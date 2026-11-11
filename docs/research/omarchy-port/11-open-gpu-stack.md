@@ -237,3 +237,7 @@ Order: M0 -> M1 -> M2a (parallel, ~1 week) -> M2b -> M2c -> D3 -> M3a **or** M3b
 - **CUDA layers:** [gdev](https://github.com/shinpei0208/gdev), [ZLUDA FAQ](https://zluda.readthedocs.io/latest/faq.html), [SCALE](https://docs.scale-lang.com/stable/manual/comparison/), [chipStar](https://github.com/CHIP-SPV/chipStar) (activity dates via GitHub API).
 - **Performance:** llama.cpp discussions [15013](https://github.com/ggml-org/llama.cpp/discussions/15013), [10879](https://github.com/ggml-org/llama.cpp/discussions/10879); [Orin Nano CUDA vs Vulkan](https://github.com/CiphemonJY/jetson-orin-llama-cpp-gpu).
 - **Repo:** `docs/projects/omarchy-xavier.md`, `docs/research/cuda-ceiling-and-volta-port.md`, reports 03-05, `xavier_os/kernel-mainline/` files named above.
+
+## E0 result (partial, 2026-11-11)
+
+On the stock proprietary Tegra Vulkan ICD (API 1.3.212, subgroup 32, 48 KiB shared memory, fp16/int8/16-bit storage/integer-dot exposed, **no** cooperative matrix, unified 30 GiB heap, ~4 GiB max single allocation), llama.cpp b12282 (`-DGGML_VULKAN=ON`, same commit as the CUDA baseline) builds and runs on Xavier at MODE_15W_DESKTOP. First data point, Llama-3.2-3B Q4_K_M `-fa 1` (-r 1): Vulkan pp512 127.9 / tg128 15.5 vs CUDA 348.1 / 19.1, i.e. 37% / 81% of CUDA. The D1 gate (Qwen3-8B tg >= 70%, 8B loads) is not yet decided; matrix, load check and correctness runs resume after E1. Details and resume steps: `docs/research/benchmarks/vulkan-vs-cuda-xavier-20261111.md`.

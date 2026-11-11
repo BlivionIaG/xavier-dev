@@ -1,6 +1,6 @@
 # E0: llama.cpp Vulkan vs CUDA 12.2 on Xavier (2026-11-11) - PARTIAL
 
-Status: ICD probe done; build and benchmarks NOT run (board ethernet unplugged mid-setup). No gate verdict yet.
+Status: PARTIAL. ICD probe and Vulkan build done; only one quick data point (Llama-3.2-3B, -r 1) measured before the board was needed for E1. Full matrix and Qwen load check pending.
 
 ## Vulkan ICD on stock L4T R35.6.5 (works for compute, no DISPLAY needed)
 - `/etc/vulkan/icd.d/nvidia_icd.json` -> `libGLX_nvidia.so.0` (in `/usr/lib/aarch64-linux-gnu/tegra/`), declared API 1.3.212. No `/usr/share/vulkan/icd.d`.
@@ -14,17 +14,21 @@ Status: ICD probe done; build and benchmarks NOT run (board ethernet unplugged m
 - Note: the 4 GiB maxMemoryAllocationSize cap (risk R4) means llama.cpp must split weights across buffers; ggml-vulkan handles this via max buffer size, to be confirmed with an 8B model.
 
 ## Host toolchain finding
-apt on Ubuntu 20.04: `libvulkan-dev` 1.2.131 (too old headers), `glslang-tools` 8.13, no `glslc`. Plan: Vulkan-Headers v1.3.296 + shaderc built from source into `~/llama.cpp-vulkan/sdk`, cmake 3.30.5 tarball at `~/tools/cmake-3.30.5-linux-aarch64`.
+apt on Ubuntu 20.04: `libvulkan-dev` 1.2.131 (too old headers), `glslang-tools` 8.13, no `glslc`. Done: Vulkan-Headers v1.3.296 + shaderc (glslc) built from source (~1 h at -j4) plus SPIRV-Headers installed from shaderc/third_party into `~/llama.cpp-vulkan/sdk`, cmake 3.30.5 tarball at `~/tools/cmake-3.30.5-linux-aarch64`.
 
-## State on the board (partial, may be corrupt)
-`~/llama.cpp-vulkan/` created; a foreground `git clone` of src, Vulkan-Headers and shaderc + `git-sync-deps` was killed when the link dropped. Treat all subdirs as possibly incomplete.
+## Build (done)
+`~/llama.cpp-vulkan/build/bin/llama-bench` (llama.cpp aa75ff323 / b12282, same commit as CUDA, `-DGGML_VULKAN=ON`, gcc 9.4, cmake 3.30.5 tarball). `llama-cli` target was interrupted (not built) so the correctness check is pending. Two build fixes recorded in the script: SPIRV-Headers must be installed as a CMake package (`CMAKE_PREFIX_PATH=$SDK`), and `<spirv/unified1/spirv.hpp>` needs `CPLUS_INCLUDE_PATH=$SDK/include`. Packages installed via apt: none (vulkan-tools, libvulkan-dev already present). Installed by source into `~/llama.cpp-vulkan/sdk`: glslc, SPIRV-Headers. Scratch: `shaderc/`, `vkhdr/` can be deleted after use.
+llama.cpp detected: `uma: 1 | fp16: 1 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none`.
 
-## Resume steps
-1. `ssh xavier 'rm -rf ~/llama.cpp-vulkan/{src,vkhdr,shaderc}'` (nothing else there).
-2. Run the reproducer under nohup: `scp scripts/llm/bench_llama_vulkan.sh xavier:~/llama.cpp-vulkan/ && ssh xavier 'cd ~/llama.cpp-vulkan && nohup bash bench_llama_vulkan.sh > run.log 2>&1 &'`. Adjust model file names in the script to `/mnt/llm-models` first.
-3. Fill results table, gates (>=70% continue, <50% abort), power mode MODE_15W_DESKTOP, clocks, noise, temps; then append the E0 section to report 11.
-
-## Results
-| model | backend | fa | pp512 | tg128 | %CUDA |
+## Results so far (board MODE_15W_DESKTOP, not changed; GPU idles 318 MHz, ramps under load; `-r 1`, same session, no thermal data)
+| model | backend | fa | pp512 | tg128 | %CUDA (pp / tg) |
 |---|---|---|---|---|---|
-| pending | | | | | |
+| Llama-3.2-3B Q4_K_M | CUDA 12.2 | 1 | 348.10 | 19.10 | 100 / 100 |
+| Llama-3.2-3B Q4_K_M | Vulkan (stock Tegra ICD) | 1 | 127.89 | 15.46 | 37 / 81 |
+
+Provisional reading [INFERENCE, single run, one model]: 3B tg is 81% of CUDA, above the 70% continue gate; the gate is defined on Qwen3-8B, which is still unmeasured, as are the 4 GiB allocation cap check and run-to-run noise. No verdict declared.
+
+## Resume steps (E0 resumes after E1)
+1. Board up, nothing running. Build exists; to finish `llama-cli`: `ssh xavier 'cd ~/llama.cpp-vulkan && CPLUS_INCLUDE_PATH=$HOME/llama.cpp-vulkan/sdk/include nice -n 10 ~/tools/cmake-3.30.5-linux-aarch64/bin/cmake --build build -j4 --target llama-cli'`.
+2. `scp scripts/llm/bench_llama_vulkan.sh xavier:~/llama.cpp-vulkan/ && ssh xavier 'cd ~/llama.cpp-vulkan && (nohup setsid bash bench_llama_vulkan.sh > run.log 2>&1 < /dev/null &)'` (build steps skip; runs 3 models x fa 0/1 x cuda/vulkan, then generation checks into `logs/`). Do not watch with `pgrep -f`; use `kill -0 <pid>`.
+3. Fill table, check Qwen3-8B / Qwen2.5-7B load under the ~4 GiB maxMemoryAllocationSize, apply gates (>=70% continue, <50% abort), append E0 section to report 11.

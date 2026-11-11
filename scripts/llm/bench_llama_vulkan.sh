@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bench_llama_vulkan.sh - E0 (report 11): llama.cpp Vulkan vs CUDA 12.2 on Jetson AGX Xavier.
-# STATUS: DRAFT, not yet run end to end (board link was cut mid-setup). Run on the board:
+# Run on the board (use nohup setsid; the build takes ~1 h):
 #   ssh xavier 'bash -s' < scripts/llm/bench_llama_vulkan.sh
 # Idempotent: skips steps whose outputs exist. Does NOT change nvpmodel/clocks, no reboot.
 # Layout: ~/llama.cpp-vulkan/{src,vkhdr,shaderc,sdk,build,logs}. CUDA tree is only read.
@@ -22,9 +22,14 @@ if [ ! -x "$SDK/bin/glslc" ]; then   # apt glslang 8.13 is too old; build shader
   nice -n 10 "$CMAKE" --build shaderc/build -j4 --target glslc_exe
   mkdir -p "$SDK/bin"; cp shaderc/build/glslc/glslc "$SDK/bin/"
 fi
+if [ ! -d "$SDK/share/cmake/SPIRV-Headers" ] && [ ! -d "$SDK/lib/cmake/SPIRV-Headers" ]; then   # llama.cpp needs find_package(SPIRV-Headers)
+  "$CMAKE" -S shaderc/third_party/spirv-headers -B shaderc/build-sh -DCMAKE_INSTALL_PREFIX="$SDK"
+  "$CMAKE" --install shaderc/build-sh
+fi
 if [ ! -x build/bin/llama-bench ]; then
+  export CPLUS_INCLUDE_PATH="$SDK/include"   # ggml-vulkan includes <spirv/unified1/spirv.hpp>, not added by its CMake
   nice -n 10 "$CMAKE" -S src -B build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON \
-    -DVulkan_INCLUDE_DIR="$ROOT/vkhdr/include" -DVulkan_GLSLC_EXECUTABLE="$SDK/bin/glslc"
+    -DCMAKE_PREFIX_PATH="$SDK" -DVulkan_INCLUDE_DIR="$ROOT/vkhdr/include" -DVulkan_GLSLC_EXECUTABLE="$SDK/bin/glslc"
   nice -n 10 "$CMAKE" --build build -j4 --target llama-bench llama-cli
 fi
 
