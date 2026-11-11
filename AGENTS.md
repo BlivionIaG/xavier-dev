@@ -8,14 +8,14 @@
 
 ---
 
-## 0.0 CURRENT STATUS (2026-11-10) — board boots, JP5.1.7 / L4T R35.6.5 on NVMe
+## 0.0 CURRENT STATUS (2026-11-11) — board boots, JP5.1.7 / L4T R35.6.5 on NVMe; Arch USB boot works (§0.0.1)
 
 Board restored 2026-11-10. Reachable at **`192.0.2.11`** (DHCP, MAC
 `00:00:5e:00:53:01`; `192.0.2.10` is now an Epson printer), `ssh xavier`
 (Mac `~/.ssh/config` entry, passphrase-less `~/.ssh/<BOARD_KEY>`; the
 personal `id_ed25519` has a passphrase). Hostname `xavier-board`, user
 `user`/`user`, NOPASSWD sudo (`/etc/sudoers.d/90-user-nopasswd`), rootfs
-`/dev/nvme0n1p1` grown to 458 GB, stock extlinux (`root=/dev/nvme0n1p1`).
+`/dev/nvme0n1p1` grown to 458 GB, extlinux with the stock `primary` label as DEFAULT plus the `arch-usb` label (§0.0.1; UEFI reads it since 2026-11-11).
 Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
 `XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
 `bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
@@ -68,6 +68,41 @@ budget is spent without `nvbootctrl verify` running in userspace. Fix = reset it
 to 0; see `docs/setup/flash-playbook.md` §6c and
 `docs/decisions/0003-uefi-rootfs-status-unbootable.md`. Power-cycle between boot
 attempts when debugging (reset-button/warm resets burn the retry budget).
+
+### 0.0.1 Omarchy-style OS port: Phase status and how to boot Arch (2026-11-11)
+
+Plan and gates: `docs/research/omarchy-port/00-master-plan.md`; ADRs 0005 (accepted), 0006 (Phase C, accepted), 0007 (ext4 feature, accepted).
+
+| Phase | Status | Evidence |
+|---|---|---|
+| A chroot proof (CUDA 12.2 in an Arch rootfs on the Ubuntu host) | **PASSED** | `docs/research/omarchy-port/06-phase-a-results.md` |
+| B packages / signed repo / reproducible rootfs script | in progress (`xavier_os/`); Gate B (identical rebuilds, signed repo) not recorded as closed | `xavier_os/README.md` |
+| C Arch from a USB key on the stock kernel via an extlinux label | **first attempt PASSED** (2026-11-11); Gate C open: x10 reboot loop, formal rollback drill, DEFAULT flip (D8) | ADR 0006 Outcome, `docs/research/omarchy-port/07-phase-c-prep.md` §9, `docs/research/state-snapshots/{pre,post}-phase-c-20261111.txt` |
+| D NVMe btrfs (offline `APP` shrink), E stage-2 kernel, F Omarchy-lite polish | not started | master plan |
+
+Board state after Phase C (no secrets here): Ubuntu 20.04 on NVMe `APP` is still the **DEFAULT** boot. `/boot/extlinux/extlinux.conf` on `APP`
+has the marked block `# BEGIN xavier-arch-usb ... # END xavier-arch-usb` (label `arch-usb`: stock kernel `/boot/Image`, stock `INITRD /boot/initrd`, no `FDT`, `root=PARTUUID=a0000000-0000-4000-8000-000000000011`);
+the canary token `xavier_canary=1` is not in the cmdline any more. `nvidia-l4t-{bootloader,kernel,init,initrd,kernel-dtbs}` are on `apt-mark hold` (extlinux is now authoritative, so an apt change to `/boot/Image` or `extlinux.conf`
+would affect both OSes; never `apt-mark unhold` them or install `nvidia-l4t-bootloader` without an ADR). The key is a Kingston DataTraveler 3.0 (GPT, ext4 `ARCH-ROOT`), Arch Linux ARM + `l4t-*` + CUDA 12.2 compat, systemd 262.1,
+hostname `xavier-board`, user `user` (ssh key; console password only on build-host `~/xavier-build/usb/serial-password`).
+Arch result: `nvgpu`/`nvmap` load, `nv-update-verifier` (`nvbootctrl verify`) exits 0, `RootfsStatusSlotA` stays `00000000`, `deviceQuery` OK (driver 12020, sm_72),
+llama-bench Qwen3-8B Q4_K_M `-fa 1` pp512 151.22 / tg128 9.07 tok/s vs Ubuntu 151.12 / 9.04 (`MODE_15W_DESKTOP`).
+
+**Boot Arch:** serial capture first (build-host `/dev/ttyUSB3`, 115200 8N1), key in a USB-A port, **cold power-cycle** (never warm resets: they spend the RootfsStatus retry budget), and within the 3.0 s
+extlinux menu (`Press 0-1 within 3.0 s`) send the digit **1** on the serial console (L4TLauncher reads the digit from `ttyTCU0`, not from keyboard/HDMI). Without a keypress the default (Ubuntu) boots. To return to Ubuntu: cold power-cycle and press nothing.
+Procedure, rollback ladder and abort criteria: `docs/research/omarchy-port/07-phase-c-prep.md` §4, §5, §7.
+
+**Known quirks**
+
+- *UEFI boots `root=/dev/nvme0n1p1` with the stock cmdline no matter what you edit in extlinux* (the 2026-11-10 "extlinux edits never worked" mystery): now explained. UEFI's Ext4Dxe cannot mount ext4 with
+  `metadata_csum_seed` (the flash host's mke2fs >= 1.47 sets it); L4TLauncher logged `Attempting Direct Boot / Failed to open boot\extlinux\extlinux.conf: Not Found / Attempting Kernel Boot` and booted the `kernel`
+  partition instead. Fixed offline on 2026-11-11 for `/dev/nvme0n1p1` and the eMMC leftover `/dev/mmcblk0p1` (`scripts/hacks/stage_fsfix_initramfs.sh`, ADR 0007); extlinux is now read. If edits are ignored again run
+  `sudo dumpe2fs -h /dev/nvme0n1p1 | grep -i features` (must not list `metadata_csum_seed`; flash-playbook §6d). `RootfsStatusSlotA=0xFF` (above) is the other, independent cause.
+- Both `APP` copies still have `orphan_file` (UEFI ignores it); stock `e2fsck`/`tune2fs` 1.45.5 refuse them: use e2fsprogs >= 1.47 (Arch tree in `/srv/alarm/root`). The eMMC `extlinux.conf` was edited too (backups `*.xavier-orig`, `*.xavier-prev-*`).
+- The stock initrd must stay in every label: the xHCI firmware `xusb.bin` is only inside it (`CONFIG_EXTRA_FIRMWARE=""`), without it the USB key does not enumerate.
+- A hot-plugged USB key is not detected by Ubuntu until the xHCI root hubs are forced awake: `echo on | sudo tee /sys/bus/usb/devices/usb{1,2}/power/control` (not needed when the key is present at boot).
+- `/dev/console` is the last `console=` (`tty0`, the display); the serial console is `ttyTCU0`. Scripts that must print to serial open `/dev/ttyTCU0`.
+- systemd 262 on 5.10 prints "kernel older than baseline 5.14" and lacks BPF LSM/cgroup firewalling: expected, no failed units. The Arch boot's system clock was wrong early in the boot (snapshot dates 2026-10-18).
 
 **Debug access that works:** micro-USB debug port → FT4232 on the host
 (`/dev/ttyUSB0-3`, console = `ttyUSB3`, 115200 8N1). Needs a **data** micro-USB

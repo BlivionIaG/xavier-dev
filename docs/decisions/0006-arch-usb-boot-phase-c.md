@@ -1,10 +1,9 @@
 # ADR 0006 - Phase C: boot Arch Linux ARM from a USB key on the stock L4T kernel via one added extlinux label
 
-- Status: Proposed (nothing below has been run on the board; the key was prepared on build-host only)
+- Status: Accepted (2026-11-11; the first serial-attached attempt succeeded, see Outcome). Gate C (x10 loop, formal rollback drill) is still open.
 - Date: 2026-11-11. Author: UsbPrep. Parent: ADR 0005, `docs/research/omarchy-port/00-master-plan.md` Phase C.
 - Related: ADR 0003 (RootfsStatus 0xFF), report 05 (boot chain), report 07 (`docs/research/omarchy-port/07-phase-c-prep.md`, procedure + evidence).
-- Snapshots: the before/after pair (`scripts/probe/probe.sh` -> `docs/research/state-snapshots/pre-phase-c-<date>.txt`,
-  `post-phase-c-<date>.txt`) is taken by the operator at the board step (AGENTS.md 3.3); none exists yet.
+- Snapshots: `docs/research/state-snapshots/pre-phase-c-20261111.txt` (before) and `docs/research/state-snapshots/post-phase-c-20261111.txt` (Arch up).
 
 ## Context
 
@@ -78,3 +77,33 @@ board (2026-11-11, `ssh xavier`) found:
   serial-attached attempt has been run and recorded in report 07.
 - Rejected: `FDT` line (stock has none; an unrequired override risks a random MAC, report 05 1.3); no-initrd label (xHCI firmware, above); rootfs
   features from host defaults (unmountable); changing `DEFAULT`/`TIMEOUT` (headless boots must stay Ubuntu); GRUB/Limine/`L4TDefaultBootMode` (report 05 1.4).
+
+## Outcome (2026-11-11)
+
+Evidence: `docs/research/state-snapshots/post-phase-c-20261111.txt`, serial capture build-host `~/xavier-build/serial/phase-c-20261111T153104Z.log` (not committed), report 07
+section "Outcome 2026-11-11", ADR 0007. Result: **Arch Linux ARM booted from the USB key on the stock 5.10.216-tegra kernel through the `arch-usb` extlinux label; Ubuntu stays DEFAULT.**
+
+- Boot path: extlinux menu entry 1 (`Press 0-1 within 3.0 s`, digit sent over the serial console), stock `INITRD /boot/initrd` (needed for `xusb.bin`, the (a) assumption below held),
+  `root=PARTUUID=a0000000-0000-4000-8000-000000000011`. The cmdline in the snapshot is the stock string with only `root=` changed; no `xavier_canary` token.
+- Userspace: `/` = `/dev/sda1 ext4 rw,noatime`; systemd 262.1-1-arch runs on 5.10 (warns "kernel 5.10.216-tegra is older than systemd's required baseline kernel version 5.14"; BPF LSM and
+  BPF/cgroup firewalling unsupported; no failed units); `systemd-analyze`: 9.9 s kernel + 20.0 s userspace = 29.9 s. `nvgpu` and `nvmap` loaded; 4 cores online (`MODE_15W_DESKTOP` unchanged).
+- Boot-chain health (assumption (c)): `nv-update-verifier.service` (`nvbootctrl verify`) exited 0; `RootfsStatusSlotA` read `07000000 00000000` = `00000000`; `nvbootctrl` reports both slots `normal`.
+  The snapshot's unit timestamp reads 2026-10-18 only because the system clock was wrong early in the boot (real date 2026-11-11): not an error.
+- CUDA 12.2 via compat on bare metal: `Xavier sm_72 SMs=8 mem=30990MB runtime=12020`, malloc ok, `deviceQuery` OK. `llama-bench` Qwen3-8B Q4_K_M, `-fa 1`:
+  **pp512 151.22 / tg128 9.07 tok/s** vs the Ubuntu host 151.12 / 9.04 (same binary and flags, `MODE_15W_DESKTOP`): +0.07 % / +0.3 %, inside the 5 % target (master plan section 6).
+- Return to Ubuntu: default entry, `/boot/Image`/`/boot/initrd` hashes unchanged (as recorded at commit 12aa291).
+- Assumptions (a)-(c) of the Consequences section: (a) the stock initrd mounts a PARTUUID root on the key in its window - confirmed; (b) `exec chroot . /sbin/init 2` with systemd 262 - confirmed;
+  (c) `nvbootctrl verify` from Arch - confirmed.
+
+What the attempt changed in the decision:
+
+1. **Gate C0 failed first.** The canary never reached `/proc/cmdline`: L4TLauncher logged `Attempting Direct Boot`, `Failed to open boot\extlinux\extlinux.conf: Not Found`, `Attempting Kernel Boot`
+   (kernel-partition fallback). Root cause is not in this ADR's design but in the filesystem: ext4 `metadata_csum_seed` is unsupported by UEFI's Ext4Dxe. ADR 0007 records the finding and
+   the offline fix (both `APP` copies, `/dev/nvme0n1p1` and `/dev/mmcblk0p1`). Decision items 1-6 were then carried out as written. G2 fired on its letter and was resolved without any
+   `kernel`-partition write.
+2. **Consequence note on item 2 (shared kernel on `APP`):** extlinux is now authoritative, so the five-package `apt-mark hold` (`nvidia-l4t-{bootloader,kernel,init,initrd,kernel-dtbs}`) is in place
+   and is load-bearing, not precautionary.
+3. Menu numbering: the menu printed `Press 0-1 within 3.0 s`; `arch-usb` is entry 1, so the numbering is 0-based and the DEFAULT Ubuntu `primary` is entry 0 [INFERENCE for 0]. L4TLauncher takes the digit from the serial console (ttyTCU0), not from USB or HDMI input.
+4. Item 3 (key features) was not at fault: the key had no `orphan_file`/`metadata_csum_seed`; the host `APP` filesystems did.
+
+Not decided/done here (still Gate C): reboot loop x10 from Arch, formal rollback drill, `DEFAULT` flip (D8). Phase D (own initramfs on NVMe btrfs) must still carry `xusb.bin` if it boots from USB.

@@ -288,6 +288,45 @@ ends `00000000`.
 
 ---
 
+## 6d. Flash host mke2fs features: `metadata_csum_seed` makes UEFI ignore extlinux (found 2026-11-11)
+
+Symptom: you edit `/boot/extlinux/extlinux.conf` on the board (new label, canary token, changed `APPEND`) and nothing changes, even though
+`RootfsStatusSlotA` is `00000000` (section 6c is ruled out). The serial console of a boot shows
+
+```
+L4TLauncher: Attempting Direct Boot
+Failed to open boot\extlinux\extlinux.conf: Not Found
+L4TLauncher: Attempting Kernel Boot
+```
+
+i.e. L4TLauncher could not read the file and booted the `kernel` partition (stock cmdline `root=/dev/nvme0n1p1`). Cause: NVIDIA's UEFI `Ext4Dxe` cannot mount an ext4
+with `metadata_csum_seed` (incompat `0x2000`, UEFI log `[ext4] Unsupported features 2000`;
+<https://forums.developer.nvidia.com/t/bsp-35-6-2-l4tlauncher-does-not-find-extlinux-conf/344359>). `mke2fs` >= 1.47 (Fedora 44 on the flash host "build-host") enables it by
+default, together with `orphan_file` (a compat flag UEFI ignores). Full record: `docs/decisions/0007-ext4-csum-seed-uefi.md`.
+
+**Check (flash host, before flashing, and board, after every flash or any `mke2fs`/`tune2fs`/`resize2fs` on `APP`):**
+
+```bash
+mke2fs -V                                    # flash host: 1.47.x enables the feature by default
+sudo dumpe2fs -h /dev/nvme0n1p1 | grep -i features    # board; must NOT show metadata_csum_seed
+./scripts/flash/check_ext4_uefi_features.sh IMAGE_OR_DEVICE...    # same check, any image file / device
+```
+
+`./scripts/flash/preflight_host.sh` prints the host mke2fs; `flash_xavier.sh` and `reflash_r3561.sh` export an `MKE2FS_CONFIG` built by
+`scripts/flash/make_mke2fs_conf.sh` (host `mke2fs.conf` minus `metadata_csum_seed`/`orphan_file`) so the BSP's host-side `mkfs -t ext4` (`flash.sh`) omits them, and
+`./scripts/flash/verify_post_flash.sh` fails the flash if the board's root has the feature. A `--sparse`/raw image can be cleaned before flashing with
+`./scripts/flash/check_ext4_uefi_features.sh --fix system.img.raw` (image files only). The flash initrd's own `mkfs.ext4` is e2fsprogs 1.45.5 and cannot set the
+feature; why the 2026-11-10 board still had it was not isolated (ADR 0007), so always run the check after a flash. `scripts/post-install/grow_rootfs.sh` only grows the
+filesystem (features unchanged) and prints the feature line.
+
+**Fix on a board that already has it** (live root; no recovery mode needed; serial attached, cold power-cycle afterwards):
+stock `tune2fs`/`e2fsck` 1.45.5 refuse the filesystem (`orphan_file` = `FEATURE_C12`), so use e2fsprogs >= 1.47 from the Arch tree in a shutdown environment:
+`sudo bash scripts/hacks/stage_fsfix_initramfs.sh stage`, `... test` (never writes), `sudo systemctl reboot`; it `umount`s `/oldroot`, runs `e2fsck -fp`,
+`tune2fs -O ^metadata_csum_seed`, `e2fsck -fp` on `/dev/nvme0n1p1` and `/dev/mmcblk0p1`, and reboots (details in the script header). Re-check with the command above.
+`orphan_file` is left set (harmless for UEFI; use e2fsprogs >= 1.47 for any later fsck).
+
+---
+
 ## 7. Tag the state and run the Ansible stack
 
 ```bash

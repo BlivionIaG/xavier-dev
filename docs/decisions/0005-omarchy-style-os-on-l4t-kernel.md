@@ -1,9 +1,13 @@
 # ADR 0005: Omarchy-style OS: Arch Linux ARM userland on NVIDIA's L4T 5.10 kernel and boot chain
 
-Status: Proposed (2026-11-11). Becomes accepted only after the user answers decisions D1-D4 in
-`docs/research/omarchy-port/00-master-plan.md` §7. This ADR authorises design and off-board
-work only; every board-changing step needs its own ADR (0006 Phase C boot label, 0007 `APP` shrink,
-0008 stage-2 kernel) per `AGENTS.md` §6.
+Status: Accepted (2026-11-11). Proposed the same day; accepted after Phase A (CUDA 12.2 in an Arch chroot,
+`docs/research/omarchy-port/06-phase-a-results.md`) and Phase C (Arch booted from a USB key on the stock 5.10.216-tegra
+kernel through an added extlinux label, `docs/decisions/0006-arch-usb-boot-phase-c.md`) passed on the real board: the core
+bet of this ADR (Arch userland on NVIDIA's unchanged boot chain and kernel, with `nvgpu`, CUDA 12.2 compat and `nvbootctrl verify`
+working, llama-bench within 0.3 % of Ubuntu) is now measured, not inferred. It still authorises only what the master plan's gates
+allow: every further board-changing step needs its own ADR (0006 Phase C boot label, 0007 ext4 `metadata_csum_seed` finding and fix,
+then the next free numbers for the `APP` shrink and the stage-2 kernel) per `AGENTS.md` §6. Ubuntu stays `DEFAULT`
+(decision D8 of `00-master-plan.md` §7, flipping it, is still open).
 
 ## Context
 The user wants an Omarchy-style OS on the AGX Xavier. Research (`docs/research/omarchy-port/01..05`,

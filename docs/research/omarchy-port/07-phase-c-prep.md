@@ -1,7 +1,7 @@
 # 07 - Phase C preparation: Arch USB key, extlinux label, on-board procedure (2026-11-11)
 
-Author: UsbPrep. Decision record: `docs/decisions/0006-arch-usb-boot-phase-c.md` (Proposed). Inputs: reports 00, 03, 05, 06, ADR 0003.
-`[INFERENCE]` = not observed on the board or on the key's hardware. **Nothing was changed on the board** (only `ssh xavier` reads:
+Author: UsbPrep. Decision record: `docs/decisions/0006-arch-usb-boot-phase-c.md` (Accepted; the real run is in section 9 "Outcome 2026-11-11"). Inputs: reports 00, 03, 05, 06, ADR 0003.
+`[INFERENCE]` = not observed on the board or on the key's hardware. **Nothing was changed on the board by the preparation** (sections 1-8, written before the run; only `ssh xavier` reads:
 `cat`, `lsblk`, `blkid`, `dpkg -l`, `nvbootctrl dump-slots-info`, efivar `xxd`, `tar` of `/lib/modules`, `zcat /boot/initrd | cpio -t`,
 and an extraction of the initrd into `/tmp/ird_ro` on the board, which is a tmpfs scratch directory).
 
@@ -203,3 +203,72 @@ Arch attempts with warm resets, power-cycle in between, and read the slot value 
 4. `nvgpu`/`nvmap` autoload comes from `usr/lib/modules-load.d/nv.conf` (package `l4t-*`, `nvmap nvgpu pwm-fan ina3221` on Ubuntu); `systemd-modules-load` must find the copied modules.
 5. DHCP lease: Ubuntu's NetworkManager profile "Wired connection 1" (`eth0`, `192.0.2.11/24`, gateway `192.0.2.1`) has no `ipv4.dhcp-client-id` set (NM's default is the MAC [INFERENCE]); the Arch side sends `ClientIdentifier=mac` to get the same lease. If the address differs, find it from the capture (`ip -br a` on the serial console) or `arp`.
 6. A newer `nvidia-l4t-kernel` on Ubuntu (apt) changes `/boot/Image`; the key's `/usr/lib/modules/5.10.216-tegra` would no longer match (hence the hold).
+
+## 9. Outcome 2026-11-11 (real run; supersedes the `[INFERENCE]` marks above where stated)
+
+Evidence: `docs/research/state-snapshots/pre-phase-c-20261111.txt`, `post-phase-c-20261111.txt`; serial capture on build-host `~/xavier-build/serial/phase-c-20261111T153104Z.log` (started 15:31:04Z, taken with `stty` + `cat`
+as in step 1; not committed); ADR 0006 (Accepted, Outcome), ADR 0007 (root-cause finding and fix). The serial password for `user` stays in build-host `~/xavier-build/usb/serial-password` (never committed).
+**Phase C passed on the first attempt that got past Gate C0**: Arch Linux ARM booted from the USB key on the stock 5.10.216-tegra kernel via the extlinux label `arch-usb`. Ubuntu stays `DEFAULT`.
+
+### 9.1 Sequence of events
+
+1. Pre-snapshot (`pre-phase-c-20261111.txt`), `apt-mark hold nvidia-l4t-{bootloader,kernel,init,initrd,kernel-dtbs}` (step 4), canary `xavier_canary=1` on the stock label (step 5), cold power-cycle with serial capture.
+2. **Gate C0 failed:** the token was not in `/proc/cmdline` and the serial log showed that L4TLauncher never read extlinux (excerpt 9.2). By the letter of step 5 / G2 this is "extlinux bypassed, STOP". The canary was removed again.
+3. **Diagnosis.** The report-05/ADR 0003 explanation (RootfsStatusSlotA 0xFF) did not apply (slot A was `00000000`). The NVIDIA forum thread
+   <https://forums.developer.nvidia.com/t/bsp-35-6-2-l4tlauncher-does-not-find-extlinux-conf/344359> describes the same three log lines and the cause: UEFI Ext4Dxe cannot mount ext4 with `metadata_csum_seed`
+   (incompat 0x2000; UEFI debug log `[ext4] Unsupported features 2000`). The flash host's mke2fs (Fedora 44, 1.47.x) enables that feature (and `orphan_file`) by default. Both `/dev/nvme0n1p1` (`APP`, live root)
+   and `/dev/mmcblk0p1` (eMMC leftover `APP` copy) had it. Because L4TLauncher fell back to the `kernel` partition, the board had been booting with the boot.img cmdline all along, which equals the stock extlinux
+   cmdline, so the failure was invisible; this is also why every earlier "extlinux edit never worked" observation (2026-11-10) is explained by two causes, not one.
+4. **Fix attempt on the live board.** Stock `tune2fs` 1.45.5 and `e2fsck` 1.45.5 refuse these filesystems (`orphan_file` = `FEATURE_C12`) and a mounted root cannot be changed anyway. Solution: Arch e2fsprogs 1.47.4 from
+   `/srv/alarm/root`, staged in `/run/initramfs`, run by systemd-shutdown on `systemctl reboot` (`scripts/hacks/stage_fsfix_initramfs.sh`, subcommands `stage`, `test`, `clean`). Ubuntu's systemd 245 leaves the old root
+   mounted read-only at `/oldroot`, so the script umounts it itself; then per device `e2fsck -fp`, `tune2fs -O ^metadata_csum_seed`, `e2fsck -fp`, sysrq reboot. Applied to both APP copies. The eMMC `extlinux.conf`
+   was also touched during the canary work (backups `*.xavier-orig`, `*.xavier-prev-*`).
+5. After the fix and a cold power-cycle: UEFI read extlinux (the canary token reached `/proc/cmdline`) and the L4T boot menu appeared (excerpt 9.2). Canary removed, `arch-usb` block added
+   (`apply_extlinux_label.sh add --partuuid a0000000-0000-4000-8000-000000000011`, step 6; Ubuntu `DEFAULT primary` unchanged).
+6. Cold power-cycle, **entry 1 (`arch-usb`) selected by a digit sent over the serial console** inside the 3.0 s window. Arch booted; results in 9.4 and in ADR 0006.
+7. Return to Ubuntu: default entry; `/boot/Image` and `/boot/initrd` hashes unchanged; post-snapshot taken from the Arch side (`post-phase-c-20261111.txt`).
+
+### 9.2 Serial excerpts (verbatim lines from the capture; timestamps and surrounding UEFI noise omitted)
+
+Before the fix (every boot, extlinux ignored):
+```
+L4TLauncher: Attempting Direct Boot
+Failed to open boot\extlinux\extlinux.conf: Not Found
+L4TLauncher: Attempting Kernel Boot
+```
+After the fix (menu, two labels, 3 s timeout = `TIMEOUT 30`):
+```
+Press 0-1 within 3.0 s
+```
+The title line of the menu is the `MENU TITLE L4T boot options` of the file; entry 1 is `arch-usb` (`MENU LABEL Arch Linux ARM (USB key, stock kernel)`), so numbering is 0-based and entry 0 is the DEFAULT Ubuntu `primary` [INFERENCE for 0].
+
+### 9.3 What differed from the plan (sections 1-8 above, master plan section 3)
+
+| Plan said | Reality |
+|---|---|
+| Master plan Phase C label: no `INITRD` (USB/NVMe built in), `FDT` line | The stock `INITRD /boot/initrd` stays in the label (the xHCI firmware `nvidia/tegra194/xusb.bin` exists only in that initrd, `CONFIG_EXTRA_FIRMWARE=""`); no `FDT` line (finding 1 and 3 of section 1 were right, the boot confirmed finding 1) |
+| Gate C0: canary absent means extlinux is bypassed (BOOTIMG mode), STOP (G2) | It was absent, but the cause was an unreadable filesystem (ext4 `metadata_csum_seed`), not BOOTIMG mode: extlinux works (`Attempting Direct Boot`) once UEFI can mount `APP`. Fixed without any `kernel`-partition write |
+| Step 6: digit numbering is [INFERENCE] | `Press 0-1 within 3.0 s`; `arch-usb` is entry 1; L4TLauncher reads the digit from the serial console (`ttyTCU0`), not from USB or HDMI input |
+| R5: unreadable `extlinux.conf` falls back to the `kernel` partition [INFERENCE] | Observed (excerpt 9.2) |
+| ADR 0003 / 00 item 5: "extlinux never ran" = `RootfsStatusSlotA 0xFF` | Only the black-screen period (2026-08..11-10) was 0xFF; afterwards extlinux was ignored because of the ext4 feature. Two independent causes |
+| Finding 4 (host mke2fs 1.47.3 features), prepared key without `orphan_file`/`metadata_csum_seed` | Correct for the key, but the same default had silently hit the board's own `APP` partitions |
+| Step 2: read-only mount of the key under Ubuntu with the key hot-plugged | Needs the xHCI root hubs forced awake (next section) |
+
+### 9.4 Results on the board (from the post-snapshot and ADR 0006)
+
+`uname -r` 5.10.216-tegra; cmdline = stock with only `root=PARTUUID=9d816ae7-...`; `/` = `/dev/sda1 ext4 rw,noatime`; `nvgpu` + `nvmap` loaded; systemd 262.1-1-arch (warns about the 5.14 baseline kernel; no failed units; 9.9 s kernel + 20.0 s userspace);
+`nv-update-verifier.service` exited 0 (`nvbootctrl verify`), `RootfsStatusSlotA` = `00000000`; CUDA 12.2 via compat on bare metal (`cuDriverGetVersion` 12020, `deviceQuery` sm_72 OK);
+`llama-bench` Qwen3-8B Q4_K_M `-fa 1`: pp512 151.22 / tg128 9.07 tok/s vs Ubuntu host 151.12 / 9.04 (`MODE_15W_DESKTOP`). The snapshot's `nv-update-verifier` date (2026-10-18) is the wrong early system clock (real date 2026-11-11), not an error.
+
+### 9.5 Operational notes learned
+
+- **xHCI runtime PM / hot-plug:** on the running Ubuntu host the USB-A port does not detect a hot-plugged key until the xHCI root hubs are kept awake:
+  `echo on | sudo tee /sys/bus/usb/devices/usb1/power/control /sys/bus/usb/devices/usb2/power/control` (not persistent). Not needed when the key is already present at boot (the L4TLauncher + initrd path found it). [Mechanism (runtime autosuspend of the root hubs) is an inference from the effect.]
+- **`/dev/console` is not the serial port:** `/dev/console` maps to the LAST `console=` argument (`tty0`, the display); the serial console is `ttyTCU0`. Anything that must be seen on serial (the fsfix shutdown script, one-shot units) has to open `/dev/ttyTCU0` explicitly.
+- **Serial menu input:** L4TLauncher selects menu items by a digit typed on the serial console. Spam the digit for the whole 3 s window after power-on (step 7 loop), then stop sending.
+- **Clock:** the Arch boot's early system clock was wrong (the snapshot shows 2026-10-18 for units started at boot; the real date was 2026-11-11), so early journal timestamps and "since ... 3 weeks ago" lines are meaningless. Cause not investigated (RTC/`systemd-timesyncd` ordering) [INFERENCE].
+- **Do not trust "extlinux bypassed" before checking the filesystem:** `dumpe2fs -h <APP> | grep -i features` must not list `metadata_csum_seed` (ADR 0007, `scripts/flash/check_ext4_uefi_features.sh`).
+
+### 9.6 Still open
+
+Gate C proper: reboot loop x10 from Arch, formal rollback drill, `DEFAULT` flip policy (D8). Phase D inherits two constraints: own initramfs must carry `xusb.bin` while booting from USB, and the ext4 feature gate for `APP` (master plan Phase D).
