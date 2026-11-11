@@ -101,8 +101,10 @@ sec "E2 checklist (automatic part; the HDMI picture and the ssh session are chec
 pf() { # pf NAME PASS|FAIL|INFO DETAIL
   printf 'CHECK %-34s %-4s %s\n' "$1" "$2" "$3"
 }
-[[ -e /dev/dri/card0 ]] && pf "dri card0" PASS "$(ls /dev/dri | tr '\n' ' ')" || pf "dri card0" FAIL "no /dev/dri/card0"
-if ls /dev/dri/renderD* >/dev/null 2>&1; then pf "dri renderD*" INFO "$(ls /dev/dri/renderD* | tr '\n' ' ')"; else pf "dri renderD*" INFO "none (tegra-drm has no render node on this kernel; not a failure: GPU render nodes come from nouveau in E5)"; fi
+# the tegra DRM card is card1 when simpledrm (UEFI framebuffer) took minor 0 first and was replaced; look it up by its host1x path
+tcard=$(readlink -f /dev/dri/by-path/platform-13e00000.host1x-card 2>/dev/null); trender=$(readlink -f /dev/dri/by-path/platform-13e00000.host1x-render 2>/dev/null)
+[[ -n $tcard && -e $tcard ]] && pf "dri tegra card" PASS "$tcard ($(ls /dev/dri | tr '\n' ' '))" || pf "dri tegra card" FAIL "no /dev/dri/by-path/platform-13e00000.host1x-card; /dev/dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
+[[ -n $trender && -e $trender ]] && pf "dri render node" PASS "$trender" || pf "dri render node" INFO "none (not a failure for E2)"
 lsmod | grep -q '^tegra_drm ' && pf "module tegra_drm" PASS "loaded" || pf "module tegra_drm" FAIL "not loaded"
 lsmod | grep -q '^host1x ' && pf "module host1x" PASS "loaded" || pf "module host1x" FAIL "not loaded"
 n=$(connected); ((n >= 1)) && pf "connector connected" PASS "$n connected ($(grep -l '^connected' /sys/class/drm/card*-*/status 2>/dev/null | xargs -n1 dirname 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' '))" || pf "connector connected" FAIL "no connector reports connected"

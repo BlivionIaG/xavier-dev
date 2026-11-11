@@ -1,8 +1,10 @@
 # 15 - E2 preparation: display, network identity, EMC on mainline 6.18.63 (2026-11-11)
 
+**Verdict (plain language):** E2a PASSED on the first and only boot. The Xavier booted mainline 6.18.63 with the display driver enabled; the TV on HDMI (LG TV SSCR2) was detected and driven at 3840x2160 60 Hz with the console on it (nobody looked at the screen: the proof is the kernel's own connector, EDID and mode-set state, not a visual check); eth0 came back with the real MAC and the same IP 192.0.2.11; the RAM clock was pinned at 1331 MHz and held for a 10-minute soak with no new kernel errors; a render node `/dev/dri/renderD128` exists; no SMMU/display DMA fault; the board was returned to Ubuntu (default) healthy.
+
 Author: E2Prep. Rung E2 of `09-mainline-track.md` section 9 / `docs/projects/omarchy-xavier.md` gate L2, direction of ADR 0009 (boot ladder; "MAC fix before E2, EMC pin before E5").
-**Status: preparation only, written off-board. Nothing was run on the board; no board access was used.** The board is not mine (a Vulkan benchmark run was in progress). Everything below that was exercised was exercised on build-host (`~/xavier-build/E2Prep/`) or on loop-mounted fixtures; `[INFERENCE]` = not observed.
-E2 needs its own approval from Main/the user: **one boot per approval, Ubuntu stays `DEFAULT`**, serial capture mandatory, same abort policy as report 14 section 4/5 and ADR 0009.
+**Status: sections 0-13 are the preparation (written off-board, before the run; their predictions are kept as written, section 14.5 lists the corrections); section 14 holds the results of the E2a run (PASS).** Everything in sections 0-13 that was not exercised on build-host/fixtures is `[INFERENCE]`.
+E2 needed its own approval: **one boot, Ubuntu stays `DEFAULT`**, serial capture mandatory, same abort policy as report 14 section 4/5 and ADR 0009. Approved by Main/the user for E2a (no E2b).
 
 ## 0. Summary and the decisions Main has to take
 
@@ -150,7 +152,7 @@ Automatic ones are lines of `e2_collect.sh` ("CHECK ... PASS/FAIL"); the soak = 
 | # | Criterion | How |
 |---|---|---|
 | 1 | Boots to the serial login, ssh works with the Arch host key `<SSH_HOSTKEY_FP_2>` | serial `login:`; `ssh-keyscan` fingerprint check |
-| 2 | `/dev/dri/card0` exists; `renderD*` is informational (tegra-drm exposes none [INFERENCE]; render nodes come with nouveau/NVIDIA GPU in E3/E5) | CHECK `dri card0` |
+| 2 | the tegra DRM card node (`card1` here: `by-path/platform-13e00000.host1x-card`; `card0` is simpledrm until tegra-drm replaces it) exists; a render node is informational (**`renderD128` exists**, section 14) | CHECK `dri tegra card` / `dri render node` |
 | 3 | `host1x` and `tegra_drm` loaded, `devices_deferred` empty of display devices | `lsmod`, CHECK |
 | 4 | HDMI connector `connected`, EDID read (modes listed) and a **mode set**: the monitor shows the console (fbcon) and then a `modetest` test pattern | CHECK `connector connected`/`HDMI mode list`/`fb0`; operator confirms the picture; `modetest -M tegra -s <connector>:1920x1080` |
 | 5 | HDMI audio: an HDA card, ELD valid once the monitor is connected | CHECK `audio cards`; `aplay -l`, `eld#*` |
@@ -251,10 +253,54 @@ M 'cd ~/xavier-build/mainline/tool && VARIANT=e2 XAVIER_LOCALVERSION=-xavier2 KV
 ```
 It changes the kernel (a second variable), so run it after a clean E2a, not instead of it.
 
-## 13. Open points and `[INFERENCE]` list
+## 13. Open points and `[INFERENCE]` list (written before the run; section 14 says which were resolved)
 * `/sys/kernel/debug/emc` exists on this board (BPMP `MRQ_EMC_DVFS_LATENCY`), and its table; ICC floors vs the pin.
 * `ID_PATH` of eth0 = `platform-2490000.ethernet` (the networkd drop-in covers it).
 * Display DMA with the ISO SMMU disabled; all tegra-drm subdevices probe; no render node; first-use VIC/NVDEC firmware warnings; 4K behaviour.
 * Dmesg patterns in section 7; `modetest` in `libdrm`; `is-system-running` becomes `running`.
 * The 7.3.4 apply of `xavier-0001`; cost of the `-xavier2` build.
 * Whether Arch's `nvbootctrl verify` restores the retry scratch count (report 14 section 7.6, still open).
+
+## 14. Results of the E2a run (2026-11-11 23:16-23:35 UTC board clock; snapshots dated 20261112 by Main's request)
+
+**Outcome: PASS, first and only attempt.** Approved by Main/the user (GO for E2a, one boot, a monitor plugged into HDMI). Nobody watched the screen (the user was asleep): the HDMI evidence is the kernel's own connector/EDID/CRTC state read from sysfs and `modetest`, not a visual check. No retry, no hang, no cold power-cycle. Evidence: `docs/research/state-snapshots/pre-e2-20261112.txt` (probe + extras, Ubuntu before), `post-e2-20261112.txt` (Arch-side `e2_collect.sh`, extras, live EMC toggle, 10-minute soak, `nvbootctrl verify`, Ubuntu after rollback). Full serial capture on build-host `~/xavier-build/serial/e2-mainline-20261111T231645Z.log`; the full `dmesg` (905 lines) and `journalctl -b` stay out of git (build-host `~/xavier-build/E2Prep/e2-run/`).
+
+### 14.1 What was done (section 11, as written; deviations noted)
+1. Preflight: Ubuntu 5.10.216-tegra, `degraded` only because of `fwupd-refresh.service` (pre-existing, unrelated), `MODE_15W_DESKTOP`, slots `normal`/`normal`, `RootfsStatusSlotA` `07 00 00 00 | 00 00 00 00`, `/boot/Image` `29ba7487...`, `/boot/initrd` `b9001f2e...`, E1 `Image` `1f1a257d...` and DTB `cb9ffc1d...` in place, key present, nothing running; pre snapshot written.
+2. `stage_mainline_e1.sh config`: 6 files + symlink written, "overlay verified", `e2fsck -fn` clean (only the old "extent tree could be narrower" hint). `apply_extlinux_label.sh add --target mainline-l2`: the dry-run diff was the L2 block only; real add; menu `0 primary [DEFAULT]`, `1 arch-usb`, `2 L1`, `3 L2`.
+3. New serial log `e2-mainline`, one-shot `pick 3`; `sudo reboot` (23:16:51); the picker sent `3` at 23:17:27 (39 s later); `login:` at kernel time 42 s; ssh worked at once, host key `<SSH_HOSTKEY_FP_2>`.
+4. Deviation: `modetest` needed `libcairo` and `aplay` was missing, so `sudo pacman -S --needed --noconfirm cairo alsa-utils` was run **on the key** (it has network; this is a change of the key's package set that `unconfig` does not revert; `libdrm`'s `modetest` was already there).
+5. Collection (`e2_collect.sh`), modesets with `modetest`, live EMC toggle, `--soak 600 30`, `e1_collect.sh --verify` (once), dmesg/journal saved; then `systemctl reboot` from Arch (23:33:13, no key pressed): Ubuntu answered ssh at 192.0.2.11 at 23:34:55.
+
+### 14.2 Pass criteria (section 8)
+| # | Result |
+|---|---|
+| 1 boot + ssh | **PASS**: serial login ~42 s after the kernel start, ssh with the Arch host key; `is-system-running` = **`running`**, `systemctl --failed` empty (E1: `degraded` because of `nvpmodel`: the drop-in skipped it, as predicted) |
+| 2 DRM nodes | **PASS, but not as predicted**: `/dev/dri/card1` (the tegra card, `by-path/platform-13e00000.host1x-card`) and **`/dev/dri/renderD128`** (`...-render`) exist; there is **no `card0`**. UEFI did hand over a framebuffer this time: `simpledrm` took minor 0 at 3.77 s (`fb0: simpledrmdrmfb`, 240x67 console = 1080p), `tegra-drm` replaced it at 27.6 s (`[drm] Initialized tegra 1.0.0 for drm on minor 1`, `fb0: tegradrmfb frame buffer device`, console 480x135 = 4K). E1 saw no framebuffer, most likely because no monitor was attached then [INFERENCE]. The render node is the tegra display/host1x one (not the GPU) |
+| 3 modules | **PASS**: `host1x`, `tegra_drm` loaded by alias; `/sys/kernel/debug/devices_deferred` empty (the E1 `31c0000.i2c ... pinmux-off` line is still logged at 20.7 s, before the bind, and resolved at the bind); no VIC/NVDEC firmware message appeared |
+| 4 HDMI | **PASS (state evidence)**: `card1-HDMI-A-1` `status=connected`, `enabled`, `dpms=On`, EDID 256 bytes (sha256 `e9d9004b...`; manufacturer LG, **"LG TV SSCR2"**, a TV), 48 modes, preferred **3840x2160 @ 60.00 Hz (594 MHz pixel clock)**; CRTC 39 active at 3840x2160 with fbcon's framebuffer (`fb0 tegradrmfb 3840,2160`, 32 bpp). `modetest -M tegra -s 67:1920x1080@XR24` and `-s 67:3840x2160-60@XR24`, each held 8 s: accepted, **no dmesg line**, fbcon's mode restored afterwards. DP-1/DP-2 `disconnected` (nothing plugged). 4K120 modes are listed by the EDID (1188 MHz clock); not tried. Whether the picture is correct on the screen is **not observed** |
+| 5 audio | **PASS (enumeration)**: `card0 HDA` (4 HDMI PCMs) and `card1 APE`; ELD valid on PCM 8 with `monitor_name LG TV SSCR2`, `support_ai 1`; no sound was played |
+| 6 network | **PASS**: `eth0` `00:00:5e:00:53:01`, `addr_assign_type 3`, **192.0.2.11/24**, `networkctl`: Link File `/etc/systemd/network/10-eth0.link`, Network File `20-wired.network` + the drop-in (redundant, harmless). `udevadm`: `ID_PATH=platform-2490000.ethernet` (the prediction held), `ID_NET_LINK_FILE=10-eth0.link`, `ID_NET_DRIVER=st_gmac`. The probe line still printed a random MAC (`00:00:5e:00:53:03`, 8.1 s) as expected for E2a; udev replaced it |
+| 7 EMC | **PASS**: `/sys/kernel/debug/emc` **exists** (table 204 / 408 / 665.6 / 800 / 1065.6 / 1331.2 / 1600 / 1866 / 2133 MHz = the predicted one); `xavier-emc-pin.service` finished at 23:17:58 (before the login), `EMC pinned at 1331200000 Hz (range min=1331200000 max=1331200000)`, BPMP `rate` 1331200000; **mechanism: the debugfs `min_rate`/`max_rate` route; the BPMP fallback was not needed or enabled**. Live toggle: 1600 -> 1065.6 -> 1331.2 MHz, each read back exactly, eth0 and HDMI unaffected, no `icc` lines. `mrq_rate_locked` stayed 0 |
+| 8 soak | **PASS**: `--soak 600 30`: 20 samples, EMC 1331200000 constant, 1 connector connected, MAC and carrier unchanged, max temperature 45.5-46 C, **no new kernel `err`/`warn` line**: `SOAK RESULT: stable for 600s` |
+| 9 E1 findings | **PASS**: 1 `EMEM address decode error` (0.34 s, `eqosw @0x7535f000`, identical to E1), 1 `mmc0: running CQE recovery` (8.6 s) |
+| 10 verify / rollback | **PASS**: `nvbootctrl verify` rc 0 (`Info: variable BootChainFwStatus is not found.`; `dump-slots-info` fails under `efi=noruntime` as in E1). Ubuntu after the warm reboot: `5.10.216-tegra`, **192.0.2.11**, `running`, slots `normal`/`normal`, `RootfsStatusSlotA/B` `07 00 00 00 | 00 00 00 00`, `/boot/Image` `29ba7487...` and `/boot/initrd` `b9001f2e...` unchanged, `nv-l4t-bootloader-config` exit 0, `MODE_15W_DESKTOP`, `DEFAULT primary`, `TIMEOUT 30`, labels `primary`, `arch-usb`, `arch-mainline-L1`, `arch-mainline-L2` kept |
+
+### 14.3 Questions asked by Main
+* **eth0 back on 192.0.2.11?** Yes, from the first DHCP exchange, with the real MAC, by the `.link` file (E2b's kernel patch is not needed for this).
+* **EMC achieved, which mechanism?** 1331.2 MHz via `/sys/kernel/debug/emc/{min,max}_rate` written by `xavier-emc-pin` (clk_set_min/max_rate on the BPMP clock); stable for 10 minutes and across the live toggle; not MAXN, not above the 1600 MHz boot rate.
+* **HDMI result?** Connected, EDID read, 4K60 mode set and fbcon console active, two extra modesets accepted; visual confirmation missing.
+* **Render node?** Yes, `/dev/dri/renderD128` (tegra display/host1x render node, section 14.2 row 2).
+* **SMMU / display DMA faults?** None: no `arm-smmu`, `DECERR`, `flip_done`, `underflow`, `icc` or `Call trace` line in the whole `dmesg` after the E1-known EMEM one; `CmaTotal 262144 kB`, `CmaFree 217060 kB` after boot: ~45 MB of CMA is in use, consistent with the ~33 MB 4K fbdev buffer being a contiguous CMA allocation (section 4.3) [INFERENCE for the attribution]. `13e00000.host1x` was put into an iommu group of the main SMMU at 3.64 s; the display engine itself worked with the ISO SMMU left disabled.
+* **Contingency needed?** **None**: no `arm_smmu.disable_bypass=0`, no 7.3 `smmu_iso` backport (E2c), no `video=...e`, no `cma=` change. The section 4.4 list stays as a reference only.
+* **Soak?** Stable, section 14.2 row 8.
+
+### 14.4 Warnings and errors of this boot (all of `dmesg -l err,warn`: 2 + 7)
+Identical to E1 section 7.5 minus the gone ones: `EMEM address decode error` (err), `bpf-restrict-fs` (err), `mmc0: running CQE recovery`, `rdinit=/init` (normal without initramfs), `nv-update-verifier.service:3` Invalid URL x2, `31c0000.i2c deferred probe pending` (resolved at the bind), `zram_generator zstd`, `regulatory.db`. Not present any more: `nvpmodel.service` failure. New and unexpected: none.
+
+### 14.5 Deviations from the predictions of sections 4-8 and follow-ups
+* The tegra DRM card is `card1`, not `card0` (simpledrm held minor 0 first), and tegra-drm **does** expose `renderD128`. `e2_collect.sh` now looks the card up by `by-path/platform-13e00000.host1x-card` (the run used the old check, which printed `FAIL dri card0` and `INFO renderD128`; the snapshot keeps that output).
+* UEFI provided a simple framebuffer when a monitor is attached (E1: none), so the screen shows a UEFI console from 3.8 s and tegra-drm takes over at ~27 s.
+* The key now carries `cairo` and `alsa-utils` (and dependencies) installed with pacman for `modetest`/`aplay`.
+* Still open: visual confirmation of the picture; HDMI audio playback; 4K120 modes; ICC floors vs lower pins were only exercised down to 1065.6 MHz (no error); `-xavier2`/E2b was not built (Main: do not); VIC/NVDEC runtime firmware (first use); the 7.3.4 apply of `xavier-0001`; whether Arch's `nvbootctrl verify` restores the retry scratch count (report 14 section 7.6).
+* Retry budget: two L4TLauncher starts (Ubuntu -> L2, Arch -> Ubuntu), no cold cycle.
