@@ -1,0 +1,40 @@
+#!/bin/bash
+# pacman PreTransaction guard (AbortOnFail): refuse to install or upgrade the
+# packages that would replace NVIDIA's Jetson stack with Arch Linux ARM's
+# generic or PCIe-GPU ones, unless they come from the xavier repository.
+#
+# Why: ALARM's linux-aarch64 kernel is not the 5.10 L4T kernel the boot chain
+# and the GPU userland match; ALARM's cuda/nvidia-utils are for PCIe GPUs.
+# Installing any of them over the Jetson stack leaves the machine unbootable or
+# the GPU unusable. (ADR 0005 holds the same set with IgnorePkg once the
+# private [xavier] repository exists.)
+#
+# Bypass for one transaction:  sudo env OMARCHY_JETSON_ALLOW_FOREIGN=1 pacman ...
+# Bypass for good:             touch /etc/omarchy-jetson/allow-foreign
+set -uo pipefail
+
+xavier_repo=${OMARCHY_JETSON_REPO:-xavier}
+
+if [[ ${OMARCHY_JETSON_ALLOW_FOREIGN:-} == 1 || -e /etc/omarchy-jetson/allow-foreign ]]; then
+  exit 0
+fi
+
+blocked=()
+while IFS= read -r target; do
+  [[ -n $target ]] || continue
+  # Repository of the first sync database that has it; a package file given to
+  # pacman -U has none and is the administrator's explicit choice.
+  repo=$(LC_ALL=C pacman -Si "$target" 2>/dev/null | sed -n 's/^Repository *: *//p' | head -n 1)
+  [[ -n $repo && $repo != "$xavier_repo" ]] || continue
+  blocked+=("$target ($repo)")
+done
+
+(( ${#blocked[@]} )) || exit 0
+
+{
+  echo "omarchy-jetson-platform: refusing this transaction. It would install packages that replace NVIDIA's Jetson stack:"
+  printf '  %s\n' "${blocked[@]}"
+  echo "The kernel, CUDA and the NVIDIA userland come from the '$xavier_repo' repository (or the L4T packages), not from Arch Linux ARM."
+  echo "To proceed anyway: sudo env OMARCHY_JETSON_ALLOW_FOREIGN=1 pacman ...   (or touch /etc/omarchy-jetson/allow-foreign)"
+} >&2
+exit 1
