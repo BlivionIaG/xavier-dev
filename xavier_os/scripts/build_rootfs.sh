@@ -37,6 +37,7 @@ EXTRA_PKGS=${EXTRA_PKGS:-}
 OMARCHY_HOOK=${OMARCHY_HOOK:-}
 KEEP_REPO=${KEEP_REPO:-1}
 FREEZE=${FREEZE:-0}
+export HOSTNAME_ TARGET_USER TIMEZONE LOCALE SUDO_NOPASSWD EXTRA_PKGS KEEP_REPO FREEZE   # for `docker run -e NAME`
 CPUS=${CPUS:-4}
 MEM=${MEM:-8g}
 BUILDER=${BUILDER:-xavier-alarm-builder}
@@ -92,7 +93,7 @@ bsdtar -xpf /dl/ArchLinuxARM-aarch64-latest.tar.gz -C "$T" --numeric-owner
 # no Landlock/seccomp sandbox under qemu-user
 sed -i "s/^#DisableSandboxFilesystem/DisableSandboxFilesystem/;s/^#DisableSandboxSyscalls/DisableSandboxSyscalls/" "$T/etc/pacman.conf"
 mkdir -p "$T/var/lib/xavier-repo"
-if [[ $KEEP_REPO = 1 ]]; then cp -a /repo/. "$T/var/lib/xavier-repo/"; srv=file:///var/lib/xavier-repo; else srv=file:///repo; fi
+srv=file:///repo      # container mount while assembling; rewritten to the in-image copy below when KEEP_REPO=1
 grep -q "^\[xavier-os\]" "$T/etc/pacman.conf" || printf "\n[xavier-os]\nSigLevel = Optional TrustAll\nServer = %s\n" "$srv" >> "$T/etc/pacman.conf"
 
 # keyring: offline init + populate of the target keyring from the keyrings shipped in the target
@@ -103,13 +104,16 @@ pacman-key --gpgdir "$T/etc/pacman.d/gnupg" --populate archlinuxarm     # keyrin
 # Builder container has no mirror for the target arch dir; use the builder resolv.conf for network
 install -Dm644 /etc/resolv.conf "$T/etc/resolv.conf" || true
 pm() { pacman --root "$T" --dbpath "$T/var/lib/pacman" --cachedir "$T/var/cache/pacman/pkg" \
-        --config "$T/etc/pacman.conf" --gpgdir "$T/etc/pacman.d/gnupg" --noconfirm --noprogressbar "$@"; }
+        --config "$T/etc/pacman.conf" --gpgdir "$T/etc/pacman.d/gnupg" --noconfirm "$@"; }
 if [[ $FREEZE != 1 ]]; then pm -Syu; else pm -Sy; fi
 # remove ALARM kernel/bootloader/firmware packages (the L4T kernel + NVIDIA firmware stay in charge)
 drop=$(pm -Qq | grep -E "$DROP_RE" || true)
 [[ -z $drop ]] || pm -Rdd $drop
 pm -S --needed $BASE_EXTRA $EXTRA_PKGS
 pm -S --needed $OURS
+if [[ $KEEP_REPO = 1 ]]; then
+  cp -a /repo/. "$T/var/lib/xavier-repo/"; sed -i "s#^Server = file:///repo\$#Server = file:///var/lib/xavier-repo#" "$T/etc/pacman.conf"
+fi
 pm -Scc <<<"y
 y" >/dev/null 2>&1 || true
 

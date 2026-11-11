@@ -117,9 +117,9 @@ sha256sums=(
   '1093ff25ae23088d2d7ad20157ad5c4ee11e454e62f51488f6110ae688510b08'  # cuda-gdb-12-2
   '52501756b2f9f94777dcc291538b2f56b384d86cf07211ae3d0684ff61472069'  # cuda-sanitizer-12-2
   '3771a586e937a658a2a23ae50af1db1f889ed46e8f56cbf145f5b975666cb6ea'  # cuda-12.2.sh
-  '1673d315df30813b30f05590f5e4c92ef305acb8ab82a8be7ac113421c648017'  # cuda-12.2-nvcc.sh
+  '0e010873e2301dea748977e445419f64a8e236f2702e77503b41150054df18b4'  # cuda-12.2-nvcc.sh
   'b18ae3b30c5e89317769f10552cca69b2f13ef83e535c761a0d35db060065dd4'  # cuda-12.2.conf
-  'e2bf9d539d11b80a6f52f69cb9c7271f5e37275a3b62b318a3d1833ed5b25716'  # cuda-12.2-env
+  '50c1a415cf0f067dc5c802c13254892a59b26e157f14f6356afca719fba00ce1'  # cuda-12.2-env
 )
 noextract=("${source[@]##*/}")
 
@@ -174,6 +174,22 @@ package_cuda-nvcc-12-2() {
   # specification is incompatible". Same fix as Arch's own cuda package.
   sed -i -E '/__device_builtin__ +(double|float) +(rsqrt|rsqrtf|sinpi|sinpif|cospi|cospif)\((double|float) x\);/ s/\);/) noexcept (true);/' \
     "$pkgdir/$_P/targets/aarch64-linux/include/crt/math_functions.h"
+  # glibc >= 2.38 on aarch64: <bits/math-vector.h> typedefs ACLE builtin types (__Float32x4_t, __SVFloat32_t, ...) that
+  # nvcc 12.2's EDG front end does not know, even when it emulates gcc 12 ("identifier __Float32x4_t is undefined").
+  # Measured on ALARM glibc 2.43. The header only adds optional libmvec SIMD declarations, so nvcc gets a shim
+  # that keeps just the empty-stub include; nvcc.profile puts the shim dir first in the include path (nvcc passes
+  # it to the host compiler as well, which therefore also skips the libmvec declarations; harmless).
+  local _sh="$_P/targets/aarch64-linux/include/xavier-shim"
+  install -Dm644 /dev/stdin "$pkgdir/$_sh/bits/math-vector.h" <<'EOS'
+/* xavier_os: replaces glibc's bits/math-vector.h for nvcc only (see cuda-toolkit-12-2/PKGBUILD) */
+#ifndef _MATH_H
+# error "Never include <bits/math-vector.h> directly; include <math.h> instead."
+#endif
+#include <bits/libm-simd-decl-stubs.h>
+EOS
+  sed -i 's|^INCLUDES        +=  "-I$(TOP)/$(_TARGET_DIR_)/include" |INCLUDES        +=  "-I$(TOP)/$(_TARGET_DIR_)/include/xavier-shim" "-I$(TOP)/$(_TARGET_DIR_)/include" |' \
+    "$pkgdir/$_P/bin/nvcc.profile"
+  grep -q xavier-shim "$pkgdir/$_P/bin/nvcc.profile"
   install -Dm644 "$srcdir/cuda-12.2-nvcc.sh" "$pkgdir/etc/profile.d/cuda-12.2-nvcc.sh"
   _license
 }

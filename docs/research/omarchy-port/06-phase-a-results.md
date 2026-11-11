@@ -1,79 +1,110 @@
-# 06 - Phase A (CUDA in the Arch rootfs on the running board): status and findings, 2026-11-11
+# 06 - Phase A (CUDA 12.2 in an Arch Linux ARM rootfs on the running L4T board): results, 2026-11-11
 
-Author: RootfsPackager. **Phase A has NOT been run on the board**: the gating condition was never met
-(BenchCuda122 was still running `llama-bench` on the board through the whole session and
-`docs/research/benchmarks/llama-cpp-cuda122-20261111.md` did not exist). Nothing on the board was
-changed except the small, removable `/srv/alarm` tree described below. There are therefore **no
-measured on-board numbers** in this file; everything under "Phase A procedure" is untested design.
+Author: RootfsPackager. **Phase A PASSED** (unshare+chroot runner): the unchanged L4T R35.6.5 / kernel 5.10.216-tegra board runs an Arch Linux ARM
+userland (glibc 2.43, gcc-libs 16, Python 3.14) in a chroot with CUDA 12.2.2 + `cuda-compat-12-2` installed *from our own pacman packages*;
+`cuInit` works, `cuDriverGetVersion` = 12020, `deviceQuery`, a vector add and a cuBLAS SGEMM were built **inside the rootfs** with packaged
+`nvcc` + packaged gcc 12 at `-arch=sm_72`, and `llama-bench` (Qwen3-8B Q4_K_M) inside the rootfs matches the host within 0.3 %. No boot chain,
+UEFI, extlinux, nvpmodel (still `MODE_15W_DESKTOP`), partition or the existing rootfs was touched. Writes on the board: `/srv/alarm` only.
+Not achieved: `systemd-nspawn` (cuInit = 100, see failures), a real boot of the rootfs (not attempted, out of scope for Phase A).
 
-## What was done (off-board, on build-host, all under `~/xavier-build/rootfs/`)
+## Inputs and artifacts (build-host: `~/xavier-build/rootfs/`)
 
-| Item | State | Evidence |
-|---|---|---|
-| ALARM `ArchLinuxARM-aarch64-latest.tar.gz` downloaded and verified | done | md5 OK; gpg: good signature, ALARM Build System key `68B3537F39A313B3E574D06777193F152BDBE6A6`; sha256 `42a4eeaa038994ffd31fa173256ef2f0ef511358eeb41b9ea1f8626391b9b319` |
-| NVIDIA L4T 35.6.5 debs (core, cuda, 3d-core, firmware, init, nvpmodel, nvfancontrol, tools, configs, xusb-firmware) | downloaded, sha256 == apt `Packages` index | `dl/urls.txt` |
-| CUDA 12.2.2 debs (37 + config-common, same versions as the board's `dpkg -l`, `cuda-compat-12-2` 12.2.34086590-1) | downloaded, sha256 == index | `dl/urls.txt` |
-| `xavier_os/packages/l4t/PKGBUILD` (split, 10 packages) | **built** (10 .pkg.tar.zst; rebuilt with the fixes below) | sizes: l4t-core 6.0 MB, l4t-cuda 3.7 MB, l4t-3d-core 33 MB, l4t-3d-core-gl 31 MB, l4t-firmware 1.7 MB, rest < 0.4 MB |
-| `cuda/cuda-compat-12-2` | **built** (27.7 MB) | repo/ |
-| `cuda/cuda-toolkit-12-2` (split, 9 packages) | **built** (runtime 43.5 MB, cublas 305.7 MB, math-libs 530 MB, nvcc 110.9 MB, dev 41.3 MB, cublas-dev 320 MB, math-libs-dev 582 MB, tools 23.7 MB, meta 19 kB) | repo/ (20 packages, `SHA256SUMS`, `xavier-os.db`) |
-| `cuda/gcc12` PKGBUILD | written, **never built** (see below) | - |
-| Install test in a fresh ALARM container (`verify_packages.sh`, without gcc12) | **passed** for install: l4t + CUDA pieces + nvcc install with no file conflicts once ALARM's `linux-firmware*` are removed; `pacman -Qkk` clean; ldconfig finds libcuda.so.1/libnvrm_gpu (tegra), libcudart/libcublas.so.12 | `verify.log` on build-host |
-| Unresolved NEEDED in that test | `libEGL.so.1` for tegra camera/fnet libs (fixed in PKGBUILD source with `depends=libglvnd`, **not rebuilt**), `libnvcudla.so` (lives in the compat dir, expected) | - |
-| nvcc 12.2 sm_72 compile with host gcc 16 + `-allow-unsupported-compiler` | **FAILED**: EDG front end cannot parse gcc 16 headers (`0.0bf16` literal, `_Float32/_Float64` undefined, 100 errors). So gcc12 is mandatory, not optional | `verify.log` |
-| `build_rootfs.sh` run, rsync, nspawn, deviceQuery, llama-bench | **not done** | - |
+| Item | sha256 / state |
+|---|---|
+| ALARM `ArchLinuxARM-aarch64-latest.tar.gz` (md5 OK, gpg good signature, key `68B3537F39A313B3E574D06777193F152BDBE6A6`) | `42a4eeaa038994ffd31fa173256ef2f0ef511358eeb41b9ea1f8626391b9b319` |
+| L4T 35.6.5 debs and CUDA 12.2.2 debs (versions identical to the board's `dpkg -l`) | sha256 == apt `Packages` index (`dl/urls.txt`) |
+| GCC 12.3.0 debs, Ubuntu jammy-updates `12.3.0-1ubuntu1~22.04.3` (6 debs) | sha256 == `Packages` index (hashes pinned in `packages/cuda/gcc12/PKGBUILD`) |
+| Local pacman repo `xavier-os` (21 packages, zstd) | `repo/SHA256SUMS`, `repo/xavier-os.db`; per-package prefixes below |
+| Rootfs tarball `rootfs-xavier-board.tar.zst` (7.4 GB; tree 11 GB incl. a 2.3 GB repo copy in `/var/lib/xavier-repo`) | `64f23df5f68c2aa122b843c45d41957411d2ff6871853964a9bce2dc6706f85b` |
 
-### Defects found by the first install test and already fixed in the PKGBUILD (rebuild of `l4t` was in progress)
-`pacman -S` of the first l4t build failed with file conflicts: (1) `/usr/sbin` is a symlink to `/usr/bin` on ALARM, so NVIDIA's
-`/usr/sbin/*` must be installed under `/usr/bin` (fixed with `_sbin`, units updated); (2) ALARM's tarball ships `linux-firmware-nvidia`
-and `linux-firmware-broadcom`, which own `nvidia/tegra194/*.bin` and `cypress/*` (fixed: `conflicts=` in `l4t-firmware`, and
-`build_rootfs.sh` removes `linux-aarch64*`, `linux-firmware*`, `uboot-*` before installing our packages).
-The rebuilt `l4t` packages (04:16-04:18 in `repo/`) contain these fixes and installed cleanly.
+Package sha256 (first 16 hex): cuda-compat `6ca80fa63dfda835`, cuda-runtime `0800e912a3988b76`, cuda-cublas `faaf66722bfcb6ed`, cuda-math-libs `a7ef82a646a084f7`,
+cuda-nvcc `a9b1f8073a59bca8`, cuda-dev `2758350c0c75c60a`, cuda-cublas-dev `2481f82857eb7edb`, cuda-math-libs-dev `9747c5ba976d51a2`, cuda-tools `16eeb9edef2d03be`,
+cuda-toolkit (meta) `a06e2ac774d85f32`, gcc12 `31cc65e4a1b3f487`, l4t-core `ec6002a49a8ab247`, l4t-cuda `f17504319811b358`, l4t-3d-core `941692358df93bca`,
+l4t-3d-core-gl `a96c9a6559ca8104`, l4t-firmware `5e52df234b2cd441`, l4t-init `96f3404711d54499`, l4t-jetson-cuda-runtime `96f97cc230592084`,
+l4t-nvfancontrol `47d2fbb53ebbb659`, l4t-nvpmodel `5e1df68de8afb96e`, l4t-tools `7608a222a25873ae`.
 
-## Findings that change the plan
+**Caveat on the deployed tree:** the rootfs pushed to the board was assembled *before* two last package fixes (`cuda-12.2-nvcc.sh` / `cuda-12.2-env`
+now set `NVCC_APPEND_FLAGS`, see failures 2). I copied those two files from the repo into `/srv/alarm/root` by hand (`sudo install`); the rebuilt packages in
+`repo/` contain exactly those files, but the tarball above and the deployed tree differ from `repo/` in that respect. Re-run `build_rootfs.sh --force` to get a tree that matches the repo.
 
-1. **No `gcc12` in ALARM** (`pacman -Ss ^gcc12` empty; core has gcc 16.1.1, glibc 2.43, systemd 262). nvcc 12.2 rejects host gcc > 12
-   (`host_config.h:143`). I wrote `packages/cuda/gcc12/PKGBUILD` (gcc 12.5.0, C/C++, `--prefix=/opt/gcc12`, `/usr/bin/{gcc,g++}-12`). A
-   qemu-user build on build-host was started and killed: the shared host (load 10-15) made `configure` alone take > 10 minutes; a native build on the
-   board (8 cores, after BenchCuda122 is done) is the realistic route. It is untested against gcc 16 as bootstrap compiler (`-std=gnu17/gnu++17` pinned, libsanitizer disabled).
-   There is **no** fallback: `-allow-unsupported-compiler` with gcc 16 fails in the headers (see table). Use gcc 12 (or at most 13 [INFERENCE]). The glibc >= 2.41 `rsqrt/sinpi/cospi` fix in `crt/math_functions.h` is therefore still unproven.
-2. **The board has no `systemd-nspawn`** (`systemd-container` not installed; installing it would change the host outside `/srv/alarm`).
-   Done instead, with no host change: `mkdir /srv/alarm/{root,host-tools,logs}` and `apt-get download systemd-container=245.4-4ubuntu3.24`
-   (same version as the installed `systemd`) + `dpkg -x` into `/srv/alarm/host-tools`; `host-tools/usr/bin/systemd-nspawn --version` prints
-   `systemd 245 (245.4-4ubuntu3.24)` and resolves `libsystemd-shared-245.so`. Not yet used to start a container. `scripts/alarm_enter.sh`
-   supports `RUNNER=nspawn` (that binary) and `RUNNER=unshare` (private mount/pid namespace + chroot, default). The nspawn 245 filter lacks `clone3`
-   (EPERM, glibc >= 2.34 does not fall back), hence `SYSTEMD_SECCOMP=0` in the script [INFERENCE, untested].
-3. ALARM's makepkg defaults to `.pkg.tar.xz` (too slow for 3 GB under qemu); the build script sets zstd -3. makepkg under qemu-user costs
-   about 1.5 min per split package for PKGBUILD parsing alone: the l4t build took ~16 min, the CUDA toolkit is well over an hour.
-4. Fedora/SELinux denies bind mounts to containers: `--security-opt label=disable` is required (in the scripts).
-5. ALARM tarball user `alarm` has uid 1000, so the builder user needs `userdel -r alarm` first (in `build_packages.sh image`).
-6. `OmarchyLayer` agreed to drop its duplicate `nv-update-verifier.service` and `/etc/nv_boot_control.conf` and depend on `l4t-init`/`l4t-tools` (IRC, 2026-11-11).
-7. Systemd 262 in the rootfs is far beyond what kernel 5.10 supports as init (report 03 §3.5): a real boot needs a pinned systemd; Phase A (no `--boot`) is unaffected.
+## Measured results (board, `alarm_enter.sh`, RUNNER=unshare; log `/srv/alarm/logs/phase_a-run2.log`)
 
-## Board footprint (everything written on the board)
-`/srv/alarm/{root (empty),host-tools (288 kB deb + extracted nspawn),logs}`, owned by `user`. Rollback: `sudo rm -rf /srv/alarm`.
-Read-only probes only otherwise (`dpkg -l`, `/etc/nv_boot_control.conf` copy into `l4t-tools`, `ls /dev`, `pgrep`). Board `/dev` has `nvmap`, `nvgpu/igpu0/*`,
-`nvhost-*`, `l3cache`, `dma_heap/system`; no `/dev/dri`, no `/dev/host1x*`. Models are in `/mnt/llm-models/*.gguf`; BenchCuda122's build is at
-`/home/user/llama.cpp-cuda122/build-default/bin/llama-bench`.
+| Check | Result |
+|---|---|
+| (a) ctypes `cuInit(0)` + `cuDriverGetVersion` with compat first in `LD_LIBRARY_PATH` | `cuInit=0 cuDriverGetVersion=12020 devices=1 name=Xavier` **PASS** |
+| (a') same with compat removed (stock L4T 11.4 libcuda) | `cuDriverGetVersion=11040`, `cuInit=0` PASS (control: proves the 12020 above comes from `cuda-compat-12-2`) |
+| `/proc/self/maps` after `cuInit` | `libcuda.so.1.1` from `/usr/local/cuda-12.2/compat`, `libnvrm_{gpu,mem,host1x,chip}.so` from the rootfs's `/usr/lib/aarch64-linux-gnu/tegra` (our l4t packages, not the host's) |
+| (c) `deviceQuery` (NVIDIA/cuda-samples v12.2, `SMS=72`, `HOST_COMPILER=g++-12`, built in the rootfs) | `Result = PASS` |
+| (d) 1M-float vector add (`nvcc -arch=sm_72`, managed memory) | PASS |
+| (e) `cuobjdump --list-elf libcublas.so.12` | 190 `sm_72` ELF members (cublas 12.2.5.6) PASS |
+| (e') cuBLAS `Sgemm` 512x512 vs CPU reference (`nvcc -arch=sm_72 -lcublas`) | status 0, PASS (tolerance 1e-2) |
+| (f) `llama-bench -ngl 99 -fa 0,1 -p 512 -n 128 -r 3 -t 4 -lm none` Qwen3-8B Q4_K_M, host-built binary `~/llama.cpp-cuda122/build-default` (`aa75ff323 (12282)`) bind-mounted read-only, run in the rootfs | see table below |
 
-## Procedure to finish (untested)
+llama-bench vs the host numbers of `docs/research/benchmarks/llama-cpp-cuda122-20261111.md` (same binary, same flags, `MODE_15W_DESKTOP`, no MAXN):
+
+| | rootfs (Arch, glibc 2.43) | host (report) | delta |
+|---|---:|---:|---:|
+| pp512, `-fa 0` | 149.86 ± 0.44 | 149.64 ± 0.93 | +0.1 % |
+| tg128, `-fa 0` | 8.44 ± 0.01 | 8.45 ± 0.01 | -0.1 % |
+| pp512, `-fa 1` | 151.41 ± 0.52 | 151.12 ± 1.19 | +0.2 % |
+| tg128, `-fa 1` | 9.04 ± 0.00 | 9.04 ± 0.00 | 0 % |
+
+All within the 5 % target. The binary was **reused from the host** (it is dynamically linked against the Ubuntu 20.04 libstdc++/glibc 2.31, which run fine on
+Arch's newer glibc 2.43 / libstdc++ 16, and against `libcudart.so.12`/`libcublas.so.12` resolved from the *rootfs's* `/usr/local/cuda-12.2`); I did **not** rebuild
+llama.cpp inside the rootfs (~50 min at `-j4` per the benchmark report). The in-rootfs `nvcc` + gcc 12 path is proven by deviceQuery/vadd/SGEMM instead.
+Run back to back with the host numbers of the earlier report (not re-measured on the host in the same minute): [INFERENCE] the 0.3 % spread is noise.
+
+Also verified: `findmnt | grep alarm` on the host is empty afterwards (private mount namespace), `nvpmodel -q` = `MODE_15W_DESKTOP`, no process left running.
+
+## What it took (problems found and fixed; all fixes are in the repo)
+
+1. **nvcc 12.2 vs Arch gcc 16: impossible, even with `-allow-unsupported-compiler`.** EDG cannot parse gcc 16 headers (`0.0bf16` literal, `_Float32`
+   undefined, 100 errors; measured in a clean container). ALARM has no gcc12/13. Options evaluated: (a) build gcc 12.5 from source: `configure` alone took > 10 min
+   under qemu on the loaded host and the build was abandoned, a native board build (1-2 h) was the plan; (b) **repack Ubuntu jammy's GCC 12.3.0 arm64 debs** as pacman package `gcc12`
+   (chosen: ready in minutes, binaries need only glibc >= 2.35, gmp/mpfr/mpc/isl/zstd sonames that Arch has, Debian multiarch paths that cannot collide with Arch's
+   `/usr/lib/gcc/aarch64-unknown-linux-gnu/16`; `libstdc++.so`/`libgcc_s.so` dev symlinks are repointed to Arch's runtime). It works: deviceQuery, vadd, SGEMM compile with it.
+2. **`NVCC_CCBIN` is not read by nvcc** (measured: it ran plain `gcc` and died at `host_config.h:143`). Fix: `NVCC_APPEND_FLAGS="-ccbin /usr/bin/g++-12"` in `/etc/profile.d/cuda-12.2-nvcc.sh` and `cuda-12.2-env`.
+   Non-login processes (systemd units, ssh commands, cron) must go through `cuda-12.2-env` or set it themselves.
+3. **glibc 2.43 `bits/math-vector.h` vs nvcc (EDG):** typedefs of ACLE builtin types (`__Float32x4_t`, `__SVFloat32_t`, ...) are "undefined" for EDG even when it emulates gcc 12.
+   Fix in `cuda-nvcc-12-2`: `include/xavier-shim/bits/math-vector.h` (only the empty libmvec stubs) placed first in `nvcc.profile` `INCLUDES`. Verified indirectly: with the shim in place, deviceQuery/vadd/SGEMM compile.
+   The earlier planned `sed` for glibc >= 2.41 `rsqrt/sinpi/cospi noexcept` in `crt/math_functions.h` is part of the same package (those compiles include `math_functions.h`).
+4. **`l4t-firmware` vs ALARM `linux-firmware-nvidia/-broadcom`** (same file names): declared `conflicts`; `build_rootfs.sh` removes `linux-firmware*`/`linux-aarch64*` with `pacman -Rdd` first
+   (the L4T kernel and NVIDIA firmware stay in charge). `libEGL.so.1` was NEEDED by tegra camera libs: `l4t-core` now depends on `libglvnd`. `libnvcudla.so` is in the compat dir (expected, not a bug).
+5. Build-script bugs fixed on the way: `pacman -R` does not accept `--noprogressbar`; env variables must be exported for `docker run -e NAME`; the local repo must be `file:///repo` while assembling and rewritten to
+   `/var/lib/xavier-repo` afterwards; new `ONLY=` option in `build_packages.sh` to rebuild single split packages.
+6. Install test in a fresh ALARM container (`verify_packages.sh`): whole stack installs without file conflicts, `pacman -Qkk` clean, `ldconfig` finds libcuda/libnvrm (tegra) and libcudart/libcublas.
+7. ALARM kernel/firmware/mkinitcpio hooks complain about missing `/proc` in the build container (`ERROR: /proc must be mounted!`); harmless, the kernel package is dropped anyway.
+8. **Repo name is `xavier-os`** everywhere (pacman.conf section, db file); OmarchyLayer adapts its guard.
+9. `l4t-init` keeps `nv-update-verifier.service` and `l4t-tools` ships `/etc/nv_boot_control.conf` (AGX Xavier devkit, NVMe boot) as agreed with OmarchyLayer, who dropped its duplicates.
+   The unit is conditioned on not-container, `/etc/nv_boot_control.conf` and efivars.
+
+## Failures / not done (honest list)
+
+* **`systemd-nspawn` runner does not give CUDA access:** with the host's own systemd 245 `systemd-nspawn` (extracted to `/srv/alarm/host-tools`, `--register=no` because the host has no machined)
+  the container starts and `cuDriverGetVersion` returns 12020 but **`cuInit` returns 100 (CUDA_ERROR_NO_DEVICE)**: the `/dev/nv*` nodes are bind-mounted and visible, but the container's device cgroup
+  (`devices.list`) only allows the default devices (`c 1:3`, `1:5`, `1:7`, ...). `--property=DevicePolicy=auto` cannot be applied without registration. [INFERENCE] fix = explicit `DeviceAllow` via a transient
+  scope or a cgroup-less runner. The default `RUNNER=unshare` (private mount/pid/uts/ipc namespaces + chroot, no cgroup change) is what passed everything above.
+* `nvbootctrl dump-slots-info` inside the chroot fails (`can not open /dev/mem`, ESP mount fails): by design `/dev/mem` is not bound, the ESP is not available in the chroot. It was not run with extra privileges.
+  The nv-update-verifier unit therefore stays disabled in containers. A real boot of the Arch rootfs (systemd 262 vs kernel 5.10, report 03 §3.5) is **not** covered by Phase A.
+* llama.cpp was not rebuilt inside the rootfs (host binary reused, see above). No MAXN runs (user instruction). `deviceQuery` output was not archived beyond `Result = PASS` in the board log.
+* The deployed tree vs `repo/` differ in two files (see caveat above).
+
+## Board footprint
+`/srv/alarm/{root (11 GB),host-tools,logs,alarm_enter.sh,phase_a_tests.sh}` owned by `user`; `root/root/phase_a/` holds the cuda-samples clone and test binaries. Read-only probes otherwise.
+Rollback: `sudo rm -rf /srv/alarm`.
+
+## Reproduce
 ```bash
-# on build-host (packages are already built; this is the re-run recipe)
-export XB=~/xavier-build/rootfs; cd $XB
-xavier_os/scripts/build_packages.sh build l4t cuda/cuda-toolkit-12-2   # if the running builds were stopped
-XB=$XB xavier_os/scripts/verify_packages.sh                            # pacman -S whole stack, -Qkk, ldd, nvcc compile (gcc16 + -allow-unsupported-compiler)
-OURS="l4t-jetson-cuda-runtime cuda-toolkit-12-2" xavier_os/scripts/build_rootfs.sh --force   # gcc12 is not in the repo yet
-# from the Mac (needs `ssh-add ~/.ssh/<BOARD_KEY>`; agent forwarding to build-host verified to reach the board)
-xavier_os/scripts/push_rootfs.sh          # refuses while llama-bench/cmake/nvcc/docker run are active on the board
+export XB=~/xavier-build/rootfs; cd $XB                                  # on build-host
+xavier_os/scripts/build_packages.sh image && xavier_os/scripts/build_packages.sh build l4t cuda/cuda-compat-12-2 cuda/cuda-toolkit-12-2 cuda/gcc12
+XB=$XB xavier_os/scripts/verify_packages.sh
+EXTRA_PKGS="base-devel git python cmake rsync" sudo -E xavier_os/scripts/build_rootfs.sh --tar
+xavier_os/scripts/push_rootfs.sh                                          # from the Mac, `ssh-add ~/.ssh/<BOARD_KEY>`; refuses while the board is busy
 # on the board
-cp xavier_os/scripts/{alarm_enter.sh,phase_a_tests.sh} /srv/alarm/root/root/   # or scp
-BASE=/srv/alarm /srv/alarm/root/root/alarm_enter.sh -- bash -lc /root/phase_a_tests.sh   # RUNNER=nspawn to use the extracted nspawn
+scp xavier_os/scripts/{alarm_enter.sh,phase_a_tests.sh} xavier:/srv/alarm/; sudo cp /srv/alarm/phase_a_tests.sh /srv/alarm/root/root/
+cd /srv/alarm; BIND_RO="/mnt/llm-models:/models /home/user/llama.cpp-cuda122:/opt/llama.cpp-host" ./alarm_enter.sh -- bash -lc /root/phase_a_tests.sh
 ```
-`phase_a_tests.sh` checks (a) ctypes `cuInit` / `cuDriverGetVersion` (expect 12020 with compat, 11040 without), (b) nvcc, (c) `deviceQuery`
-from NVIDIA/cuda-samples v12.2 at `-arch=sm_72` with `HOST_COMPILER=g++-12`, (d) 1M-float vector add. llama-bench comparison (host vs container,
-same flags `-ngl 99 -p 512 -n 128`, same model, back to back, target within ~5%) is not scripted yet: bind-ro `/mnt/llm-models` and
-`/home/user/llama.cpp-cuda122` via `BIND_RO="/mnt/llm-models:/models /home/user/llama.cpp-cuda122:/opt/llama.cpp-host"`.
 
-## Leftovers on build-host (kept so the work can resume; remove with the commands below)
-`~/xavier-build/rootfs/{dl (2.7 GB debs/tarball), repo, x, manifests}`, docker images `xavier-alarm-base` (3 GB) and `xavier-alarm-builder` (7.8 GB), and
-no running containers.
-Cleanup: `docker rmi xavier-alarm-builder xavier-alarm-base; rm -rf ~/xavier-build/rootfs`.
+## Leftovers on build-host
+`~/xavier-build/rootfs/{dl, repo, rootfs-tree (11 GB, root-owned), rootfs-*.tar.zst (7.4 GB), x, manifests}`, docker images `xavier-alarm-base` (3 GB) and `xavier-alarm-builder` (7.8 GB); no running containers.
+Cleanup: `docker rmi xavier-alarm-builder xavier-alarm-base; sudo rm -rf ~/xavier-build/rootfs`.

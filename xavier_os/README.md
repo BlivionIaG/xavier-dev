@@ -16,7 +16,7 @@ variables, nvpmodel, clocks, partitions or the existing rootfs.
 | `packages/l4t/` | RootfsPackager | One split PKGBUILD (`pkgbase=l4t`): `l4t-core l4t-cuda l4t-3d-core l4t-3d-core-gl l4t-firmware l4t-init l4t-nvpmodel l4t-nvfancontrol l4t-tools l4t-jetson-cuda-runtime` from NVIDIA's 35.6.5 debs (+ our units) |
 | `packages/cuda/cuda-compat-12-2/` | RootfsPackager | NVIDIA's CUDA 12.2 forward-compat `libcuda` |
 | `packages/cuda/cuda-toolkit-12-2/` | RootfsPackager | Split toolkit: `cuda-runtime-12-2 cuda-cublas-12-2 cuda-math-libs-12-2 cuda-nvcc-12-2 cuda-dev-12-2 cuda-cublas-dev-12-2 cuda-math-libs-dev-12-2 cuda-tools-12-2` + meta `cuda-toolkit-12-2` |
-| `packages/cuda/gcc12/` | RootfsPackager | Host compiler for nvcc 12.2 (ALARM has no gcc12; installs to `/opt/gcc12`) |
+| `packages/cuda/gcc12/` | RootfsPackager | Host compiler for nvcc 12.2: GCC 12.3.0 repackaged from Ubuntu 22.04 arm64 debs (ALARM has no gcc12) |
 | `packages/omarchy/` | OmarchyLayer | Omarchy platform package(s) (not touched here) |
 | `kernel/` | KernelBuild | Kernel build recipe/fragments (not touched here) |
 | `scripts/build_packages.sh` | RootfsPackager | Builds the PKGBUILDs in an ALARM aarch64 container, maintains the local repo |
@@ -43,11 +43,14 @@ variables, nvpmodel, clocks, partitions or the existing rootfs.
 * **CUDA 12.2** stays under NVIDIA's absolute prefix `/usr/local/cuda-12.2` (matches the Ubuntu install and the board's bind-mount
   path). `cuda-compat-12-2` is **not** in `ld.so.conf.d` (it would shadow the stock L4T libcuda system-wide); `/etc/profile.d/cuda-12.2.sh`
   (always on in this OS, it is the only toolkit) and `cuda-12.2-env CMD...` (units/cron) prepend `compat` + `lib64`.
-  `cuda-nvcc-12-2` ships `/etc/profile.d/cuda-12.2-nvcc.sh` (`NVCC_CCBIN=/usr/bin/g++-12`, `CUDAHOSTCXX`, `CUDAARCHS=72`) and a `sed`
+  `cuda-nvcc-12-2` ships `/etc/profile.d/cuda-12.2-nvcc.sh` (`NVCC_APPEND_FLAGS=-ccbin /usr/bin/g++-12` [nvcc ignores `NVCC_CCBIN`], `CUDAHOSTCXX`, `CUDAARCHS=72`) and a `sed`
   fix for glibc >= 2.41 (`rsqrt/sinpi/cospi` noexcept) in `crt/math_functions.h`.
-* **gcc12**: nvcc 12.2 refuses host gcc > 12 (`host_config.h:143`); ALARM core has gcc 16.x and no `gcc12`
-  (`pacman -Ss ^gcc12` is empty), so `packages/cuda/gcc12` builds gcc 12.5.0 (C/C++ only, `--prefix=/opt/gcc12`,
-  `/usr/bin/{gcc,g++,cpp}-12` symlinks). `-allow-unsupported-compiler` with gcc 16 is the escape hatch, not the design.
+* **gcc12**: nvcc 12.2 only works with host gcc <= 12 (`host_config.h:143`), and `-allow-unsupported-compiler` with ALARM's gcc 16.1.1 fails
+  in the headers (`0.0bf16`, `_Float32` undefined). ALARM has no `gcc12`, so `packages/cuda/gcc12` repackages Ubuntu jammy's GCC 12.3.0 debs
+  (C/C++; Debian-multiarch directories `/usr/lib/gcc/aarch64-linux-gnu/12`, `/usr/include/c++/12`; `/usr/bin/{gcc,g++,cpp}-12`).
+  Building 12.x from source was started first and abandoned (slow under qemu, untested bootstrap with gcc 16).
+* **glibc 2.43 vs nvcc**: `<bits/math-vector.h>` (glibc >= 2.38, aarch64) typedefs ACLE builtin types that nvcc's EDG front end does not know.
+  `cuda-nvcc-12-2` ships `include/xavier-shim/bits/math-vector.h` (only the empty libmvec stubs) and puts it first in `nvcc.profile` `INCLUDES`.
 * The NVIDIA binaries are **not redistributable**: keep the repo private (never push `repo/` anywhere public).
 
 ## Build (on build-host or any docker host with qemu-user aarch64 binfmt)
@@ -69,7 +72,7 @@ It: extracts the ALARM tarball, initialises/populates the pacman keyring offline
 passwords and calls an optional `OMARCHY_HOOK` (OmarchyLayer's installer) inside the chroot. **No secrets are written.**
 The local repo is copied to `/var/lib/xavier-repo` and registered as `[xavier-os]` in the target `pacman.conf`.
 
-## Phase A: prove CUDA in the Arch rootfs under systemd-nspawn on the running board (no boot changes)
+## Phase A: prove CUDA in the Arch rootfs (unshare+chroot) on the running board (no boot changes)
 
 Gate (shared board): do not start while `pgrep -af "llama-bench|llama-server|cmake|nvcc|cc1plus|docker run"` shows
 another agent's job. All board writes go under `/srv/alarm` only.
@@ -77,14 +80,15 @@ another agent's job. All board writes go under `/srv/alarm` only.
 ```bash
 # 1. copy: one rsync via the operator's forwarded ssh agent (refuses while the board is busy)
 xavier_os/scripts/push_rootfs.sh                       # -> /srv/alarm/root on the board
-# 2. enter + test (RUNNER=unshare default; RUNNER=nspawn uses the nspawn 245 extracted into /srv/alarm/host-tools,
-#    because the stock host has no systemd-nspawn and we must not apt-install it)
+# 2. enter + test (RUNNER=unshare default = works; RUNNER=nspawn uses the nspawn 245 extracted into /srv/alarm/host-tools but
+#    its device cgroup hides /dev/nv*: cuInit returns 100, see 06)
 scp xavier_os/scripts/{alarm_enter.sh,phase_a_tests.sh} xavier:/srv/alarm/
 ssh xavier 'sudo cp /srv/alarm/phase_a_tests.sh /srv/alarm/root/root/ && /srv/alarm/alarm_enter.sh -- bash -lc /root/phase_a_tests.sh'
 ```
 
-**Status:** Phase A has not been run yet (board gated by another agent's benchmark); see
-`docs/research/omarchy-port/06-phase-a-results.md` for what is built/verified and what is not.
+**Status (2026-11-11): Phase A PASSED** with unshare+chroot: `cuInit`=0 / `cuDriverGetVersion`=12020 (compat), `deviceQuery`, vector add and cuBLAS SGEMM built in the rootfs
+with packaged nvcc 12.2 + gcc 12 at sm_72, and `llama-bench` Qwen3-8B Q4_K_M within 0.3 % of the host (tg128 9.04, pp512 151 at `-fa 1`, MODE_15W_DESKTOP).
+Details, failures (nspawn cuInit=100) and artifact hashes: `docs/research/omarchy-port/06-phase-a-results.md`.
 
 
 **Rollback = `sudo rm -rf /srv/alarm`**. Nothing else on the

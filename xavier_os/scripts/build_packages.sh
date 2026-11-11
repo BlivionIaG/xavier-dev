@@ -12,7 +12,7 @@
 # Layout under $XB (default ~/xavier-build/rootfs):
 #   dl/      ALARM tarball (+.md5/.sig), NVIDIA .deb sources (makepkg SRCDEST), apt Packages indexes
 #   repo/    *.pkg.tar.zst, xavier-os.db(.tar.zst), xavier-os.files, SHA256SUMS
-# Env: XB, JOBS (make -j inside the container, default 3), CPUS (docker --cpus, default 4),
+# Env: ONLY (restrict a split PKGBUILD to the named sub-packages, e.g. ONLY="cuda-nvcc-12-2"), XB, JOBS (make -j inside the container, default 3), CPUS (docker --cpus, default 4),
 #      MEM (docker --memory, default 8g), BUILDER (image name), NOREPO=1 (skip repo refresh after a build).
 set -euo pipefail
 
@@ -97,6 +97,7 @@ chown builder:builder /srcdest /repo 2>/dev/null || true
 mk=$(cd "/home/builder/b/$d" && bash -c "source PKGBUILD; echo \${makedepends[*]}")
 [[ -z $mk ]] || pacman -S --needed --noconfirm $mk
 cd "/home/builder/b/$d"
+[[ -z ${ONLY:-} ]] || sed -i "/^pkgname=(/{N;s/^pkgname=(.*)/pkgname=($ONLY)/}" PKGBUILD   # layout: 2-line pkgname array
 # 1) sources into SRCDEST + sha256 check (network only here), 2) build from the verified files.
 sudo -u builder env SRCDEST=/srcdest PKGDEST=/repo makepkg -f --verifysource --noconfirm
 sudo -u builder env LANG=C.UTF-8 LC_ALL=C.UTF-8 SRCDEST=/srcdest PKGDEST=/repo MAKEFLAGS="-j$JOBS" makepkg -f --nodeps --noconfirm --noprogressbar
@@ -111,7 +112,7 @@ cmd_build() {
     echo "=== building $d"
     # reuse the freshly-built repo so later packages can `pacman -S` earlier ones (makedepends only; runtime
     # deps are not resolved because split packages depend on each other: makepkg --nodeps)
-    drun -e JOBS="$JOBS" -v "$pkgroot:/pkgsrc:ro" -v "$DL:/srcdest" -v "$REPO:/repo" \
+    drun -e JOBS="$JOBS" -e ONLY="${ONLY:-}" -v "$pkgroot:/pkgsrc:ro" -v "$DL:/srcdest" -v "$REPO:/repo" \
       "$BUILDER:latest" bash -c "$inner_build" _ "$d"
     [[ ${NOREPO:-0} = 1 ]] || cmd_repo
   done
