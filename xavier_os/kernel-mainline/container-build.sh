@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs inside the xavier-mainline-build container (build.sh mounts /work/{src,tree,out}, /kernel-mainline ro).
 #   container-build.sh prep|config|kernel|package|oot|ootpackage|all
-# Env: KVER (required) PROFILE=boot|gpu (default boot) PATCHES=series|none JOBS FRAGMENTS(optional list) TEGRA_ONLY=1|0 TRIM_DGPU=1|0 CONFIG_ONLY USB_BUILTIN_FW=1|0
+# Env: KVER (required) PROFILE=boot|gpu (default boot) VARIANT(e.g. e2: extra series.<profile>-<variant>, own tree/out) PATCHES=series|none JOBS FRAGMENTS(optional list) TEGRA_ONLY=1|0 TRIM_DGPU=1|0 CONFIG_ONLY USB_BUILTIN_FW=1|0
 #   boot: mainline host1x/tegra-drm, no OOT (E1/E2 boot + display bring-up). gpu: OOT owns host1x/tegra-drm (E3+ CUDA).
 set -euo pipefail
 K=/kernel-mainline
@@ -9,7 +9,7 @@ K=/kernel-mainline
 : "${KVER:?}"; LV=${XAVIER_LOCALVERSION}; JOBS=${JOBS:-6}
 KMM=${KVER%.*}                       # 7.3 / 6.18: selects patches/linux/$KMM and patches/oot/$KMM
 KREL=$KVER$LV
-PROFILE=${PROFILE:-boot}; TAG=$KVER-$PROFILE
+PROFILE=${PROFILE:-boot}; TAG=$KVER-$PROFILE${VARIANT:+-$VARIANT}
 S=/work/tree/linux-$TAG; B=/work/tree/build-$TAG; O=/work/tree/oot-$TAG; OUT=/work/out/$TAG
 USB_BUILTIN_FW=${USB_BUILTIN_FW:-1}
 case $PROFILE in
@@ -17,7 +17,15 @@ case $PROFILE in
   gpu)  PROFILE_FRAGS="00-boot 10-tegra194 20-systemd-arch 40-hardening 30-gpu-oot 31-oot-owns-host1x" ;;
   *) echo "PROFILE must be boot|gpu" >&2; exit 2 ;;
 esac
-SERIES=$K/patches/linux/$KMM/series.$PROFILE; [ "${PATCHES:-series}" = none ] && SERIES=
+SERIES=$K/patches/linux/$KMM/series.$PROFILE; SERIES_EXTRA=
+# VARIANT=e2: a separate tree/out (TAG suffix) and series.<profile>-<variant> applied after the base series, so a variant build never
+# overwrites the artifacts of the plain build (whose sha256 are pinned in the staging scripts). Needs its own XAVIER_LOCALVERSION.
+if [ -n "${VARIANT:-}" ]; then
+  SERIES_EXTRA=$K/patches/linux/$KMM/series.$PROFILE-$VARIANT
+  [ -s "$SERIES_EXTRA" ] || { echo "no $SERIES_EXTRA for VARIANT=$VARIANT" >&2; exit 2; }
+  [ "$LV" != -xavier1 ] || { echo "VARIANT=$VARIANT needs XAVIER_LOCALVERSION other than -xavier1 (module dir and Image names would collide)" >&2; exit 2; }
+fi
+[ "${PATCHES:-series}" = none ] && SERIES= SERIES_EXTRA=
 mkdir -p "$OUT" /work/tree
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 export KBUILD_BUILD_USER=xavier KBUILD_BUILD_HOST=build-host
@@ -31,10 +39,11 @@ timed() { # timed <label> cmd... : wall seconds appended to $OUT/timings.txt
 
 prep() {
   # (re-)extract + patch whenever the tarball or the patch series changed (stamp = sha256 of KVER + series + patches)
-  local stamp; stamp=$( { echo "$KVER ${SERIES:-none}"; [ -z "$SERIES" ] || { cat "$SERIES"; sed 's/^/ /' "$SERIES" | while read -r p; do cat "$K/patches/linux/$KMM/$p"; done; }; } | sha256sum | cut -d' ' -f1)
+  local stamp sf; stamp=$( { echo "$KVER ${SERIES:-none}${SERIES_EXTRA:+ $SERIES_EXTRA}"; for sf in $SERIES $SERIES_EXTRA; do cat "$sf"; sed 's/^/ /' "$sf" | while read -r p; do cat "$K/patches/linux/$KMM/$p"; done; done; } | sha256sum | cut -d' ' -f1)
   if [ "$(cat "$S/.xavier-stamp" 2>/dev/null)" != "$stamp" ]; then
     rm -rf "$S" "$B"; mkdir -p /work/tree/x-$$ && tar -xf "/work/src/linux-$KVER.tar.xz" -C /work/tree/x-$$ && mv /work/tree/x-$$/linux-$KVER "$S" && rmdir /work/tree/x-$$
-    [ -z "$SERIES" ] || "$K/apply-patches.sh" "$S" "$SERIES" | tee "$OUT/patches-linux.log"
+    : > "$OUT/patches-linux.log"
+    for sf in $SERIES $SERIES_EXTRA; do "$K/apply-patches.sh" "$S" "$sf" | tee -a "$OUT/patches-linux.log"; done
     echo "$stamp" > "$S/.xavier-stamp"
   fi
 }
@@ -87,6 +96,12 @@ prepare() { # kernel build tree sufficient for OOT API-drift triage (headers, ge
 
 dtb() { # DTB only (fast: validates the DT patches without building the kernel)
   "${MK[@]}" nvidia/tegra194-p2972-0000.dtb
+}
+
+objects() { # compile only the listed objects (OBJS="drivers/net/.../x.o ..."): checks a patch compiles without the 28 min kernel build
+  [ -n "${OBJS:-}" ] || { echo "objects needs OBJS=\"path/to/file.o ...\"" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  "${MK[@]}" $OBJS
 }
 
 package() {
@@ -150,7 +165,8 @@ ootpackage() {
 
 case ${1:-all} in
   prep) prep ;; config) prep; config ;; prepare) prep; config; prepare ;; dtb) prep; config; dtb ;; kernel) kernel ;; package) package ;;
+  objects) prep; config; prepare; objects ;;
   oot) oot ;; ootpackage) ootpackage ;;
   all) prep; config; [ -n "${CONFIG_ONLY:-}" ] && exit 0; kernel; package ;;
-  *) echo "usage: $0 prep|config|prepare|dtb|kernel|package|oot|ootpackage|all" >&2; exit 2 ;;
+  *) echo "usage: $0 prep|config|prepare|dtb|objects|kernel|package|oot|ootpackage|all" >&2; exit 2 ;;
 esac

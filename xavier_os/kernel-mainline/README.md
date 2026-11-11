@@ -28,6 +28,8 @@ KVER=6.18.63 PROFILE=boot ./build.sh all          # prep -> config(+check) -> Im
 KVER=6.18.63 PROFILE=gpu  ./build.sh all && KVER=6.18.63 PROFILE=gpu ./build.sh oot && KVER=6.18.63 PROFILE=gpu ./build.sh ootpackage
 KVER=7.3.4  PROFILE=boot  ./build.sh all          # canary / E1 candidate
 KVER=6.18.63 PROFILE=gpu  ./build.sh clean        # drop trees after copying artifacts (src/ and out/ stay)
+OBJS="drivers/net/ethernet/stmicro/stmmac/dwmac-dwc-qos-eth.o" VARIANT=e2 XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=boot ./build.sh objects   # E2 variant check (~1 min): base series + series.boot-e2
+VARIANT=e2 XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=boot ./build.sh all   # full E2b kernel (~28 min at 4 cpus); trees/out dirs are `*-boot-e2`, never `-xavier1`
 ```
 
 `CPUS=4 MEM=8g JOBS=6` are the defaults (container `--cpus/--memory`, `nice -n 19`; never touches anything outside `$WORK`).
@@ -42,11 +44,11 @@ KVER=6.18.63 PROFILE=gpu  ./build.sh clean        # drop trees after copying art
 | `versions.env` | all pins (kernel default/canary, localversion, OOT rev, xusb firmware commit+sha256); env overrides win |
 | `fetch.sh` | kernel tarball (PGP detached signature over the uncompressed tar **and** `sha256sums.asc`), OOT superproject + submodules at the pinned gitlinks (no `--remote`), `xusb.bin` |
 | `fragments/*.config` | `00-boot` (EFI stub, NVMe/USB/UAS, filesystems, simpledrm, devmem), `10-tegra194`, `20-systemd-arch`, `30-gpu-oot`+`31-oot-owns-host1x` (gpu) or `32-mainline-display` (boot), `40-hardening`, `hardening-kmalloc-<series>` |
-| `container-build.sh` | in-container steps: `prep config kernel package oot ootpackage` |
+| `container-build.sh` | in-container steps: `prep config kernel package oot ootpackage` and the fast `objects` (compile only `OBJS="path.o ..."`; no vmlinux, no modules) |
 | `check-config.sh` | every `CONFIG_X=v` / `# CONFIG_X is not set` line of every fragment must have landed after `olddefconfig` (renamed/removed symbols FAIL), plus invariants |
 | `check-modules.sh` | OOT module audit: license, vermagic, depends, signature, undefined symbols vs `Module.symvers` + the other OOT modules |
 | `apply-patches.sh` | zero-fuzz series applier |
-| `patches/linux/<series>/series.{boot,gpu}` | kernel patches (Cybrix/Armbian DT+EQOS, jetson-nixos) and our rebases |
+| `patches/linux/<series>/series.{boot,gpu}` | kernel patches (Cybrix/Armbian DT+EQOS, jetson-nixos) and our rebases; `series.<profile>-<VARIANT>` (e.g. `series.boot-e2`) = extra patches applied after the base series by `VARIANT=...` builds, the base series and the `-xavier1` artifacts stay untouched |
 | `patches/oot/` | OOT patches, `series`, per-series drift fixes |
 
 ## Config design (what lands and why)
