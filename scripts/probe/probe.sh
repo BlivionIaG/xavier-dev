@@ -30,6 +30,11 @@ SECTION() {
 SECTION "identity"
 ssh "$HOST" 'hostname; cat /etc/os-release; uname -a; cat /proc/device-tree/model 2>/dev/null | tr -d "\0" || true' >> "$OUT"
 
+# NVMe health (needs smartmontools; installed by ansible role xavier_base)
+SECTION "nvme health"
+ssh "$HOST" 'sudo -n smartctl -H -A /dev/nvme0n1 2>&1 | sed -n "5,40p" || echo "smartctl unavailable"; \
+            for f in current_link_speed current_link_width; do echo "$f=$(cat /sys/class/nvme/nvme0/device/$f 2>/dev/null)"; done' >> "$OUT"
+
 # NVIDIA / JetPack stack
 SECTION "jetpack"
 ssh "$HOST" 'cat /etc/nvidia/version 2>/dev/null || echo "no /etc/nvidia/version"; \

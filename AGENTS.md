@@ -25,6 +25,15 @@ LLM stack after restore: `ansible/playbooks/llm.yml` ran OK (Docker with default
 from §0 are gone with the reflash; re-run `ansible/playbooks/build_llama_cpp.yml`
 and `scripts/llm/setup_default_model.sh` if you want them back.
 
+Storage: **KIOXIA EXCERIA G2 500 GB** NVMe (serial `<NVME_SERIAL>`, fw `ECFA17.1`),
+PCIe Gen3 x4, SMART PASSED, 0% used, 89 unsafe shutdowns (from the 2026-08..11
+hard power-offs). Details: `docs/research/hardware-nvme.md`. `smartmontools` and
+`nvme-cli` come from `ansible/playbooks/base.yml` (role `xavier_base`, also in
+`site.yml`); `scripts/probe/probe.sh` now snapshots NVMe health.
+Power mode: the flashed BSP's default is `nvpmodel` ID 7 **MODE_15W_DESKTOP**
+(`/etc/nvpmodel.conf` `DEFAULT=7`, 4 cores online), not ID 2 `MODE_15W` named in
+§0 below; unchanged by us, `power.yml` still not to be run.
+
 **Root cause of the "NVIDIA logo, then black, never boots" failure (2026-08-09 →
 11-10):** UEFI variable `RootfsStatusSlotA = 0xFF` ("Unbootable"). L4TLauncher
 then forces a recovery boot and never loads the kernel from extlinux, so nothing
