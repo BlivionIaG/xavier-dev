@@ -301,7 +301,7 @@ ansible-playbook ansible/playbooks/llm.yml       # Docker + dustynv/llama_cpp
 
 After this, you should have a board that:
 - Boots kernel 5.10 + L4T 35.6.5 + Ubuntu 20.04 rootfs on NVMe
-- Has `dustynv/llama_cpp:r35.4.1-cu126` ready to run
+- Has `dustynv/llama_cpp:r35.4.1` ready to run (CUDA 11.4 inside)
 
 ---
 

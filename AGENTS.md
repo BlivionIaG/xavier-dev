@@ -20,10 +20,20 @@ Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
 `XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
 `bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
 LLM stack after restore: `ansible/playbooks/llm.yml` ran OK (Docker with default
-`nvidia` runtime, `dustynv/llama_cpp:r35.4.1-cu126`, container smoke test saw
+`nvidia` runtime, `dustynv/llama_cpp:r35.4.1` (CUDA **11.4.315** inside, llama.cpp
+build 3642; the `-cu126` tag does not exist), container smoke test saw
 `/dev/nvhost-as-gpu`). Native `/usr/local/bin/llama-*` and the Gemma model cache
 from §0 are gone with the reflash; re-run `ansible/playbooks/build_llama_cpp.yml`
 and `scripts/llm/setup_default_model.sh` if you want them back.
+
+CUDA on the host (2026-11-11): **no CUDA toolkit installed** — only the L4T R35.6.5
+driver stack (`nvidia-l4t-core`, `libcuda.so`); no `nvcc`, `/usr/local/cuda*`, or
+`nvidia-jetpack`. apt offers `cuda-toolkit-11-4` 11.4.19 (JetPack 5.x bundled) and
+`nvidia-jetpack` 5.1.6-b5 from the `r35.6` Jetson repos; no 11.8/12.x in them. CUDA
+is only inside the container (11.4.315). Newer CUDA (11.8+, e.g. 12.2) is possible
+via NVIDIA's separate arm64 CUDA repo + `cuda-compat` without reflashing, but
+is unverified on this board and has reported apt/`nvidia-container-toolkit` conflicts
+(forum 316621). `docs/research/os-cuda.md` §3 recommends 11.8 as the safe ceiling.
 
 Storage: **KIOXIA EXCERIA G2 500 GB** NVMe (serial `<NVME_SERIAL>`, fw `ECFA17.1`),
 PCIe Gen3 x4, SMART PASSED, 0% used, 89 unsafe shutdowns (from the 2026-08..11
@@ -82,7 +92,7 @@ the **NVMe SSD** with UEFI bootloader on eMMC.
 
 **Mutations unblocked.** `ansible/playbooks/llm.yml` is safe to run.
 `ansible/playbooks/power.yml` is **deliberately skipped** — user wants the
-baseline `MODE_15W` to stay. The container pulls (`dustynv/llama_cpp:r35.4.1-cu126`)
+baseline `MODE_15W` to stay. The container pulls (`dustynv/llama_cpp:r35.4.1`)
 and pip wheels (`jp/v51`) targeted at ADR-0001's end-state will match.
 
 See `docs/research/state-snapshots/post-flash-jp517-20260805.txt` for the
@@ -310,7 +320,7 @@ ssh -t user@192.0.2.10 tegrastats
   idempotent, dry-runnable). The shell scripts in `scripts/` remain as a fallback
   for one-off actions. As of 2026-08-05 the board has been flashed to JP5.1.7
   (kernel 5.10, L4T 35.6.5), so `power.yml` and `llm.yml` are now safe to run.
-  The `dustynv/llama_cpp:r35.4.1-cu126` container, `nvcc` from
+  The `dustynv/llama_cpp:r35.4.1` container, `nvcc` from
   `cuda-toolkit-11.8`, and pip wheels from the `jp/v51` index all match the
   current installed L4T 35.6.5. Only `probe.yml` was safe to run before;
   everything is safe now.
