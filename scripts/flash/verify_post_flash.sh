@@ -93,6 +93,19 @@ OUT="$SNAP_DIR/post-flash-${SNAP}.txt"
   echo "=== nvpmodel ==="
   NVPM=$(ssh "$HOST" 'sudo -n nvpmodel -q 2>/dev/null | head -3 || nvpmodel -q 2>/dev/null | head -3' 2>&1 || echo "(failed)")
   echo "$NVPM" | sed 's/^/  /'
+
+  echo
+  echo "=== rootfs ext4 features (UEFI cannot mount metadata_csum_seed) ==="
+  ROOTDEV=$(ssh "$HOST" 'findmnt -no SOURCE / | sed "s#^/dev/root\$#/dev/nvme0n1p1#"' 2>/dev/null || echo "?")
+  FEATS=$(ssh "$HOST" "sudo -n dumpe2fs -h ${ROOTDEV} 2>/dev/null | grep -i '^Filesystem features:'" 2>/dev/null || true)
+  echo "  ${ROOTDEV}: ${FEATS:-(unreadable)}"
+  if echo "$FEATS" | grep -q metadata_csum_seed; then
+    fail "metadata_csum_seed set: UEFI ignores /boot/extlinux/extlinux.conf (fix: scripts/hacks/stage_fsfix_initramfs.sh, docs/decisions/0007-ext4-csum-seed-uefi.md)"
+  elif [ -n "$FEATS" ]; then
+    pass "no metadata_csum_seed"
+  else
+    warn "could not read ext4 features (needs sudo dumpe2fs)"
+  fi
 } > "$OUT" 2>&1
 
 cat "$OUT"

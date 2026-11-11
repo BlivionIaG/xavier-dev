@@ -102,6 +102,20 @@ check_usb() {
   fi
 }
 
+check_mke2fs() {
+  echo
+  echo "=== host mke2fs (UEFI cannot mount metadata_csum_seed) ==="
+  if ! command -v mke2fs >/dev/null 2>&1; then
+    warn "mke2fs not installed (e2fsprogs)"; return
+  fi
+  ok "$(mke2fs -V 2>&1 | head -1)"
+  if grep -qE 'metadata_csum_seed|orphan_file' /etc/mke2fs.conf 2>/dev/null; then
+    warn "/etc/mke2fs.conf enables metadata_csum_seed/orphan_file by default; flash_xavier.sh overrides it via MKE2FS_CONFIG (scripts/flash/make_mke2fs_conf.sh, ADR 0007)"
+  else
+    ok "no metadata_csum_seed/orphan_file named in /etc/mke2fs.conf (a >= 1.47 built-in default may still apply: flash_xavier.sh sets MKE2FS_CONFIG anyway)"
+  fi
+}
+
 main() {
   echo "=== Jetson AGX Xavier flash preflight (host) ==="
   detect_pkg_manager
@@ -110,6 +124,7 @@ main() {
   check_sudo
   check_disk
   check_usb
+  check_mke2fs
   echo
   echo "=== summary ==="
   if [ -t 1 ]; then

@@ -18,6 +18,15 @@
 #   (dynamically linked against focal's glibc 2.31, so no version mismatch)
 #   and use it. The build is ~30 seconds.
 #
+#   Feature gate (ADR 0007): growing must not (re-)enable `metadata_csum_seed`. NVIDIA's UEFI
+#   Ext4Dxe cannot mount ext4 with that incompat feature (`[ext4] Unsupported features 2000`), and
+#   L4TLauncher then silently ignores /boot/extlinux/extlinux.conf. resize2fs only grows the
+#   filesystem and leaves the feature set alone, so a grown rootfs is safe iff it was safe before.
+#   Never run `tune2fs -O metadata_csum_seed`, never re-create the filesystem with a plain mke2fs
+#   >= 1.47 (use scripts/flash/make_mke2fs_conf.sh), and after growing check:
+#     sudo dumpe2fs -h /dev/nvme0n1p1 | grep -i features      # must NOT list metadata_csum_seed
+#   (this script prints that line and warns). The offline fix is scripts/hacks/stage_fsfix_initramfs.sh.
+#
 #   This script is idempotent. Re-runs no-op if the filesystem already
 #   fills its partition.
 #
@@ -70,6 +79,11 @@ ssh "$HOST" "set -euo pipefail; \
   echo; \
   echo '--- post state ---'; \
   df -h /; \
+  echo '--- ext4 features (UEFI cannot mount metadata_csum_seed) ---'; \
+  sudo -n dumpe2fs -h ${DEVICE} 2>/dev/null | grep -i '^Filesystem features:' || true; \
+  if sudo -n dumpe2fs -h ${DEVICE} 2>/dev/null | grep -q metadata_csum_seed; then \
+    echo 'WARNING: metadata_csum_seed is set: L4TLauncher will ignore /boot/extlinux/extlinux.conf. Fix offline: scripts/hacks/stage_fsfix_initramfs.sh (docs/decisions/0007-ext4-csum-seed-uefi.md)'; \
+  fi; \
 "
 
 echo

@@ -13,6 +13,12 @@
 #   - NVMe rootfs: faster boot, more space for LLM models. Preferred.
 #   - eMMC rootfs: works without NVMe. Falls back if NVMe install was skipped.
 #
+# ext4 features: the host's mke2fs (>= 1.47, e.g. Fedora 44) enables `metadata_csum_seed`, which
+#   NVIDIA's UEFI cannot mount (L4TLauncher then ignores /boot/extlinux/extlinux.conf). This script
+#   exports MKE2FS_CONFIG (scripts/flash/make_mke2fs_conf.sh) through `sudo env` so the BSP's
+#   host-side `mkfs -t ext4` (flash.sh) omits it. After the flash, verify_post_flash.sh checks the
+#   board's rootfs. ADR: docs/decisions/0007-ext4-csum-seed-uefi.md.
+#
 # Prerequisites:
 #   - Board in USB recovery mode (recovery button held, then reset, then release)
 #   - USB-C cable from board to host
@@ -82,6 +88,9 @@ run_flash() {
   # BootOrderNvme overlay lands in the on-board UEFI. `sudo env` guarantees the
   # overlay variable survives sudo's env_reset.
   local cmd=(sudo env)
+  local mke2fs_conf
+  mke2fs_conf="$("$(dirname "$0")/make_mke2fs_conf.sh")"
+  cmd+=(MKE2FS_CONFIG="$mke2fs_conf")
   if [ "$TARGET" = "nvme" ]; then
     cmd+=(ADDITIONAL_DTB_OVERLAY_OPT="BootOrderNvme.dtbo")
   fi

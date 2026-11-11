@@ -16,6 +16,9 @@
 #   - Re-download Gemma 4 12B model
 #   - Install CUDA 12.4 toolkit
 #   - Verify everything
+#
+# ext4: MKE2FS_CONFIG keeps the host's mke2fs from enabling metadata_csum_seed, which NVIDIA's UEFI
+#   cannot read (docs/decisions/0007-ext4-csum-seed-uefi.md). Prefer scripts/flash/flash_xavier.sh.
 
 set -euo pipefail
 
@@ -49,7 +52,7 @@ echo
 # Step 2: Run l4t_initrd_flash.sh
 echo "=== Step 2: Flash r35.6.1 to NVMe (10-20 minutes) ==="
 cd "$L4T_DIR"
-sudo ADDITIONAL_DTB_OVERLAY_OPT="BootOrderNvme.dtbo" \
+sudo env MKE2FS_CONFIG="$("$SCRIPT_DIR/make_mke2fs_conf.sh")" ADDITIONAL_DTB_OVERLAY_OPT="BootOrderNvme.dtbo" \
     ./tools/kernel_flash/l4t_initrd_flash.sh \
         --external-device nvme0n1p1 \
         -c ./tools/kernel_flash/flash_l4t_external.xml \
