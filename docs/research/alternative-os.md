@@ -21,6 +21,29 @@ For modern LLM inference: stay on JetPack 5 and use llama.cpp (CUDA 11.4 native;
   It uses a UEFI/ACPI-oriented `linux-omarchy` kernel (7.3), while Xavier boots NVIDIA's L4T device-tree/UEFI
   chain. [INFERENCE] expect no GPU and probably no boot; untested.
 
+### What actually blocks Armbian / Omarchy (and who uses them)
+
+1. **No CUDA without NVIDIA's kernel.** Xavier's GPU (GV11B) is driven by NVIDIA's out-of-tree `nvgpu` module built
+   for the L4T 5.10 kernel, and `libcuda` from L4T talks to it. A mainline kernel (what Armbian and Omarchy ship)
+   has no CUDA path; nouveau GV11B work (Thierry Reding, 2019-2020) never established compute
+   ([INFERENCE] on current status). Result: CPU-only inference on 8 Carmel cores, far slower than the GPU.
+2. **Boot chain.** MB1/MB2/UEFI live in the board's QSPI/eMMC and come from NVIDIA's flash. A generic distro
+   can only sit on top of it (UEFI/extlinux then loads its kernel + DTB). Upstream Linux does carry
+   `tegra194-p2972-0000.dts` (the AGX Xavier devkit; [torvalds/linux](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/nvidia/tegra194-p2972-0000.dts)),
+   so booting mainline is plausible, but nobody in my searches reported a current working Xavier image, and a
+   changed boot flow needs an ADR (`AGENTS.md` section 6).
+3. **No board support to inherit.** Armbian has no Xavier board config that I could find; someone would have to
+   write and maintain it. Omarchy is a Hyprland desktop on Arch with no Tegra target and no Wayland GPU
+   acceleration on a mainline Xavier; it adds nothing for headless LLM serving.
+4. **Hybrid is the only CUDA-keeping variant:** L4T kernel 5.10 + `nvgpu` + a newer Debian/Ubuntu userland.
+   This is what corupta's 22.04 containers already deliver without replacing the host OS, and the CUDA ceiling
+   (12.2 safe / 12.4 hack) is set by the driver, not by the distro, so a new host OS would not raise it.
+
+**Armbian users:** the Armbian forum's "Other families" board lists requests for Jetson **Nano** images (for
+example "Anyone have Armbian 24.11 image for Jetson Nano?", 8 replies,
+[forum](https://forum.armbian.com/forum/176-other-families)) and nothing for Xavier. I found no Armbian-on-Xavier
+users in a quick search; absence of results is not proof there are none.
+
 ## Ranked table
 
 | # | Candidate | Boots Xavier? | GPU / CUDA | Newer than stock? | Effort | Risk | Source |
