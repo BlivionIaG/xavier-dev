@@ -19,7 +19,7 @@ mkdir -p "$WORK"/{src,tree,out}; mkdir -p -m 700 "$WORK/keys/modsign"
 run() {
   nice -n 19 docker run --rm --name "xavier-mainline-$$" --platform linux/amd64 \
     --cpus "$CPUS" --memory "$MEM" --memory-swap "$MEM" \
-    --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-$((CPUS+2))}" -e KVER="$KVER" -e PROFILE="$PROFILE" ${VARIANT:+-e VARIANT=$VARIANT} ${OBJS:+-e "OBJS=$OBJS"} ${PATCHES:+-e PATCHES=$PATCHES} ${USB_BUILTIN_FW:+-e USB_BUILTIN_FW=$USB_BUILTIN_FW} ${MODULE_SIG_FORCE:+-e MODULE_SIG_FORCE=$MODULE_SIG_FORCE} ${TEGRA_ONLY:+-e TEGRA_ONLY=$TEGRA_ONLY} ${TRIM_DGPU:+-e TRIM_DGPU=$TRIM_DGPU} ${OOT_MAKE_EXTRA:+-e "OOT_MAKE_EXTRA=$OOT_MAKE_EXTRA"} \
+    --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-$((CPUS+2))}" -e KVER="$KVER" -e PROFILE="$PROFILE" ${VARIANT:+-e VARIANT=$VARIANT} ${OBJS:+-e "OBJS=$OBJS"} ${PATCHES:+-e PATCHES=$PATCHES} ${USB_BUILTIN_FW:+-e USB_BUILTIN_FW=$USB_BUILTIN_FW} ${MODULE_SIG_FORCE:+-e MODULE_SIG_FORCE=$MODULE_SIG_FORCE} ${TEGRA_ONLY:+-e TEGRA_ONLY=$TEGRA_ONLY} ${TRIM_DGPU:+-e TRIM_DGPU=$TRIM_DGPU} ${OOT_MAKE_EXTRA:+-e "OOT_MAKE_EXTRA=$OOT_MAKE_EXTRA"} ${OOT_REUSE:+-e OOT_REUSE=$OOT_REUSE} \
     -e XAVIER_LOCALVERSION="$XAVIER_LOCALVERSION" ${CONFIG_ONLY:+-e CONFIG_ONLY=1} ${FRAGMENTS:+-e "FRAGMENTS=$FRAGMENTS"} \
     -v "$WORK/src:/work/src:ro,z" -v "$WORK/tree:/work/tree:z" -v "$WORK/out:/work/out:z" -v "$HERE:/kernel-mainline:ro,z" -v "$WORK/keys/modsign:/keys:ro,z" \
     "$@"

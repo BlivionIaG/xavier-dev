@@ -24,5 +24,6 @@ while IFS= read -r ko; do
   [ -z "$miss" ] || { echo "  FAIL unresolved symbols in $n:"; echo "$miss" | sed 's/^/    /'; rc=1; }
 done < <(find "$M" -name '*.ko' | sort)
 # depmod dry run (needs the kernel's own modules for a faithful graph: caller may pass a root with both)
-depmod -n -b "$(dirname "$(dirname "$M")")" "$KREL" > /dev/null 2>&1 && echo "depmod -n: ok" || echo "depmod -n: warnings/errors (see manual run)"
+# (the faithful depmod -e -E check against kernel + OOT Module.symvers lives in container-build.sh ootpackage; an OOT-only tree always
+# warns about kernel symbols, so no depmod here)
 exit $rc

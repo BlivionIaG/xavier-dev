@@ -16,7 +16,7 @@ pahole 1.25), container `--cpus 4 --memory 8g`, `-j6`. Everything under `~/xavie
 | KVER | profile | kernel patches | config check | kernel build | OOT (R36.5 + 15+3+2+11 patches) | blockers |
 |---|---|---|---|---|---|---|
 | **6.18.63** | boot | `series.boot` 10 patches, all apply (offsets only) | 379+ symbols landed | **built, E1-booted by Main** (§5) | n/a (no OOT in this profile) | first attempt failed late: `xusb.bin` missing because `fetch.sh` had not been re-run after the firmware step (fixed; resumed) |
-| **6.18.63** | gpu | `series.gpu` 15 patches, all apply | 398 symbols landed (hardening incl.) | built (§5) | **OOT patches (all 31) apply with zero fuzz.** Triage build on a `modules_prepare` tree: `nvgpu.ko`, `nvmap.ko`, `host1x.ko`, `host1x-nvhost.ko`, `host1x-fence.ko`, `nvhwpm.ko`, `mc-utils.ko`, `ivc_ext.ko`, ... compile **with zero errors, zero code changes** (modpost "undefined" warnings only because `Module.symvers` was absent). `nvidia.ko` (nvdisplay) stops only on 3 symbols (`del_timer_sync` x51, `hrtimer_init`, `sys_close`): these are conftest false negatives caused by the missing `Module.symvers` (`NV_IS_EXPORT_SYMBOL_PRESENT_*` reads it), not real drift. **Final OOT build against the full kernel build is pending.** | none known; needs full kernel tree |
+| **6.18.63** | gpu | `series.gpu` 15 patches, all apply | 452 symbols landed | built (§5) | **BUILT, 0 source changes**: 30 OOT patches apply; 96 OOT modules built (356 s, -j5 at 4 cpus, load <3); vermagic = `6.18.63-xavier1` for all; no unresolved symbols; `depmod -e -E` (kernel + OOT Module.symvers) clean: 0 messages (§5b) | one **build-flag** fix, no patch: kernel `MEDIA_SUPPORT=m` makes nvidia-oot build `host/{vi,isp,nvcsi}` whose providers the headless patch removed -> 8 modpost errors; fixed with `CONFIG_MEDIA_SUPPORT=` on the OOT make line (§8) |
 | **7.3.4** | boot | `series.boot` 10 patches apply after 2 rebases (see §8) | 379 symbols landed (after per-series fragment `hardening-kmalloc-7.3`) | built (§5) | n/a | none known |
 | **7.3.4** | gpu | `series.gpu` 14 patches apply (nixos-0001 defconfig patch dropped: hunk gone, redundant); DTB builds (128454 B) | config check passes | built (§5) | not yet attempted (needs kernel build for `Module.symvers`; error categories to be recorded here) | forward-port work packages unknown until OOT compile |
 
@@ -61,7 +61,36 @@ Image sizes/sha256 (raw `boot/Image-<KREL>` inside the boot tarballs): 6.18.63-b
 `check-config.log` NOTE common to all: `CONFIG_USB_XHCI_TEGRA` wanted `=m`, resolved `=y` (the built-in firmware variant needs it built in).
 **E1 result (Main, `docs/research/omarchy-port/14-e1-mainline-boot.md`): the 6.18.63 boot-profile Image booted on the board.**
 
-OOT_PLACEHOLDER
+### 5b. OOT modules for 6.18.63 gpu (OE4T R36.5 `3428d019`, 30 patches, 0 source changes)
+
+`KVER=6.18.63 PROFILE=gpu ./build.sh oot` then `ootpackage` (build-host, 2026-11-12). `oot-modules` 356 s. Raw evidence in `results/oot-6.18.63-gpu/` (`oot-modinfo.txt`, `oot-modules*.list`, `oot-depmod.txt`, `patches-oot.log`).
+
+| file | bytes | sha256 |
+|---|---|---|
+| `xavier-mainline-gpu-oot-modules-6.18.63-xavier1.tar.zst` (**compute set, 12 modules; the E3 package**) | 1690907 | `182c9efb9ff9e62a9ba7f48aa597534639b6c2f89596761c285e0eefa95d564a` |
+| `xavier-mainline-gpu-oot-modules-all-6.18.63-xavier1.tar.zst` (all 96 modules that built; reference, **not for the board**) | 3190532 | `26c37d9d5f61b69d9a7db88ee881de829a36164f32098818d174e145549a9472` |
+
+Compute set = dependency closure (by `modinfo -F depends`) of `nvgpu nvmap nvidia host1x host1x-fence host1x-nvhost nvhwpm governor_pod_scaling` (the last because `nvgpu` has `softdep pre: governor_pod_scaling`). It deliberately omits `tegra-drm`, `nvidia-drm`, `nvidia-modeset` (display = E3b/X4) and the camera/CAN/T234/vblk/IVC modules that would autoload by DT compatible. Files (stripped, signed with the build key, `modinfo -F signer` = "Xavier mainline module signing", all vermagic `6.18.63-xavier1 SMP preempt mod_unload aarch64`), installed under `lib/modules/6.18.63-xavier1/updates/`:
+
+| module | bytes | depends (OOT) | autoload alias (of:) |
+|---|---|---|---|
+| `nvgpu.ko` | 4895020 | host1x, nvmap, mc-utils (+ softdep `governor_pod_scaling`) | `nvidia,gv11b`, `nvidia,ga10b`, `nvidia,tegra210-gm20b` |
+| `nvidia.ko` (nvdisplay, NVRM-only on T194) | 2442396 | tsecriscv, mc-utils, host1x-nvhost, tegra-dce | `nvidia,tegra194-nvrm`, PCI vendor 10de VGA/3D/other classes, `char-major-195-*` |
+| `nvmap.ko` | 411244 | nvsciipc | `nvidia,carveouts-t19x`, `-t18x`, ... |
+| `host1x.ko` | 342804 | - | `nvidia,tegra20/30/114/124/210/186/194-host1x` |
+| `nvhwpm.ko` | 217108 | - | - |
+| `tegra-dce.ko` | 184156 | - | - |
+| `tsecriscv.ko` | 55388 | - | - |
+| `host1x-nvhost.ko` | 47452 | host1x | - |
+| `nvsciipc.ko` | 32860 | - | - |
+| `host1x-fence.ko` | 20044 | host1x | - |
+| `mc-utils.ko` | 16788 | - | - |
+| `governor_pod_scaling.ko` | (in set) | - | - |
+
+Module-set facts: no module-name collision with the 6.18.63 **gpu** kernel's own modules; against the **boot**-profile kernel `host1x` and `tegra-drm` collide (it has mainline host1x/tegra-drm as modules). `modules.dep` is not shipped: run `depmod -a 6.18.63-xavier1` on the board after extracting both tarballs.
+
+**Vermagic/ABI compatibility OOT-vs-kernel (answer for E3):** the OOT modules are built against, and **only load on, the `gpu`-profile kernel** `6.18.63-xavier1` (`xavier-mainline-gpu-boot-...`, Image sha256 `7b368a42...e04c`). Check method: `depmod -b <merged tree> -e -E <kernel Module.symvers + the four OOT Module.symvers>` (the kernel's own load-time CRC/unknown-symbol test): **gpu kernel: 0 messages (all CRCs and symbols resolve)**. **boot kernel (the E1/E2 image, Image `1f1a257d...`): `nvmap.ko` and `tsecriscv.ko` "need unknown symbol `arch_invalidate_pmem`"** (`results/oot-6.18.63-gpu/abi-oot-modules-vs-boot-profile-kernel.txt`; the gpu profile sets `ARM64_PMEM`/`ARCH_HAS_PMEM_API`, boot does not), and mainline `host1x`/`tegra-drm` are there too. The vermagic strings are identical (same version, `SMP preempt mod_unload`), but `MODULE_SIG_FORCE`, symbol CRCs and these symbols are not: **E3 needs the gpu-profile Image + gpu modules tarball; the E1/E2 boot-profile kernel cannot carry the OOT modules.** All boot/gpu differences: `fragments/30-gpu-oot.config`, `31-oot-owns-host1x.config` vs `32-mainline-display.config`, `50-no-dgpu.config` (gpu profile: no amdgpu/radeon/nouveau), `series.gpu` (DT nodes for nvmap carveouts / nvgpu / NVRM + the `TEGRA_HOST1X_CONTEXT_BUS` Kconfig patch).
+
 
 ## 6. UAPI comparison for the userland-compatibility question (R35.6.5 vs R36.5 vs R39.2.1)
 
@@ -78,7 +107,7 @@ Sources located and cloned (shallow) on build-host `src/ref/`: nvgpu `gitlab.com
 
 * **Linux 7.3.4:** `cybrix-0009` (EMC ICC floor) rebased: ICC callback renamed `tegra186_emc_icc_set_bw()`, include context moved (`patches/linux/7.3/cybrix-0009-...`). `nixos-0004` (stmmac TX defaults): `include/linux/stmmac.h` hunk context (`u8 host_dma_width` etc.). `nixos-0001` (arm64 defconfig) dropped: hunk gone and redundant. Other stmmac patches (`cybrix-0011`, `nixos-0004/0006`) apply with offsets up to +429 lines in `stmmac_main.c` (heavy refactor in 7.x): **semantic review and a compile on real hardware paths still required**.
 * **Linux 6.18.63:** all patches apply unchanged (offsets <= 25 lines).
-* **OOT on 6.18.63:** no source changes needed for nvgpu/nvmap/host1x/nvhost/hwpm (zero compile errors); nvdisplay needs the real `Module.symvers` (not a source fix). No OOT drift patches exist yet (`patches/oot/6.18`, `patches/oot/7.3` are empty).
+* **OOT on 6.18.63:** no source change for any of the 96 modules (nvgpu/nvmap/host1x/nvhost/hwpm/nvidia/...). One build-flag fix: the kernel has `MEDIA_SUPPORT=m` (arm64 defconfig), `nvidia-oot/drivers/video/tegra/Makefile` then builds `host/{nvcsi,vi,isp}` whose providers (`drivers/media/platform/tegra`) the headless patch `nixos-oot-0002` removes, so modpost fails with 8 undefined symbols (`csi5_fops`, `tegra_csi_media_controller_*`, `isp_channel_drv_*`). Fix: pass `CONFIG_MEDIA_SUPPORT=` (empty) on the OOT make command line (`container-build.sh oot_make`); jetson-nixos gets the same effect by having `MEDIA_SUPPORT` off in its kernel. On a `modules_prepare`-only tree the nvdisplay conftest reports false negatives (see above); the real build passes.
 * **Recipe fixes found while building:** `fetch.sh` must run before the first build (firmware); never `rm -rf` the tool dir under a running chain; OOT conftest false negatives on trees without `Module.symvers`.
 
 ## 9. E2 variant (prepared 2026-11-11, nothing booted; report `docs/research/omarchy-port/15-e2-prep.md`)

@@ -138,29 +138,58 @@ oot_prep() {
 }
 
 oot_make() {
+  # CONFIG_MEDIA_SUPPORT= (empty on the command line): the kernel has MEDIA_SUPPORT=m, so nvidia-oot would build host/{vi,isp,nvcsi}
+  # whose providers (drivers/media/platform/tegra) the headless patch removes -> unresolved camera symbols in modpost.
   # OOT_MAKE_EXTRA: extra make words for triage on a modules_prepare-only tree, e.g.
   #   OOT_MAKE_EXTRA="-k IGNORE_MISSING_MODULE_SYMVERS=1 KBUILD_MODPOST_WARN=1"
   # shellcheck disable=SC2086
   make -C "$O" "$@" ${OOT_MAKE_EXTRA:-} ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
     KERNEL_PATH="$B" KERNEL_HEADERS="$B" KERNEL_OUTPUT="$B" KERNEL_SRC="$S" KBUILD_OUTPUT="$B" \
-    CONFIG_TEGRA_HOST1X=y CONFIG_TEGRA_OOT_MODULE=m NV_OOT_BPMP_SKIP_BUILD=y NV_OOT_HEADLESS=y \
+    CONFIG_TEGRA_HOST1X=y CONFIG_TEGRA_OOT_MODULE=m NV_OOT_BPMP_SKIP_BUILD=y NV_OOT_HEADLESS=y CONFIG_MEDIA_SUPPORT= \
     IGNORE_PREEMPT_RT_PRESENCE=1 IGNORE_CC_MISMATCH=1 \
     CC="${CROSS_COMPILE}gcc -std=gnu17" CXX="${CROSS_COMPILE}g++" HOSTCC=gcc LD="${CROSS_COMPILE}ld.bfd"
 }
 
 oot() {
-  oot_prep
+  # OOT_REUSE=1: keep the existing patched OOT tree and only re-run make (incremental after a failed/partial build)
+  if [ "${OOT_REUSE:-0}" = 1 ] && [ -d "$O" ]; then echo "OOT_REUSE: reusing $O"; else oot_prep; fi
   # extra patches for this kernel series (API-drift fixes) were applied by oot_prep
   timed oot-modules oot_make modules -j"$JOBS" 2>&1 | tee "$OUT/oot-build.log"; return "${PIPESTATUS[0]}"
 }
 
+# dependency closure (OOT modules only) of the compute roots, by `modinfo -F depends`; prints the .ko paths
+oot_compute_set() {
+  local st=$1 ko n d seen=" " todo=(nvgpu nvmap nvidia host1x host1x-fence host1x-nvhost nvhwpm governor-pod-scaling); declare -A path
+  while IFS= read -r ko; do n=$(basename "$ko" .ko); path[${n//_/-}]=$ko; done < <(find "$st" -name '*.ko')
+  while [ ${#todo[@]} -gt 0 ]; do
+    n=${todo[0]}; todo=("${todo[@]:1}")
+    case "$seen" in *" $n "*) continue ;; esac
+    seen+="$n "; ko=${path[$n]:-}; [ -n "$ko" ] || continue
+    echo "$ko"
+    for d in $(modinfo -F depends "$ko" | tr , ' '); do todo+=("${d//_/-}"); done
+  done
+}
+
+# Two tarballs: "oot-modules" = compute set (E3: what CUDA needs; no tegra-drm/nvidia-drm/nvidia-modeset, no camera/CAN/T234 modules
+# that could autoload by DT compatible); "oot-modules-all" = everything that built (all OOT modules, for reference/E3b display).
 ootpackage() {
-  local st=/work/tree/oot-stage-$TAG; rm -rf "$st"; mkdir -p "$st"
+  local st=/work/tree/oot-stage-$TAG ct=/work/tree/oot-stage-compute-$TAG; rm -rf "$st" "$ct"; mkdir -p "$st" "$ct"
   oot_make modules_install -j"$JOBS" MODLIB="$st/lib/modules/$KREL" INSTALL_MOD_PATH="$st" INSTALL_MOD_STRIP=1 > "$OUT/oot-install.log" 2>&1
   find "$st" -name '*.ko' | sort > "$OUT/oot-modules.list"
-  tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" -C "$st" -cf - lib | zstd -19 -T0 -q -o "$OUT/xavier-mainline-$PROFILE-oot-modules-$KREL.tar.zst" -f
-  (cd "$OUT" && sha256sum xavier-mainline-"$PROFILE"-oot-modules-"$KREL".tar.zst > SHA256SUMS.oot)
+  local ko; while IFS= read -r ko; do install -D -m644 "$ko" "$ct/${ko#"$st"/}"; done < <(oot_compute_set "$st")
+  find "$ct" -name '*.ko' | sort > "$OUT/oot-modules-compute.list"
+  local tarflags=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP")
+  tar "${tarflags[@]}" -C "$ct" -cf - lib | zstd -19 -T0 -q -f -o "$OUT/xavier-mainline-$PROFILE-oot-modules-$KREL.tar.zst"
+  tar "${tarflags[@]}" -C "$st" -cf - lib | zstd -19 -T0 -q -f -o "$OUT/xavier-mainline-$PROFILE-oot-modules-all-$KREL.tar.zst"
+  (cd "$OUT" && sha256sum xavier-mainline-"$PROFILE"-oot-modules-*"$KREL".tar.zst > SHA256SUMS.oot)
   "$K/check-modules.sh" "$B" "$st/lib/modules/$KREL" "$KREL" | tee "$OUT/oot-modinfo.txt"
+  # ABI check the way the kernel does it at load time: merged kernel+OOT tree, depmod -e -E <all Module.symvers> (CRC + unknown symbols)
+  local m=/work/tree/abi-$TAG; rm -rf "$m"; mkdir -p "$m"
+  zstd -dc "$OUT/xavier-mainline-$PROFILE-modules-$KREL.tar.zst" | tar -C "$m" -xf -
+  zstd -dc "$OUT/xavier-mainline-$PROFILE-oot-modules-$KREL.tar.zst" | tar -C "$m" -xf -
+  cat "$B/Module.symvers" $(find "$O" -name Module.symvers) > "$m/all.symvers"
+  depmod -b "$m" -e -E "$m/all.symvers" "$KREL" > "$OUT/oot-depmod.txt" 2>&1 && echo "depmod -e -E (kernel + compute OOT set): rc=0, $(grep -c . "$OUT/oot-depmod.txt") messages" | tee -a "$OUT/oot-modinfo.txt"
+  rm -rf "$m"
 }
 
 case ${1:-all} in
