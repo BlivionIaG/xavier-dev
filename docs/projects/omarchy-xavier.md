@@ -1,6 +1,6 @@
 # Project: Omarchy (latest stable) on the Jetson AGX Xavier
 
-Status: active (charter written 2026-11-11). Decision records: ADR 0005 (approach), 0006 (USB boot), 0007 (ext4/UEFI).
+Status: active (charter written 2026-11-11; status refreshed 2026-11-11 after E1). Decision records: ADR 0005 (approach), 0006 (USB boot), 0007 (ext4/UEFI), 0008 (mainline 6.18 LTS + OOT nvgpu), 0009 (mainline boot ladder and method), 0010 (native open GPU stack).
 
 ## Objective (user, 2026-11-11)
 Port the latest stable Omarchy to the AGX Xavier (Tegra194, GV11B, sm_72). Run a **newer kernel that we build**
@@ -22,20 +22,20 @@ the NVIDIA 5.10 stock-kernel path is only the known-good fallback and comparison
 ## Tracks
 | Track | What | Owner dir / doc | State |
 |---|---|---|---|
-| A Boot + base | Arch Linux ARM + L4T userland + CUDA 12.2 packages, boots on stock 5.10 | `xavier_os/packages/{l4t,cuda}`, `xavier_os/scripts`, report 06/07 | **done (Phase C passed)** |
-| B Mainline kernel | newest stable kernel, config, DTB, boot via L4TLauncher + extlinux `FDT` | `xavier_os/kernel-mainline/` | building |
-| C GPU port | forward-port NVIDIA nvgpu/nvmap/nvhost OOT modules (R35.6.5 sources) to the new kernel; keep `libcuda`/compat userland | `xavier_os/kernel-mainline/patches/oot/` | building |
-| D Omarchy | omarchy-lite done; full desktop edition (Hyprland, llvmpipe) | `xavier_os/packages/omarchy*`, report 10 | researching |
-| E Storage/boot layout | permanent rootfs on NVMe (btrfs `ARCH`), boot files on APP, kernel update hooks | report 08 | designed |
+| A Boot + base | Arch Linux ARM + L4T userland + CUDA 12.2 packages, boots on stock 5.10 | `xavier_os/packages/{l4t,cuda}`, `xavier_os/scripts`, report 06/07 | **done (Phase C passed)**; Gate C remainder (x10 loop, rollback drill, DEFAULT flip) open |
+| B Mainline kernel | newest stable kernel, config, DTB, boot via L4TLauncher + extlinux `FDT` | `xavier_os/kernel-mainline/` | **E1 passed 2026-11-11** (`6.18.63-xavier1`, `boot` profile, no initrd, report 14, ADR 0009); `gpu` profile (OOT) final build and E2+ pending; open items: MAC, EMC pin, E1b |
+| C GPU port | out-of-tree `nvgpu`/`nvmap`/`host1x` from OE4T R36.5 (`wip-r36.5-6.18`) on 6.18 + R36 userland; R35 forward-port and the R35-userland shim rejected (ADR 0008, reports 09 section 3.4 and 13) | `xavier_os/kernel-mainline/patches/oot/` | building (patches apply, triage compile clean per `MANIFEST.md`); nothing GPU-related has run on the board yet |
+| D Omarchy | omarchy-lite done; full desktop edition (Hyprland, llvmpipe) | `xavier_os/packages/omarchy*`, report 10 | package and patches built off-board (report 10); not installed or booted on the board |
+| E Storage/boot layout | permanent rootfs on NVMe (btrfs `ARCH`), boot files on APP, kernel update hooks | report 08 | designed; not started (D4/APP shrink vs in-place replace undecided, direction update 3) |
 | F Release | repo signing, reproducible image, docs, upstream PRs (Omarchy platform, kernel patches) | - | later |
 
 ## Gates and ladder for the mainline kernel (stop at the first failure, fall back to the stock-kernel Arch entry)
-1. L1 boots to an Arch shell from USB, serial only, no GPU module.
-2. L2 + display KMS (tegra-drm) and ethernet/NVMe.
-3. L3 + out-of-tree `nvgpu`/`nvmap` loaded.
-4. L4 `deviceQuery` on CUDA 12.2 (compat) works.
-5. L5 `llama-bench` parity.
-6. L6 Omarchy desktop (software rendering) + remote session.
+1. L1 boots to an Arch shell from USB, serial only, no GPU module. **PASSED 2026-11-11** (`6.18.63-xavier1`, label `arch-mainline-L1`, report 14).
+2. L2 + display KMS (tegra-drm) and ethernet/NVMe. Ethernet 1 Gbps and NVMe Gen3 x4 already seen on L1; **display KMS: next (E2), needs approval**; MAC fix first.
+3. L3 + out-of-tree `nvgpu`/`nvmap` loaded. Not started.
+4. L4 `deviceQuery` on CUDA 12.2 (compat) works. Not started.
+5. L5 `llama-bench` parity. Not started (EMC pin and matched clocks required).
+6. L6 Omarchy desktop (software rendering) + remote session. Not started.
 Each rung gets its own extlinux label (`arch-mainline-L<n>`), Ubuntu stays `DEFAULT`, serial capture on, cold power-cycle between failed attempts (ADR 0003, 0006).
 
 ## Constraints (from AGENTS.md)
@@ -54,7 +54,7 @@ Goal is to be up to date with fewer vulnerabilities." So the project has two lay
 | CUDA userland (`libcuda`, `ptxas` closed) | M0 keep the closed L4T/CUDA 12.2 userland behind compat and sandbox it; M2/M3 research an open replacement (Mesa NVK/NAK Vulkan + Rusticl OpenCL; nouveau/nvkmd GV11B support). An open CUDA-API layer for NVIDIA GPUs does not exist and is research-scale (report 11) |
 
 Security goal (S7): fewer vulnerabilities than the stock stack: monthly kernel stable bumps, hardened kernel fragment,
-sandboxed GPU device nodes, signed repo, CVE tracking (report 12). Reports in flight: 09 mainline, 10 desktop, 11 open GPU stack, 12 security posture.
+sandboxed GPU device nodes, signed repo, CVE tracking (report 12). Reports (`docs/research/omarchy-port/`): 09 mainline track, 10 full Omarchy desktop, 11 open GPU stack, 12 security posture, 13 board probe X1 (R35 ioctl surface, shim NO-GO, security baseline), 14 E1 mainline boot (PASS), 15 E2 preparation (in progress).
 
 ## Direction update 2 (user, 2026-11-11): "We can port everything and make it natively support"
 The end state is native, open, upstream-quality support for the Xavier: mainline kernel, open GPU driver, open userland, no
@@ -70,6 +70,8 @@ dependence on closed NVIDIA libraries. The closed-userland path (M0) stays only 
 | M5 | Upstream: kernel patches (nouveau, tegra194 DTS fixes), Mesa MRs, Omarchy platform PRs | maintained by us |
 
 Workstreams started: `xavier_os/gpu-open/nouveau-gv11b/` (M3) and `xavier_os/gpu-open/nvk-nvgpu/` (M2).
+
+Status 2026-11-11: M0 in progress (E1 passed; E2-E5 open); M1 designed (report 12, `40-hardening.config` in the kernel fragments, nothing deployed on the board); M2 series 1 compiled and mock-tested, nothing run on hardware (`xavier_os/gpu-open/nvk-nvgpu/STATUS.md`); M3 W1 patches compile on 6.18.63 and 7.3.4, nothing run on hardware (`xavier_os/gpu-open/nouveau-gv11b/STATUS.md`); M4, M5 not started. Effort: M2 110-140 pd, M3 130-260 pd, M4 65-140 pd (ADR 0010).
 
 ## Direction update 3 (user, 2026-11-11): "Ubuntu 20.04 is too old for me too"
 Ubuntu 20.04 (EOL standard support May 2025, ESM only) is not a target OS for the user. It is retired as the daily system and kept
