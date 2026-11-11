@@ -13,7 +13,14 @@ pahole 1.25), container `--cpus 4 --memory 8g`, `-j6`. Everything under `~/xavie
 
 ## 2. Per-version results (patches, OOT, blockers) — see §5 for timings/hashes
 
-RESULTS_TABLE_PLACEHOLDER
+| KVER | profile | kernel patches | config check | kernel build | OOT (R36.5 + 15+3+2+11 patches) | blockers |
+|---|---|---|---|---|---|---|
+| **6.18.63** | boot | `series.boot` 10 patches, all apply (offsets only) | 379+ symbols landed | **running at hand-off** (see §5) | n/a (no OOT in this profile) | first attempt failed late: `xusb.bin` missing because `fetch.sh` had not been re-run after the firmware step (fixed; resumed) |
+| **6.18.63** | gpu | `series.gpu` 15 patches, all apply | 398 symbols landed (hardening incl.) | queued after boot | **OOT patches (all 31) apply with zero fuzz.** Triage build on a `modules_prepare` tree: `nvgpu.ko`, `nvmap.ko`, `host1x.ko`, `host1x-nvhost.ko`, `host1x-fence.ko`, `nvhwpm.ko`, `mc-utils.ko`, `ivc_ext.ko`, ... compile **with zero errors, zero code changes** (modpost "undefined" warnings only because `Module.symvers` was absent). `nvidia.ko` (nvdisplay) stops only on 3 symbols (`del_timer_sync` x51, `hrtimer_init`, `sys_close`): these are conftest false negatives caused by the missing `Module.symvers` (`NV_IS_EXPORT_SYMBOL_PRESENT_*` reads it), not real drift. **Final OOT build against the full kernel build is pending.** | none known; needs full kernel tree |
+| **7.3.4** | boot | `series.boot` 10 patches apply after 2 rebases (see §8) | 379 symbols landed (after per-series fragment `hardening-kmalloc-7.3`) | queued (4th) | n/a | none known |
+| **7.3.4** | gpu | `series.gpu` 14 patches apply (nixos-0001 defconfig patch dropped: hunk gone, redundant); DTB builds (128454 B) | config check passes | queued (3rd) | not yet attempted (needs kernel build for `Module.symvers`; error categories to be recorded here) | forward-port work packages unknown until OOT compile |
+
+R35.6.5 `public_sources` OOT route: **not attempted by design** (research 09/11: 5.10-only nvhost).
 
 ## 3. Out-of-tree sources pinned
 
@@ -25,20 +32,28 @@ Module-signing cert fingerprint (public; key stays on build-host `~/xavier-build
 
 ## 4. Hardening symbols (check-config.sh output per build)
 
-HARDENING_PLACEHOLDER
+`check-config.sh` verified every symbol of `fragments/40-hardening.config` (init_on_alloc, INIT_STACK_ALL_ZERO, ZERO_CALL_USED_REGS, KSTACK offset, LIST_HARDENED, SLAB_FREELIST_*/SLAB_BUCKETS, HARDENED_USERCOPY, FORTIFY, STACKPROTECTOR_STRONG, VMAP_STACK, RWX, KASLR, SW_TTBR0_PAN, BHB mitigation, DEBUG_WX, KFENCE, RANDSTRUCT_NONE, BPF_UNPRIV_DEFAULT_OFF, BPF_JIT_ALWAYS_ON, DMESG_RESTRICT, YAMA, LANDLOCK, LOCKDOWN_LSM, no KCORE/KEXEC, MODULE_SIG+SHA512, AF_ALG types =m, no NF_TABLES_BRIDGE/SCTP/TIPC/RDS/L2TP/ATM/AX25) as landed on **6.18.63 gpu (398 symbols) and boot (429 incl. tegra-only), 7.3.4 boot (379)**; 6.18 uses `RANDOM_KMALLOC_CACHES`, 7.3 `KMALLOC_PARTITION_CACHES`+`_RANDOM` (symbol renamed: found by the check). Deviations from report 12: `CRYPTO_USER_API_*` are `=m`, bridge nft off (as requested); MODULE_SIG_FORCE=y per build (`97-modsig.config`, `MODULE_SIG_FORCE=0` to disable); `IO_STRICT_DEVMEM` unset, `DEVMEM=y` kept for `nvbootctrl` [INFERENCE: from `strings`, research 03 s5, not traced on mainline]. Raw logs: `out/<KVER>-<profile>/check-config.log`.
 
 ## 5. Artifacts (sha256), timings, disk
 
-ARTIFACTS_PLACEHOLDER
+**At hand-off no kernel artifact existed yet**: the first full 6.18.63 boot build (4 cpus, host load 7-12 from other containers, ~1.7 h for the part compiled before the firmware error) was resumed and still running. The chain on build-host runs unattended from `~/xavier-build/mainline/tool-run` in this order: 6.18.63 boot -> 6.18.63 gpu -> 7.3.4 gpu -> 7.3.4 boot (each `./build.sh all`, logs `~/xavier-build/mainline/build-<KVER>-<profile>.log`). When done the artifacts are in `~/xavier-build/mainline/out/<KVER>-<profile>/`:
+`xavier-mainline-<profile>-boot-<KREL>.tar.zst` (Image-<KREL>, padded + unpadded p2972 DTB, System.map, config), `xavier-mainline-<profile>-modules-<KREL>.tar.zst`, `SHA256SUMS.kernel`, `timings.txt`, `dtb-padding.txt`, `disk-usage.txt`. Then run `KVER=6.18.63 PROFILE=gpu ./build.sh oot && ./build.sh ootpackage` (the OOT step needs the finished kernel build tree: `Module.symvers`). Record the sha256s here.
+Disk used so far: `tree/` 11 GB (4 source trees + 3 build trees), `src/` 835 MB, config-only runs ~15 s each. Compile time: the 6.18 boot kernel is ~4400 CC lines (tegra-only config; -j6 at 4 cpus under load): budget 2-3 h per profile on build-host; `TRIM_DGPU=1` (default for gpu) drops amdgpu/radeon/nouveau. `modules_prepare` 22 s; OOT triage compile ~25 min at -j4.
 
 ## 6. UAPI comparison for the userland-compatibility question (R35.6.5 vs R36.5 vs R39.2.1)
 
-UAPI_PLACEHOLDER
+Tool: `tools/uapi-diff.py` (compiles a probe against each tree's headers, compares encoded ioctl numbers = direction/magic/nr/**argument size**, plus struct body text). Raw output: `results/uapi-diff-*.txt`.
+* **nvgpu ioctls:** R35.6.5 156, R36.5 168, R39.2.1 184. R35 -> R36.5: 0 removed, 12 added, **3 changed encoding**: `NVGPU_GPU_IOCTL_OPEN_TSG` arg 8 -> 24, `NVGPU_IOCTL_CHANNEL_SETUP_BIND` 80 -> 104, `NVGPU_PROFILER_IOCTL_FREE_PMA_STREAM` 0 -> 12. R39.2.1 vs R35: 28 added, 4 changed (the same 3 + `CHANNEL_ALLOC_GPFIFO_EX` same size, text change); 12 argument structs differ textually.
+* **nvmap/nvhost ioctls (76 / 78 / 76):** R35 -> R36.5: 2 added, **5 changed encoding**: `NVMAP_IOC_ALLOC` 16 -> 20 (appended `s32 numa_nid`), `GET_SCIIPCID`/`HANDLE_FROM_SCIIPCID` 24 -> 32, `PARAMETERS` 64 -> 72, `QUERY_HEAP_PARAMS` 40 -> 48. R39.2.1: `NVMAP_IOC_ALLOC` 32 (+`u64 va`), and **removes** `NVMAP_IOC_CACHE_LIST`, `GET_HEAP_SIZE`, `SET_TAG_LABEL`.
+* **Consequence:** an R35 userland (`libnvrm_mem`, `libnvrm_gpu`, libcuda 11.4/12.2-compat) sends the old cmd numbers; both R36.5 and R39.2.1 nvmap/nvgpu dispatch on the full cmd (`switch (cmd)` in `nvmap_dev.c`) so those calls fail with `-ENOTTY`. Layout changes are append-only, so a kernel-side compat shim (accept the legacy cmd, zero-fill the new tail) for the 5 nvmap + 3 nvgpu ioctls is a small, bounded work package; alternatively use R36 userland (what jetson-nixos/Cybrix do). R39.2.1 additionally drops 3 nvmap ioctls R35 may use [INFERENCE: not checked against libcuda's actual call set].
 
 ## 7. R39.2.1 nvgpu trial rebase (time-boxed)
 
-R39_PLACEHOLDER
+Sources located and cloned (shallow) on build-host `src/ref/`: nvgpu `gitlab.com/nvidia/nv-tegra/tegra/kernel-src/linux-nvgpu` `l4t/l4t-r39.2.1` @ `fc23d33512d3bf1361b201e31406c47762102429`; nvidia-oot `gitlab.com/nvidia/nv-tegra/linux-nv-oot` `l4t/l4t-r39.2.1` @ `e71bacb7c611f880c5f341263967f13de54de3a9`; R36.5 nvgpu `OE4T/linux-nvgpu` `l4t/l4t-r36.5` @ `a4145c7b`. R39.2.1 nvgpu still has `hal_gv11b*` and `CONFIG_NVGPU_SUPPORT_GV11B := y` (GM20B/GP10B HALs are gone, GV11B/GA10B/GA100/GB10B/GB20C present). Delta vs the R36.5 nvgpu gitlink: **2324 files / ~551k changed lines** (new `nvsched/`, multimedia, VM sched ioctls). **The build trial itself was not run** (it needs a finished 6.18 kernel build tree for `Module.symvers` and the R39 nvidia-oot + hwpm + nvsched swapped into the superproject layout); no drift counts to report. Next step: after `6.18.63 gpu` finishes, copy `src/nvidia-kernel-oot` replacing `nvgpu/`+`nvidia-oot/` with the R39.2.1 trees and run `make nvidia-oot nvgpu` with the same make args as `oot_make` (skip nvdisplay).
 
 ## 8. Drift log (fixes written by us)
 
-DRIFT_PLACEHOLDER
+* **Linux 7.3.4:** `cybrix-0009` (EMC ICC floor) rebased: ICC callback renamed `tegra186_emc_icc_set_bw()`, include context moved (`patches/linux/7.3/cybrix-0009-...`). `nixos-0004` (stmmac TX defaults): `include/linux/stmmac.h` hunk context (`u8 host_dma_width` etc.). `nixos-0001` (arm64 defconfig) dropped: hunk gone and redundant. Other stmmac patches (`cybrix-0011`, `nixos-0004/0006`) apply with offsets up to +429 lines in `stmmac_main.c` (heavy refactor in 7.x): **semantic review and a compile on real hardware paths still required**.
+* **Linux 6.18.63:** all patches apply unchanged (offsets <= 25 lines).
+* **OOT on 6.18.63:** no source changes needed for nvgpu/nvmap/host1x/nvhost/hwpm (zero compile errors); nvdisplay needs the real `Module.symvers` (not a source fix). No OOT drift patches exist yet (`patches/oot/6.18`, `patches/oot/7.3` are empty).
+* **Recipe fixes found while building:** `fetch.sh` must run before the first build (firmware); never `rm -rf` the tool dir under a running chain; OOT conftest false negatives on trees without `Module.symvers`.

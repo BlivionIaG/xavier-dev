@@ -91,6 +91,10 @@ free capacity is rejected by the EFI stub (hence the padding). The NIC MAC is pa
 
 ## Reproducibility / pitfalls
 
+* **Build-time levers:** `TEGRA_ONLY=1` (default) switches off the other arm64 SoC platforms (~35% fewer objects); `TRIM_DGPU=1` (default for `gpu`) drops amdgpu/radeon/nouveau; `CONFIG_ONLY=1`, `./build.sh dtb|prepare` for fast checks. Expect 2-3 h per profile on build-host at 4 cpus.
+* **Run long builds from a frozen copy** (`cp -a tool tool-run`); never re-sync the tool dir while a chain runs. Run `fetch.sh` before the first build.
+* **The OOT step needs a finished kernel build** (`Module.symvers`): on a `modules_prepare`-only tree NVIDIA's conftest reports exported symbols as missing and nvdisplay fails on `del_timer_sync`/`hrtimer_init`/`sys_close` (false negatives).
+
 * Pin everything in `versions.env`; the OOT git checkout uses the superproject gitlinks only. `KBUILD_BUILD_TIMESTAMP` derives from the tarball mtime.
 * `gcc 13` is the cross compiler; do not use the Bootlin gcc 9.3 from `../kernel/` (5.10 only).
 * NVIDIA's OOT conftest only detects the kernel API if `KERNEL_SRC`/`KBUILD_OUTPUT` point at the *source* and *build* dirs (otherwise it silently picks
