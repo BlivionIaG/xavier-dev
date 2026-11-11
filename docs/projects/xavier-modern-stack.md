@@ -1,6 +1,9 @@
 # Project: Xavier Modern Stack Upgrade
 
 **Status:** Phase 1 in progress
+> **Errata (2026-11-11):** the "nvidia.ko hardcodes CUDA 11.4 / NVIDIA downgraded the driver" root cause below is
+> unsupported. Test `cuda-compat-12-2` on the current r35.6.5 before re-flashing; the CUDA ceiling is 12.2 (safe) /
+> 12.4 (hack). The 1Cat-vLLM port is not recommended over llama.cpp. See `docs/research/cuda-ceiling-and-volta-port.md`.
 **Started:** 2026-08-05
 **Target:** Run modern LLM inference frameworks (1Cat-vLLM, vLLM, SGLang) natively on Jetson AGX Xavier
 **Hardware ceiling:** sm_72 (Volta), 32 GB unified LPDDR4, L4T 35.6.5

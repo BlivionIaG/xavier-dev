@@ -2,6 +2,11 @@
 
 - **Status:** Accepted
 - **Date:** 2026-08-05
+- **Errata (2026-11-11):** the claims below that r35.6.5's `nvidia.ko` "hardcodes" CUDA 11.4 and that NVIDIA
+  "downgraded" the driver have no source; Xavier has `nvgpu`, and the 11040 reading is the BSP `libcuda` being loaded
+  instead of `cuda-compat`. Phase 1 (re-flash to r35.6.1) is probably unnecessary; test `cuda-compat-12-2` on r35.6.5
+  first. NVIDIA's documented ceiling for JetPack 5 is 12.2. OE4T does cover AGX Xavier (R35.x, CUDA 11.4 stack).
+  See `docs/research/cuda-ceiling-and-volta-port.md`.
 - **Deciders:** user (hardware owner), Sisyphus (agent)
 
 ## Context

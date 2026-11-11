@@ -101,6 +101,10 @@ post-resize snapshot.
 
 ### 0.1 Modern Stack Upgrade Project (in progress)
 
+> **2026-11-11 research update:** the Phase 1 root cause below is unsupported and the `xavier_lite` kernels/AWQ loader
+> are not usable with real checkpoints (HAS_KERNELS is always False; loader layout differs from real AWQ). Ceiling:
+> CUDA 12.2 via `cuda-compat` (safe), 12.4 in a 22.04 container (hack). Recommended path: llama.cpp first. Read
+> `docs/research/cuda-ceiling-and-volta-port.md` before any CUDA/1Cat work.
 Three-phase plan to upgrade Xavier to modern CUDA/PyTorch for 1Cat-vLLM
 inference. See `docs/projects/xavier-modern-stack.md` for full roadmap
 and `docs/decisions/0002-xavier-modern-stack-upgrade.md` for the ADR.
