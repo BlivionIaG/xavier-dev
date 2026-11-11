@@ -2,7 +2,7 @@
 
 Author: E1Boot. Rung E1 of `09-mainline-track.md` section 9 / `docs/projects/omarchy-xavier.md` gate L1: mainline kernel, Arch rootfs on the USB key, serial only, **no GPU driver**.
 User approval (2026-11-11, via Main): **one** boot attempt of kernel 6.18.63-xavier1, boot only; Ubuntu stays `DEFAULT`; if it fails: roll back, report, no retry without Main.
-`[INFERENCE]` = not observed on the board. **Status of this file: sections 1-6 are the preparation (written off-board, nothing on the board touched yet); section 7 (results) is filled in after the run.**
+`[INFERENCE]` = not observed on the board. **Status: sections 1-6 are the preparation (written off-board, before the run; their predictions are kept as written, section 7.3 corrects the `nv-update-verifier` one); section 7 holds the results of the run (PASS).**
 
 ## 1. Artifacts
 
@@ -160,4 +160,95 @@ Abort criteria (stop, restore Ubuntu, report; **no second boot attempt**): any h
 
 ## 7. Results
 
-Run pending (waiting for Main's GO). This section is filled in after the run: what was done, serial excerpts, pass/fail per item, retry-counter behaviour, issues, E2 plan.
+**Outcome: PASS.** Mainline 6.18.63-xavier1 booted from the USB key to a serial login and a working ssh session on the first and only attempt; nothing hung; the board was returned to Ubuntu (default) with slot A `00000000` and unchanged `/boot/Image`/`/boot/initrd`. Evidence: `docs/research/state-snapshots/pre-e1-20261111.txt`, `post-e1-20261111.txt` (Arch-side `e1_collect.sh` dump + Ubuntu-side state after rollback); the full serial capture is on build-host `~/xavier-build/serial/e1-mainline-20261111T221607Z.log` (not committed; the full `dmesg`/`journalctl -b` were kept on the Mac under `/tmp`, not committed). Times are UTC.
+
+### 7.1 What was done (as in section 5; deviations noted)
+
+1. Preflight: both tarball sha256 OK on build-host; board Ubuntu 5.10.216-tegra, `running`, slot A `00000000`, `MODE_15W_DESKTOP`, `/boot/Image` `29ba7487...`, `/boot/initrd` `b9001f2e...`, `dumpe2fs` of APP without `metadata_csum_seed`; pre-snapshot with probe.sh + extras + a read-only `dd` of `mmcblk0p39` (variable store listing).
+2. `stage_mainline_e1.sh stage` (22:15, 48 s): sha256 OK x2; key mounted rw, 932 module files, every `modules.dep` path present, `/lib -> usr/lib` intact, key unmounted, `e2fsck -fn` exit 0 (only the hint "Inode 655401 extent tree could be narrower"); APP files `/boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1` (`1f1a257d...`) and `tegra194-p2972-0000.dtb` (`cb9ffc1d...`) read back identical.
+3. `apply_extlinux_label.sh add --target mainline-l1` (dry-run first, diff = the block only; backup `extlinux.conf.xavier-prev-20261111T221605Z`). Menu digits `0 primary [DEFAULT]`, `1 arch-usb`, `2 arch-mainline-L1`.
+4. New serial log (old reader stopped), one-shot watcher `pick 2`, `sudo reboot` (warm, from healthy Ubuntu, 22:16:07). The watcher sent `2` at 22:16:47 (40 s after the reboot command, immediately after the menu line). No cold power-cycle was needed at any point.
+5. Login prompt about 45 s after the key (`systemd-analyze`: 13.4 s kernel + 27.0 s userspace). Over ssh the IP was **192.0.2.74**, not `.145` (random MAC, section 7.3): found via serial login (`ip -br a`; password only read from build-host's file by a script, never printed). ssh host key `<SSH_HOSTKEY_FP_2>` matched. `e1_collect.sh` ran read-only; then `nvbootctrl verify` by hand once.
+6. Rollback: serial session `exit`, `systemctl reboot` from Arch (warm), no key pressed; default Ubuntu came up (22:21). `arch-mainline-L1` and its files kept, `DEFAULT primary` unchanged.
+
+### 7.2 Serial excerpts (trimmed; the capture continues a UEFI boot log before these lines)
+
+```
+L4TLauncher: Attempting Direct Boot
+L4T boot options
+0: primary kernel
+1: Arch Linux ARM (USB key, stock kernel)
+2: Arch Linux ARM (USB key, mainline 6.18.63-xavier1, E1)
+Press 0-2 to boot selection within 3.0 seconds.
+Press any other key to boot default (Option: 0)
+[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x4e0f0040]
+[    0.000000] Linux version 6.18.63-xavier1 (xavier@build-host) (aarch64-linux-gnu-gcc ... 13.3.0 ...) #1 SMP PREEMPT Wed Nov 11 16:16:31 UTC 2026
+[    0.000000] Machine model: NVIDIA Jetson AGX Xavier Developer Kit
+[    0.013884] EFI runtime services will be disabled.
+[    1.094456] printk: legacy console [ttyTCU0] enabled
+[    8.015232] dwc-eth-dwmac 2490000.ethernet: device MAC address 7a:24:53:88:95:e6
+[   10.466787] tegra-xusb 3610000.usb: Firmware timestamp: 2024-04-10 14:55:13 UTC
+[   11.214603] usb 2-4: new SuperSpeed USB device number 2 using tegra-xusb
+[   12.442432]  sda: sda1
+[   12.830425] EXT4-fs (sda1): mounted filesystem 6c2351f5-... r/w with ordered data mode.
+[   12.831783] VFS: Mounted root (ext4 filesystem) on device 8:1.
+[   13.018582] Run /sbin/init as init process
+[   15.654820] systemd[1]: systemd 262.1-1-arch running in system mode ...
+[   39.261693] dwc-eth-dwmac 2490000.ethernet eth0: Link is Up - 1Gbps/Full - flow control off
+[FAILED] Failed to start NVIDIA nvpmodel (apply the default power mode from /etc/nvpmodel.conf).
+[  OK  ] Finished Mark this boot as good (n...e UEFI RootfsStatus retry counter).
+Arch Linux ARM 6.18.63-xavier1 (ttyTCU0)
+xavier-board login:
+```
+
+No `Failed to open` / `Attempting Kernel Boot` line followed the menu: L4TLauncher loaded `LINUX`, the padded `FDT` and booted without an initrd. The FDT was used (`Machine model` and `compatible = nvidia,p2972-0000 nvidia,tegra194` come from the mainline DTB); `/proc/device-tree/chosen` also carries UEFI's `nvidia,ether-mac`, `nvidia,sku`, `linux,uefi-*`.
+
+### 7.3 Pass/fail per item (answers asked by Main)
+
+| Item | Result |
+|---|---|
+| Boots to serial login (ttyTCU0) | **PASS**: `Arch Linux ARM 6.18.63-xavier1 (ttyTCU0)` login prompt; console takeover at 1.09 s; systemd 262.1 on 6.18 (no old-kernel warning), `tainted` = 0, no `BUG`/`Oops`/`Call trace` (the "3" in the snapshot's case-insensitive grep are false positives; a case-sensitive grep finds nothing). `systemctl is-system-running` = `degraded`, one failed unit: `nvpmodel.service` (no nvpmodel interface on mainline, 09 section 2.2; expected) |
+| No initrd | **PASS**: xHCI firmware loaded from the built-in blob (`tegra-xusb: Firmware timestamp 2024-04-10`), key enumerated, root mounted by `PARTUUID`; `check access for rdinit=/init failed: -2, ignoring` is the normal no-initramfs line |
+| **eth0** | **UP**, driver `dwc-eth-dwmac` (`/sys/bus/platform/drivers/dwc-eth-dwmac`, DWMAC4/5 ID 0x50, 4 RX queues), PHY Marvell 88E1510, `rgmii-id`, link **1 Gbps/Full**, DHCP lease 192.0.2.74/24 + IPv6 SLAAC, no RX/TX errors (56 RX drops of 1075 packets at ~40 s uptime). **MAC problem:** the stmmac probe printed a random MAC `7a:24:53:88:95:e6`; mainline ignores UEFI's `chosen/nvidia,ether-mac` (= `00:00:5e:00:53:01`, the real one, shown on Ubuntu) and has no `local-mac-address`; systemd-networkd then set a persistent-random `00:00:5e:00:53:02` (`addr_assign_type` 3). Consequence: DHCP lease `.74`, not the reserved `.145`. Fix for E2: a `.link` file `MACAddress=00:00:5e:00:53:01` on the key, or a DT/driver patch reading `nvidia,ether-mac`. `ethtool` is not installed on the key (add to the package set) |
+| **NVMe** | **PRESENT**: `nvme0n1` KIOXIA EXCERIA G2 (`<NVME_SERIAL>`, fw ECFA17.1), 15 partitions incl. `nvme0n1p1` APP (not mounted by Arch), PCIe C5 `0000:01:00.0` link **Gen3 x4** (`LnkSta 8GT/s x4`), 8/0/0 queues |
+| **USB** | **OK**: `tegra-xusb 3610000.usb`, xHCI 1.1, USB 3.1 host; the key (DataTraveler 3.0 `0951:1666`) on bus 2 at 5 Gbps, root hubs `1d6b:0002`/`1d6b:0003`; `tegra_xudc`, `ucsi_ccg`/`typec_ucsi` modules loaded (USB-C), no USB errors |
+| **PCIe links** | C5 (`14180000`, NVMe) Gen3 x4 up; C1 (`14100000`) Gen2 x1 up with a **Marvell 88SE9171 SATA controller** (`1b4b:9171`, the devkit SATA connector; not further exercised); C3 (`14140000`) `Device not found` (nothing in that slot, normal); AER enabled on all root ports |
+| **EMC rate** | **1600 MHz** (`/sys/kernel/debug/bpmp/debug/clk/emc/rate` 1600000000, `max_rate` 2133000000, `min_rate` 204000000, `mrq_rate_locked` 0); `OPP tables missing from DT, EMC frequency scaling disabled` x4. As predicted in 09 section 2.4: EMC stays at the boot rate; for E5 pin 2133 MHz (Armbian `pin-emc-max.sh`/0009 patch) and compare with Ubuntu's 1331 MHz `MODE_15W_DESKTOP` |
+| cpufreq | 8 cores online (stock `MODE_15W_DESKTOP` has 4), `schedutil`, max 2265.6 MHz (`tegra194-cpufreq`); idle clocks 192 MHz..1.5 GHz. Benchmarks must restrict cores/clocks to compare with 9.07 tok/s |
+| thermal / fan | zones `cpu-thermal`, `gpu-thermal`, `aux-thermal` (43-43.5 C idle); hwmon `pwmfan`, 2x `ina3221`, `tmp451` (+ UCSI power supplies); `nvfancontrol` unit started |
+| display (E2 item) | no `/dev/dri`, no `/dev/fb*`: UEFI passed no usable framebuffer (serial log shows the early `display init failed`) and `tegra_drm`/`host1x` were blacklisted; `31c0000.i2c` waits for the host1x dpaux pinmux (deferred, expected). Needs E2 (`modprobe tegra-drm`) |
+| audio | HDA (`tegra-hda`, 4 HDMI/DP PCM inputs) and APE (`tegra-ape`, Tegra210 mixer/ADMAIF, `snd_soc_rt5659`) cards registered |
+| watchdog | `/dev/watchdog`, `/dev/watchdog0` exist (driver identity not exposed); not exercised |
+| RTC | `rtc0` max77686-rtc, `rtc1` max77620-rtc registered |
+| modules | everything autoloaded was signed and loaded (`MODULE_SIG_FORCE=y`); `systemd-modules-load`: `Failed to find module 'nvmap'`/`'nvgpu'` (expected, no GPU driver yet) |
+| **`nvbootctrl` under `efi=noruntime`** | `/sys/firmware/efi/efivars` exists but is **empty** (`EFI runtime services will be disabled`). `nv-update-verifier.service` therefore **was not skipped** (its condition is only the directory) and ran `nvbootctrl verify`: exit **0**, message `Info: variable BootChainFwStatus is not found.`; a manual second run: exit 0 as well. But `nvbootctrl get-current-slot` / `dump-slots-info` / `-t rootfs dump-slots-info` **fail** (`read variable BootChainFwCurrent failed`, `RootfsRedundancyLevel failed`): no variable can be read. So `verify` succeeds without UEFI variables [INFERENCE: it resets the scratch-register retry count via `/dev/mem` (`DEVMEM=y`, `/dev/mem` present); not observed, the counter itself cannot be read] and the slot status cannot be inspected from this kernel. This corrects the section 3/4 expectation that the unit would be skipped |
+
+### 7.4 Slot counters before / after
+
+* Before (Ubuntu, 22:14): `slot: 0 status: normal`, `slot: 1 status: normal`; `RootfsStatusSlotA`/`B` = `07 00 00 00 | 00 00 00 00`.
+* After the rollback boot (Ubuntu, 22:21): identical (`normal`/`normal`, `RootfsStatusSlotA` `00000000`); `nv-l4t-bootloader-config.service` exited 0 (22:21:13).
+* Variable store (`mmcblk0p39`, 128 KiB, read-only dd): before and after differ only in `MTC` (0x26 -> 0x28, a memory-training counter, +2 for two boots) and `PlatformConfigData`; `RootfsStatusSlotA/B`, `L4TDefaultBootMode`, `VarErrorFlag` unchanged. The budget spent was 2 L4TLauncher starts (E1 entry, Ubuntu); the retry counter itself is not observable (scratch register), so "stayed above 0" is shown only by the unchanged status and the normal Ubuntu boot. Arch ran `nvbootctrl verify` successfully during E1 (above).
+* Unchanged: `/boot/Image` `29ba7487...`, `/boot/initrd` `b9001f2e...`, DEFAULT/TIMEOUT, labels `primary` and `arch-usb` (the extlinux file hash changed only by the appended block: `3329a0c1...` -> `e9f4273d...`).
+
+### 7.5 Warnings and errors in the kernel log (all of `dmesg -l err,warn`)
+
+| Message | Assessment |
+|---|---|
+| `tegra-mc ...: eqosw: write @0x7535f000: EMEM address decode error` (0.33 s) | UEFI left the EQOS DMA engine running (its network stack); the memory controller faults a stale descriptor write before the driver binds [INFERENCE]. One-off, early, harmless so far; watch for it under the stmmac patches in E3+ |
+| `mmc0: running CQE recovery` (8.4 s) | eMMC command-queue recovery once at probe; the eMMC only holds the bootloader/ESP. Look at `sdhci-tegra` CQE only if eMMC I/O errors appear |
+| `platform 31c0000.i2c: deferred probe pending: wait for supplier .../dpaux@155e0000/pinmux-off` | host1x/display modules blacklisted; goes away with E2 |
+| `faux_driver regulatory: Direct firmware load for regulatory.db failed` | `wireless-regdb` missing on the key, cosmetic |
+| `systemd: bpf-restrict-fs: Failed to link 'restrict_filesystems' LSM BPF program` | BPF LSM not enabled in `lsm=`; cosmetic |
+| `zram_generator: algorithm "zstd" not recognised` | zstd zram backend missing in this config; zram fell back to its default (swap exists, 15.5 GB). Check `ZRAM_BACKEND_ZSTD`/`CRYPTO_ZSTD` in the fragment |
+| `nv-update-verifier.service:3: Invalid URL` | known cosmetic bug of the `l4t` package unit (07 section 3) |
+| `hwmon: temp1_input not attached to any thermal zone`, `tegra186-emc ... sync_state() pending` | DT/driver notes, no action |
+
+### 7.6 Retry-counter behaviour (key risk from report 09)
+
+The feared lockout did not occur: with `efi=noruntime` the UEFI variables are unreachable from the kernel, yet `nvbootctrl verify` (via `nv-update-verifier`) exits 0, and the following Ubuntu boot (own `nv-l4t-bootloader-config`) is normal with slot A `00000000`. Two L4TLauncher starts were spent in total, one warm reset each (Ubuntu -> E1 and Arch -> Ubuntu). What remains unknown: whether Arch's verify really restores the scratch count (needs a test that reads it, or a deliberate third consecutive Arch boot, out of scope: one attempt only), and whether runtime services work without `efi=noruntime` (E1b). The cmdline without `panic=` was never exercised (no panic).
+
+### 7.7 Issues and E2 plan
+
+Issues to carry: (1) MAC (fix on the key or in the DT before E2: `.link` file or patch for `nvidia,ether-mac`); (2) EMC at 1600 MHz, no scaling; (3) `nvbootctrl dump-slots-info` unusable under `efi=noruntime`; (4) `zram` zstd, `ethtool` and `wireless-regdb` missing on the key; (5) `nvpmodel.service` fails (mask it on mainline labels; it is a stock-5.10 unit); (6) the key's `modules-load.d/nv.conf` lists `nvmap`/`nvgpu`, harmless until E3.
+
+E2 (needs its own approval, one boot per approval, Ubuntu stays DEFAULT): same label without the display blacklist (new label `arch-mainline-L2` via a target variant or `--extra-args`, or `modprobe tegra-drm host1x` by hand on L1 after a cold cycle); expected: `/dev/dri`, `modetest`, EDID on HDMI, colour check, `kmscube` on llvmpipe. E1b (separate approval): drop `efi=noruntime` once to learn whether runtime services work; if they fault the boot may hang (cold power-cycle). Then the 5-boot loop of 09 section 9 E1 with cold cycles, the MAC fix and EMC pinning, before E3 (OOT stack, `gpu` profile).
