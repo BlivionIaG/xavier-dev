@@ -55,3 +55,30 @@ Goal is to be up to date with fewer vulnerabilities." So the project has two lay
 
 Security goal (S7): fewer vulnerabilities than the stock stack: monthly kernel stable bumps, hardened kernel fragment,
 sandboxed GPU device nodes, signed repo, CVE tracking (report 12). Reports in flight: 09 mainline, 10 desktop, 11 open GPU stack, 12 security posture.
+
+## Direction update 2 (user, 2026-11-11): "We can port everything and make it natively support"
+The end state is native, open, upstream-quality support for the Xavier: mainline kernel, open GPU driver, open userland, no
+dependence on closed NVIDIA libraries. The closed-userland path (M0) stays only as the bridge that gives a working Omarchy early.
+
+| Milestone | Deliverable | Notes / evidence needed |
+|---|---|---|
+| M0 | Mainline 6.18 LTS + out-of-tree nvgpu (R36.5/R39.2.1) + R36 closed userland: CUDA 12.x + Omarchy (software rendering) | tracks B/C/D, gates L1-L6 |
+| M1 | Hardening + sandboxing of the closed pieces, signed repo, CVE pipeline | report 12 |
+| M2 | Mesa NVK/NAK Vulkan compute on GV11B over the existing nvgpu kernel UAPI (`nvkmd_nvgpu`), llama.cpp Vulkan | report 11 E0-E3; testable on the stock kernel first |
+| M3 | Mainline nouveau GV11B support (kernel): render node, secboot with L4T gv11b firmware, tegra-drm renderonly: GPU-accelerated Wayland/Hyprland | 120-300 pd (report 11) |
+| M4 | Open CUDA driver-API subset (`libcuda`) over NVK/nvgpu launching nvcc-built sm_72 cubins; llama.cpp CUDA backend runs | 65-140 pd beyond M2; PTX JIT and cuBLAS out of scope initially |
+| M5 | Upstream: kernel patches (nouveau, tegra194 DTS fixes), Mesa MRs, Omarchy platform PRs | maintained by us |
+
+Workstreams started: `xavier_os/gpu-open/nouveau-gv11b/` (M3) and `xavier_os/gpu-open/nvk-nvgpu/` (M2).
+
+## Direction update 3 (user, 2026-11-11): "Ubuntu 20.04 is too old for me too"
+Ubuntu 20.04 (EOL standard support May 2025, ESM only) is not a target OS for the user. It is retired as the daily system and kept
+only as the fallback while the replacement is unproven. Consequences:
+- Arch (ALARM userland, already booting on the stock 5.10 kernel from USB, Phase C) becomes the primary userland. The stock-kernel
+  Arch label is the interim daily driver; the mainline label (E1+) replaces it as it passes the ladder.
+- Retirement trigger for the Ubuntu rootfs: Arch on the NVMe `APP` with `/boot` (extlinux, Image, initrd, DTB) kept on ext4 without
+  `metadata_csum_seed` (ADR 0007), a verified rollback entry, and the Ubuntu rootfs backed up to build-host first (never wiped without a backup).
+- Ubuntu remains required only for: the flash/recovery tooling host side (`l4t_initrd_flash.sh` runs on the host, not on the board) and
+  the R35 userland comparison baseline, which can run in a chroot or container on Arch.
+- This replaces the earlier D4 plan (shrink `APP` to ~96 GiB and add an `ARCH` partition): the simpler option is to replace the
+  rootfs content of `APP` in place. Needs a user decision (asked 2026-11-11).
