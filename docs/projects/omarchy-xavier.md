@@ -8,6 +8,7 @@ Port the latest stable Omarchy to the AGX Xavier (Tegra194, GV11B, sm_72). Run a
 the NVIDIA 5.10 stock-kernel path is only the known-good fallback and comparison baseline.
 
 ## Success criteria (all measured on the board, evidence in `docs/research/state-snapshots/`)
+
 | # | Criterion | Evidence |
 |---|---|---|
 | S1 | Mainline kernel we built boots Arch from storage on the Xavier, Ubuntu remains a fallback entry | serial log, `uname -r`, `nvbootctrl verify` ran, `RootfsStatusSlotA` stays `00000000` |
@@ -16,6 +17,7 @@ the NVIDIA 5.10 stock-kernel path is only the known-good fallback and comparison
 | S4 | Omarchy (latest stable, 4.5.x at charter time) installs from our `xavier-os` pacman repo and runs: full desktop edition (Hyprland, software rendering) with a headless/remote fallback | `omarchy-version`, session log, screenshots |
 | S5 | Reboot loop x10 + 24 h soak with no lockout and no CUDA fault | loop script output |
 | S6 | Updates (`omarchy update` / pacman) keep kernel + modules + boot files consistent, with rollback | update drill |
+| S7 | Fewer vulnerabilities than the stock stack: monthly kernel stable bumps, hardened kernel fragment, sandboxed GPU device nodes, signed repo, CVE tracking (report 12) | security report 12 + audit run |
 
 ## Tracks
 | Track | What | Owner dir / doc | State |
@@ -41,3 +43,15 @@ No `nvpmodel`/`jetson_clocks`/partition/bootloader change without an ADR and sna
 
 ## Open decisions
 D4 APP shrink (needs backup on build-host first); D6 CIP vs paid kernel is moot on this path; D7 Omarchy upstream PR vs fork; D9 JetPack 5.1.8 packaging; D12 remote-desktop appetite.
+
+## Direction update (user, 2026-11-11, later)
+"If we have to build or port an open-source CUDA layer/driver so be it, or do the necessary modifications to support.
+Goal is to be up to date with fewer vulnerabilities." So the project has two layers:
+
+| Layer | Strategy |
+|---|---|
+| Kernel GPU driver (`nvgpu`, GPL v2) | forward-port NVIDIA's R35.6.5 source to the newest stable kernel (Track C) and keep it current |
+| CUDA userland (`libcuda`, `ptxas` closed) | M0 keep the closed L4T/CUDA 12.2 userland behind compat and sandbox it; M2/M3 research an open replacement (Mesa NVK/NAK Vulkan + Rusticl OpenCL; nouveau/nvkmd GV11B support). An open CUDA-API layer for NVIDIA GPUs does not exist and is research-scale (report 11) |
+
+Security goal (S7): fewer vulnerabilities than the stock stack: monthly kernel stable bumps, hardened kernel fragment,
+sandboxed GPU device nodes, signed repo, CVE tracking (report 12). Reports in flight: 09 mainline, 10 desktop, 11 open GPU stack, 12 security posture.
