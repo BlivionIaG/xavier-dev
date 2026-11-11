@@ -53,6 +53,10 @@ t "guard lets a target with no repository through (a package file given to pacma
 tn "guard refuses linux-aarch64 from the ALARM repos" bash -c 'echo linux-aarch64 | /usr/lib/omarchy-jetson/guard'
 t "guard bypass by environment" bash -c 'echo linux-aarch64 | OMARCHY_JETSON_ALLOW_FOREIGN=1 /usr/lib/omarchy-jetson/guard'
 t "guard lets the xavier repository's packages through" bash -c 'repo=$(LC_ALL=C pacman -Si linux-aarch64 | sed -n "s/^Repository *: *//p" | head -1); echo linux-aarch64 | OMARCHY_JETSON_REPO=$repo /usr/lib/omarchy-jetson/guard'
+mkdir -p /tmp/fakepacman && printf '#!/bin/sh\necho "Repository      : ${FAKE_REPO}"\n' >/tmp/fakepacman/pacman && chmod +x /tmp/fakepacman/pacman
+for r in xavier-os xavier; do t "guard accepts packages from repo '$r' by default" bash -c "echo linux-aarch64 | PATH=/tmp/fakepacman:\$PATH FAKE_REPO=$r /usr/lib/omarchy-jetson/guard"; done
+tn "guard refuses a repo named 'extra' by default" bash -c 'echo linux-aarch64 | PATH=/tmp/fakepacman:$PATH FAKE_REPO=extra /usr/lib/omarchy-jetson/guard'
+tn "guard refuses 'xavier-os' when OMARCHY_JETSON_REPO names another repo" bash -c 'echo linux-aarch64 | PATH=/tmp/fakepacman:$PATH FAKE_REPO=xavier-os OMARCHY_JETSON_REPO=mine /usr/lib/omarchy-jetson/guard'
 out=$(pacman -S --noconfirm linux-aarch64 2>&1); rc=$?
 [[ $rc != 0 && $out == *"refusing this transaction"* ]] && pass "pacman -S linux-aarch64 is aborted by the hook" || fail "pacman -S linux-aarch64 abort" "rc=$rc $(echo "$out" | tail -8)"
 tn "linux-aarch64 is not installed afterwards" pacman -Q linux-aarch64

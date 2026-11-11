@@ -188,9 +188,9 @@ The pacman hook `95-omarchy-jetson-boot.hook` (PostTransaction, after mkinitcpio
 - Power stubs: `omarchy-jetson-nvpmodel.service` / `omarchy-jetson-clocks.service` are **not enabled**; they read `/etc/omarchy-jetson/power.conf`, whose
   shipped values (`NVPMODEL_MODE=` empty, `JETSON_CLOCKS=0`) make them do nothing. The names differ from the root-fs layer's `nvpmodel.service` on purpose.
 - `00-omarchy-jetson-guard.hook` (PreTransaction, `AbortOnFail`): refuses `linux-aarch64*`, `linux-rpi*`, `cuda`, `cudnn`, `nvidia-utils`, `nvidia-open-dkms`,
-  `opencl-nvidia`, `ollama-cuda`, `limine*`, `grub`, `nvidia-l4t-bootloader*`... when the package comes from any repository other than `xavier` (so
+  `opencl-nvidia`, `ollama-cuda`, `limine*`, `grub`, `nvidia-l4t-bootloader*`... when the package comes from any repository other than `xavier-os`/`xavier` (so
   the private repo's own `cuda` still installs). Bypass: `sudo env OMARCHY_JETSON_ALLOW_FOREIGN=1 pacman ...` or `touch /etc/omarchy-jetson/allow-foreign`.
-  This is the hook form of the `IgnorePkg` set in ADR 0005, which needs the `[xavier]` repo to exist.
+  The guard accepts packages from the pacman repo `xavier-os` (RootfsPackager's name) and its alias `xavier`; `OMARCHY_JETSON_REPO="a b"` replaces the accepted names. This is the hook form of the `IgnorePkg` set in ADR 0005, which needs that repo to exist.
 - Lifecycle: `/usr/lib/omarchy/jetson-boot/<op>` are regular root-owned wrappers (the dispatcher refuses symlinks) around `/usr/lib/omarchy-jetson/lifecycle`:
   `setup-boot` -> `omarchy-jetson-boot update`, `setup-system` -> sysusers, `update-verify` -> `verify`, `update-takeover` refuses boot-chain paths,
   `provision-*`, `reset-*`, `luks-slots` exit 1 "not supported on a Jetson" so the Limine flows can never fall through.
@@ -202,24 +202,24 @@ duplicate task). The verifier unit and `nv_boot_control.conf` collided on file n
 `99-tegra-devices.rules`; `99-omarchy-jetson-tegra.rules` here is an independent Apache-2.0 equivalent with the same modes (it sorts earlier, so NVIDIA's wins), redundant while `l4t-init` is
 installed. `l4t-nvpmodel`'s `nvpmodel.service` applies a power mode at boot; the `omarchy-jetson-*` power units are separate, not enabled and no-ops by default.
 
-## Validation results (build-host, `test/run-validation.sh`, run 6; full log `test/evidence/validation.log`)
+## Validation results (build-host, `test/run-validation.sh`, run 7; full log `test/evidence/validation.log`)
 
 Everything ran in `linux/arm64` containers under qemu-user (`menci/archlinuxarm@sha256:0a3d8d3fd20fac254dca6bfb67be99a74db1743ccbc77503762a8b3f2e2d0c8f`, `pacman -Syu` first).
 ALARM's `PKGEXT` is `.pkg.tar.xz`. Build as a non-root `builder` user (`makepkg --nodeps`); install into a clean container with `pacman -U` of all packages together (dependency resolution is real).
 
-| Artifact | sha256 (run 6; the builds are not bit-reproducible, mtimes differ) |
+| Artifact | sha256 (run 7; the builds are not bit-reproducible, mtimes differ) |
 | --- | --- |
-| `omarchy-lite-0.1.0-1-aarch64.pkg.tar.xz` | `e5d592f617c2dc0de086c29b723ac503c069ec8efaa5da0bfe66372d21f8a211` |
-| `omarchy-jetson-platform-0.1.0-1-aarch64.pkg.tar.xz` | `78536b5371b9b992eaa7b4f559ada0d96afc19beb02b33b6fb1bd3f89e7937d0` |
-| `mise-bin-2026.11.5-1-aarch64.pkg.tar.xz` | `e27096802ce186aa790a18970ee8ca0112a7f55ad9ccddefa9656e6cd0a850b2` |
-| test doubles `l4t-init`, `l4t-tools`, `linux-xavier-fake` (not shippable) | `f25bb82a…`, `03415a77…`, `15033ad0…` |
+| `omarchy-lite-0.1.0-1-aarch64.pkg.tar.xz` | `d901d785eeace096632eb9f7d30ffc76325027e0a85a3a39fd91c2ddcfe86f9d` |
+| `omarchy-jetson-platform-0.1.0-1-aarch64.pkg.tar.xz` | `8ddd654dc0b6196cd82b7b63d9663a52e6c4149d31bba4adf2bd5e97fdcd287f` |
+| `mise-bin-2026.11.5-1-aarch64.pkg.tar.xz` | `9b98de1cfcb819b19244372c383c520f3121421713c4ad2bffd686a437c1ffa6` |
+| test doubles `l4t-init`, `l4t-tools`, `linux-xavier-fake` (not shippable) | `3c613e7e…`, `125f99a3…`, `b4aaceb8…` |
 
 Artifacts live on build-host in `~/xavier-build/omarchy/out/` (not committed), with `.SRCINFO` files.
 
 - **Build:** all three packages built; source checksums verified (GitHub archive `9e50de71…ddc6`, vendored mise `bc4db889…c19a`, four patches, preset, local files).
 - **Upstream shell tests on the patched tree: 7/7 ok** (`aarch64-jetson-dispatch`, `server-edition`, `hw-platform`, `lifecycle-dispatch`, `pacman-templates`, `platform-packages`, `image-target-platform`).
-- **Patches vs. upstream tip** (`origin/quattro` @ `7a9a1e93`): all four apply. Rebase risk: tip's `omarchy-pkgs` has a `00-omarchy-platform-guard.hook` that v4.5.0 lacks.
-- **Clean-install tests: 56 passed, 1 failed.** The one failure was a wrong path in the test itself (the theme state is `~/.local/state/omarchy/current`, not `~/.config/omarchy/current`): `omarchy-theme-set "Tokyo Night"` exited 0 and tmux/btop were retinted. The path in `install-test.sh` was corrected afterwards and **not re-run**.
+- **Patches vs. upstream tip** (`origin/quattro` @ `7a9a1e93`): all four applied in an earlier run (run 2); the tip extract was deleted from build-host afterwards, so run 7's log does not repeat it. Rebase risk: tip's `omarchy-pkgs` has a `00-omarchy-platform-guard.hook` that v4.5.0 lacks.
+- **Clean-install tests: 61 passed, 0 failed** (run 6 had one failure, a wrong state path in the test; fixed and re-run green). That includes the guard accepting repos `xavier-os` and `xavier` and refusing `extra` (via a stub `pacman`; the real `xavier-os` repo does not exist yet).
   Passing: `pacman -Qkk` clean, no desktop packages pulled in, `systemd-analyze verify` (the two power units + the double's verifier unit), `udevadm verify`, sysusers, guard refuses `linux-aarch64` from ALARM and honours the bypass/repo override, boot hook with a fake kernel package (stock entry untouched, payload staged, `verify` passes, removal leaves `/boot` alone), the 60-case `boot-fixture-test.sh`, skel contents, headless `omarchy-*` commands as a non-root user, dispatcher resolution under `OMARCHY_PROC_ROOT`.
 - **namcap** (full output in the log): `mise-bin`: no PIE, glibc libs not in depends (it is a prebuilt upstream binary). `omarchy-jetson-platform`/`omarchy-lite`: "No ELF files and not an any package" (aarch64-only on purpose), over-declared depends reported "may not be needed" (the scripts call them), `etc/sudoers.d` not world-readable (restrictive modes from upstream's sudoers drop-ins [INFERENCE: intentional]), and python-module false positives for `omarchy-agent-usage-*`.
 - **Quirks found:** `runuser -l user -c cmd` does not start a login bash in the container, so `OMARCHY_PATH` is unset; use `bash -lc` (real SSH/console logins are fine). On a fresh account `omarchy-theme-list` prints a harmless `find: ~/.config/omarchy/themes/: No such file` to stderr (upstream behaviour). `omarchy-channel-current` prints `unknown`.
@@ -231,13 +231,12 @@ Everything that talks to hardware or firmware is untested: `nvbootctrl verify` a
 that L4TLauncher stays in DIRECT mode and honours our entry and FDT line on this board [INFERENCE until a serial log shows it], that the new
 kernel + DTB boot with our command line, kernel 5.10 against the systemd in ALARM (systemd 262 here: older kernels may miss features), the
 udev rules on the real device nodes, `zram`/`sysctl` (BBR, `vm.swappiness=150`) on the L4T kernel config, `docker` on that kernel, and any
-snapshot/rollback story (Limine's is not available; nothing replaces it). Also untested: the `[xavier]` repository, the IgnorePkg include, image-build-time
+snapshot/rollback story (Limine's is not available; nothing replaces it). Also untested: the real `xavier-os` repository (the guard's repo-name matching is tested with a stub `pacman`), the IgnorePkg include, image-build-time
 `setup-boot`, and what a failed migration does on a server. The `omarchy-jetson-boot` tests run against a fixture rootfs plus the board's stock file, not a board.
 
 ## Effort left
 
 - Add the board test: nothing here has run against real firmware. In the validation container `l4t-init`/`l4t-tools` are test doubles (`test/fixtures/fake-l4t`), not the real packages.
-- Reconcile the pacman repo name: the guard defaults to repo `xavier` (override `OMARCHY_JETSON_REPO`), while RootfsPackager's repo is `xavier-os`; align one of them (or let the guard accept both) before the first image.
 - Run on the board: `omarchy-jetson-boot update --dry-run` then `update` (Ubuntu stays `DEFAULT primary`), first boot with a serial console attached, then `SET_DEFAULT=yes`.
 - Edition-aware migrations upstream (or ship a filtered `migrations/` here); `omarchy-nvim` and `ufw-docker` in the private repo.
 - Rebase the patches when a new upstream release is cut (cheap: 4 small patches).
