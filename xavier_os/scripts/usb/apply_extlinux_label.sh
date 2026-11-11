@@ -1,56 +1,99 @@
 #!/usr/bin/env bash
-# apply_extlinux_label.sh - add / remove ONE extlinux label (arch-usb) and the Gate-C0 canary token on the
-# board's Ubuntu extlinux.conf. Runs ON THE BOARD (Ubuntu), as root, with the USB key plugged in. It has
-# never been run on the board when this file was written (docs/research/omarchy-port/07-phase-c-prep.md).
+# apply_extlinux_label.sh - add / remove ONE managed extlinux label block (arch-usb, or arch-mainline-L1) and the
+# Gate-C0 canary token on the board's Ubuntu extlinux.conf. Runs ON THE BOARD (Ubuntu), as root, with the USB key plugged in.
+# Why: Ubuntu stays DEFAULT and every experiment is one undoable block (ADRs 0003, 0006, 0007; reports 07 and 14).
+# Owner: UsbPrep (arch-usb) / E1Boot (arch-mainline-L1).
 #
-#   apply_extlinux_label.sh status                         what the file contains now (read only)
+#   apply_extlinux_label.sh status                         what the file contains now + the menu digit of every label (read only)
 #   apply_extlinux_label.sh render --partuuid UUID         print the block that `add` would write (read only)
-#   apply_extlinux_label.sh add    --partuuid UUID         add/refresh the marked block "xavier-arch-usb"
+#   apply_extlinux_label.sh add    --partuuid UUID         add/refresh the marked block
 #   apply_extlinux_label.sh remove                         take that block out again
 #   apply_extlinux_label.sh canary [--remove]              add/remove ` xavier_canary=1` on the DEFAULT (stock) label
+#
+# Targets (option --target, default usb; each target has its own markers and `remove` only ever touches its own block):
+#   usb          label arch-usb, markers xavier-arch-usb: LINUX/INITRD/FDT/APPEND of the DEFAULT label token for token,
+#                only root= replaced (stock kernel, stock initrd).
+#   mainline-l1  label arch-mainline-L1, markers xavier-arch-mainline-L1 (report 14, rung E1): mainline kernel, 64 KiB padded
+#                p2972 DTB, NO initrd, own cmdline (nothing copied from the stock label). The files must already be on the
+#                extlinux filesystem (L4TLauncher reads them from there; `add` checks them when run on the board):
+#                  LINUX <kdir>/Image-<krel>      FDT <kdir>/tegra194-p2972-0000.dtb
+#                options: --kdir DIR   (default /boot/omarchy/mainline-6.18.63)
+#                         --krel REL   (default 6.18.63-xavier1)
+#                         --extra-args 'STR'   appended to the cmdline (one change at a time, e.g. 'panic=30')
+#   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid a0000000-0000-4000-8000-000000000011
 #
 # Options: --extlinux FILE   operate on FILE instead of /boot/extlinux/extlinux.conf (fixture tests, no root needed)
 #          --dry-run         show a unified diff, write nothing
 #          --no-device-check do not require /dev/disk/by-partuuid/UUID to exist (default for --extlinux/--dry-run)
 #
 # Guarantees (checked again on the written file; on failure the previous file is put back):
-#   * DEFAULT and TIMEOUT lines are never touched; the stock label is never changed except by `canary`.
-#   * the new label copies LINUX / INITRD / FDT / APPEND of the DEFAULT label token for token and replaces only
+#   * DEFAULT and TIMEOUT lines are never touched; the stock label is never changed except by `canary`; the other target's
+#     block is left byte for byte as it is (it is just another label to this run).
+#   * usb: the new label copies LINUX / INITRD / FDT / APPEND of the DEFAULT label token for token and replaces only
 #     root=; a canary token is NOT copied. The cmdline of arch-usb therefore differs from stock only in root=.
-#   * the block is delimited by `# BEGIN xavier-arch-usb` / `# END xavier-arch-usb` (own markers: it coexists with
-#     omarchy-jetson-boot's `# BEGIN omarchy-jetson` block, which ignores and preserves it).
+#   * every block is delimited by its own `# BEGIN xavier-...` / `# END xavier-...` markers (they coexist with
+#     omarchy-jetson-boot's `# BEGIN omarchy-jetson` block, which ignores and preserves them).
 #   * backups next to the file: .xavier-orig (first state ever seen, kept) and .xavier-prev-<UTC timestamp>.
 #   * atomic write (temp file in the same directory, sync, mv). Nothing else on the system is written.
 set -euo pipefail
 
 PROG=apply_extlinux_label.sh
 EXTLINUX=${EXTLINUX:-/boot/extlinux/extlinux.conf}
-LABEL_NAME=arch-usb
-MENU_LABEL='Arch Linux ARM (USB key, stock kernel)'
-BEGIN_PREFIX='# BEGIN xavier-arch-usb'
-BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh; undo with: apply_extlinux_label.sh remove)"
-END_PREFIX='# END xavier-arch-usb'
 CANARY='xavier_canary=1'
 MAX_LABELS=10   # L4TLauncher honours at most 10 LABEL entries (edk2-nvidia L4TLauncher.h, as quoted by omarchy-jetson-boot)
+# mainline-l1 cmdline, reasons in docs/research/omarchy-port/14-e1-mainline-boot.md section 3:
+#   console=ttyTCU0 LAST (= /dev/console, so systemd/emergency output reaches the serial capture); efi=noruntime (T194 UEFI
+#   runtime services fault in third-party ports); display modules held back (E1 is serial-only); no panic= (a panic hangs
+#   for a cold power-cycle instead of spending warm-reset retry decrements).
+MAINLINE_APPEND='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=tegra_drm,host1x'
+TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS=
+LABEL_NAME= MENU_LABEL= BEGIN_PREFIX= BEGIN= END_PREFIX=
 
 die() { echo "$PROG: $*" >&2; exit 1; }
 say() { echo "$PROG: $*"; }
 
+set_target() {
+  case $TARGET in
+    usb)
+      LABEL_NAME=arch-usb
+      MENU_LABEL='Arch Linux ARM (USB key, stock kernel)'
+      BEGIN_PREFIX='# BEGIN xavier-arch-usb'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh; undo with: apply_extlinux_label.sh remove)"
+      END_PREFIX='# END xavier-arch-usb'
+      ;;
+    mainline-l1)
+      [[ $KDIR == /* && $KDIR != *[[:space:]]* ]] || die "--kdir must be an absolute path without blanks: '$KDIR'"
+      [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
+      LABEL_NAME=arch-mainline-L1
+      MENU_LABEL="Arch Linux ARM (USB key, mainline $KREL, E1)"
+      BEGIN_PREFIX='# BEGIN xavier-arch-mainline-L1'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l1; undo with: apply_extlinux_label.sh --target mainline-l1 remove)"
+      END_PREFIX='# END xavier-arch-mainline-L1'
+      ;;
+    *) die "unknown --target '$TARGET' (usb|mainline-l1)" ;;
+  esac
+}
+
 cmd=${1:-}
-[[ -n $cmd ]] || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $cmd ]] || { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
 PARTUUID= DRY=0 DEVCHECK=1 REMOVE=0 CUSTOM=0
 while (($#)); do
   case $1 in
     --partuuid) (($# >= 2)) || die "--partuuid needs a value"; PARTUUID=${2,,}; shift 2 ;;
     --extlinux) (($# >= 2)) || die "--extlinux needs a file"; EXTLINUX=$2; CUSTOM=1; shift 2 ;;
+    --target) (($# >= 2)) || die "--target needs a value"; TARGET=$2; shift 2 ;;
+    --kdir) (($# >= 2)) || die "--kdir needs a directory"; KDIR=${2%/}; shift 2 ;;
+    --krel) (($# >= 2)) || die "--krel needs a kernel release"; KREL=$2; shift 2 ;;
+    --extra-args) (($# >= 2)) || die "--extra-args needs a string"; EXTRA_ARGS=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --no-device-check) DEVCHECK=0; shift ;;
     --remove) REMOVE=1; shift ;;
-    -h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
+set_target
 ((CUSTOM == 0 && DRY == 0)) || DEVCHECK=0
 
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; s=${s%"${s##*[![:space:]]}"}; printf '%s' "$s"; }
@@ -122,10 +165,14 @@ make_append() { # $1 stock append, $2 partuuid
   printf '%s' "$out"
 }
 
-render_block() { # needs parse() done on base_lines
-  local di stock_append
+check_partuuid() {
   [[ $PARTUUID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
     || die "--partuuid must be a lowercase GUID (NVIDIA's initrd only accepts [0-9a-f] in root=PARTUUID=...): '$PARTUUID'"
+}
+
+render_block_usb() { # needs parse() done on base_lines
+  local di stock_append
+  check_partuuid
   di=$(default_index)
   [[ ${lab_names[di]} != "$LABEL_NAME" ]] || die "DEFAULT is already $LABEL_NAME: refusing"
   [[ -n ${lab_linux[di]} ]] || die "the DEFAULT label '${lab_names[di]}' has no LINUX line"
@@ -140,6 +187,45 @@ render_block() { # needs parse() done on base_lines
   [[ -z ${lab_initrd[di]} ]] || printf '      INITRD %s\n' "${lab_initrd[di]}"
   printf '      APPEND %s\n' "$(make_append "$stock_append" "$PARTUUID")"
   printf '%s\n' "$END_PREFIX"
+}
+
+# The mainline label shares nothing with the stock label except the DEFAULT guard: own kernel, own DTB, no INITRD,
+# no ${cbootargs} (Phase C showed UEFI contributes nothing visible; one unknown less on a first boot).
+render_block_mainline() {
+  local di
+  check_partuuid
+  di=$(default_index)
+  [[ ${lab_names[di]} != "$LABEL_NAME" ]] || die "DEFAULT is already $LABEL_NAME: refusing"
+  printf '%s\n' "$BEGIN"
+  printf 'LABEL %s\n' "$LABEL_NAME"
+  printf '      MENU LABEL %s\n' "$MENU_LABEL"
+  printf '      LINUX %s/Image-%s\n' "$KDIR" "$KREL"
+  printf '      FDT %s/tegra194-p2972-0000.dtb\n' "$KDIR"
+  printf '      APPEND root=PARTUUID=%s %s%s\n' "$PARTUUID" "$MAINLINE_APPEND" "${EXTRA_ARGS:+ $EXTRA_ARGS}"
+  printf '%s\n' "$END_PREFIX"
+}
+
+render_block() {
+  case $TARGET in
+    usb) render_block_usb ;;
+    mainline-l1) render_block_mainline ;;
+  esac
+}
+
+# big-endian u32 at byte offset $2 of file $1
+be32() { local h; h=$(od -An -tx1 -j"$2" -N4 "$1" | tr -d ' \n'); echo $((16#$h)); }
+
+# The files L4TLauncher will load must exist on this filesystem, be an arm64 Image and a DTB with 64 KiB of free
+# space (a DTB without free capacity is rejected by the EFI stub when UEFI applies overlays; report 09 section 2.1).
+check_mainline_files() {
+  local img=$KDIR/Image-$KREL dtb=$KDIR/tegra194-p2972-0000.dtb tot used size
+  [[ -f $img && -f $dtb ]] || die "missing $img or $dtb: stage them first (L4TLauncher loads them from this filesystem)"
+  [[ $(od -An -tx1 -N2 "$img" | tr -d ' \n') == 4d5a ]] || die "$img: no 'MZ' at offset 0 (not an EFI-stub arm64 Image)"
+  [[ $(od -An -tx1 -j56 -N4 "$img" | tr -d ' \n') == 41524d64 ]] || die "$img: no 'ARM\\x64' magic at offset 56"
+  [[ $(od -An -tx1 -N4 "$dtb" | tr -d ' \n') == d00dfeed ]] || die "$dtb: not a flattened device tree"
+  tot=$(be32 "$dtb" 4); used=$(($(be32 "$dtb" 12) + $(be32 "$dtb" 32))); size=$(wc -c <"$dtb")
+  ((size >= tot)) || die "$dtb: file ($size B) is shorter than its totalsize ($tot B): truncated copy"
+  ((tot - used >= 32768)) || die "$dtb: only $((tot - used)) free bytes inside totalsize: use the 64 KiB padded DTB, not *.unpadded.dtb"
 }
 
 # --- write -------------------------------------------------------------------------------------------
@@ -185,9 +271,17 @@ verify_add() {
   ((found >= 0)) || { echo "FAIL label $LABEL_NAME missing after write"; fail=1; }
   if ((found >= 0)); then
     [[ ${lab_append[found]} == *"root=PARTUUID=$PARTUUID"* ]] && root_ok=1
-    ((root_ok)) || { echo "FAIL arch-usb APPEND has no root=PARTUUID=$PARTUUID"; fail=1; }
-    [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL arch-usb APPEND lacks \${cbootargs}"; fail=1; }
-    [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL arch-usb APPEND carries the canary"; fail=1; }
+    ((root_ok)) || { echo "FAIL $LABEL_NAME APPEND has no root=PARTUUID=$PARTUUID"; fail=1; }
+    [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL $LABEL_NAME APPEND carries the canary"; fail=1; }
+    case $TARGET in
+      usb) [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL $LABEL_NAME APPEND lacks \${cbootargs}"; fail=1; } ;;
+      mainline-l1)
+        [[ ${lab_linux[found]} == "$KDIR/Image-$KREL" ]] || { echo "FAIL $LABEL_NAME LINUX is '${lab_linux[found]}'"; fail=1; }
+        [[ ${lab_fdt[found]} == "$KDIR/tegra194-p2972-0000.dtb" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
+        [[ -z ${lab_initrd[found]} ]] || { echo "FAIL $LABEL_NAME has an INITRD"; fail=1; }
+        [[ ${lab_append[found]} == *"console=ttyTCU0,115200n8"* ]] || { echo "FAIL $LABEL_NAME APPEND lacks the serial console"; fail=1; }
+        ;;
+    esac
   fi
   ((${#lab_names[@]} <= MAX_LABELS)) || { echo "FAIL more than $MAX_LABELS labels: L4TLauncher ignores the rest"; fail=1; }
   base_lines=("${save[@]}"); parse
@@ -214,15 +308,15 @@ trap 'rm -f "$NEW"' EXIT
 # --- commands ----------------------------------------------------------------------------------------
 cmd_status() {
   load; parse
-  local i
+  local i own_present=$block_present
   echo "file:      $EXTLINUX"
   echo "DEFAULT:   $d_default"
   echo "TIMEOUT:   $d_timeout (x 0.1 s)"
-  echo "labels:    ${lab_names[*]} (+ $LABEL_NAME block: $([[ $block_present = 1 ]] && echo present || echo absent))"
+  echo "target:    $TARGET (label $LABEL_NAME, block: $([[ $own_present = 1 ]] && echo present || echo absent))"
   for i in "${!lab_names[@]}"; do
     if [[ ${lab_append[i]} == *"$CANARY"* ]]; then echo "canary:    present on label ${lab_names[i]}"; fi
   done
-  if ((block_present)); then
+  if ((own_present)); then
     echo "--- block"; local in=0 line
     for line in "${lines[@]}"; do
       [[ $line == "$BEGIN_PREFIX"* ]] && in=1
@@ -230,6 +324,12 @@ cmd_status() {
       [[ $line == "$END_PREFIX"* ]] && in=0
     done
   fi
+  # every label as L4TLauncher numbers it (0-based digit on the serial console, "Press 0-N within 3.0 s")
+  base_lines=("${lines[@]}"); parse
+  echo "--- menu (digit = label, every block included)"
+  for i in "${!lab_names[@]}"; do
+    echo "  $i = ${lab_names[i]}$([[ ${lab_names[i]} == "$d_default" ]] && echo '  [DEFAULT]')"
+  done
 }
 
 cmd_render() { load; parse; [[ -n $PARTUUID ]] || die "render needs --partuuid"; render_block; }
@@ -239,7 +339,12 @@ cmd_add() {
   if ((DEVCHECK)) && [[ ! -e /dev/disk/by-partuuid/$PARTUUID ]]; then
     die "/dev/disk/by-partuuid/$PARTUUID does not exist: the key is not plugged in or has another PARTUUID (--no-device-check overrides)"
   fi
+  if [[ $TARGET == mainline-l1 ]] && ((!CUSTOM)); then check_mainline_files; fi
   snapshot_pre
+  local i
+  for i in "${!lab_names[@]}"; do
+    [[ ${lab_names[i]} != "$LABEL_NAME" ]] || die "label $LABEL_NAME already exists outside the managed block (hand-edited?): not adding a duplicate"
+  done
   ((${#lab_names[@]} < MAX_LABELS)) || die "already $MAX_LABELS labels"
   local block content
   block=$(render_block)
