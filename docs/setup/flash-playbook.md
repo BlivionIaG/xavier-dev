@@ -225,6 +225,23 @@ power → release) before the next run; otherwise: `BootRom is not running` /
 **Never `dd`/`scp` an image over SSH into a booted board's rootfs** — a partial
 write corrupted the NVMe ext4 on 2026-08-09. Always use `l4t_initrd_flash.sh`.
 
+**Flash host prerequisites that were actually needed** (Fedora 44 x86_64, "build-host"):
+`sudo dnf install sshpass abootimg dtc lz4 gdisk nfs-utils bc zstd lsof` (plus
+the packages from section 1). The BSP lives at `~/l4t65/Linux_for_Tegra`
+(`scripts/flash/extract_bsp.sh`); `flash_xavier.sh` runs the whole flash.
+`scripts/flash/initrd_shell.sh` boots the flash initrd only (no flashing) for
+inspection/repair. In that initrd the USB net iface is e.g. `enp0s13f0u1`; the
+board is `root@fe80::1%enp0s13f0u1` (password `root`); only
+`cp tar sed mkfs.ext4 blkid dd` exist (no `systemctl`, `strings`, `python3`).
+
+**Serial console (the thing that finally showed the board booting):** micro-USB
+debug port + a **data** cable (charge-only cables enumerate nothing) → FT4232H
+(`0403:6011`) → `/dev/ttyUSB0-3` on a Linux host; the Tegra console is
+`ttyUSB3`, 115200 8N1, e.g. `sudo stty -F /dev/ttyUSB3 115200 raw -echo; sudo cat /dev/ttyUSB3 | tee boot.log`.
+Capture from before power-on; a normal boot prints `... login:` on `ttyTCU0`.
+Pitfalls: `pkill -f`/`pgrep -f` over ssh matches the ssh shell itself; `rm` of a log
+file that a `cat` still holds open silently discards later output.
+
 ---
 
 ## 6c. Flash OK but "logo, then black, never boots" — check the UEFI rootfs flag
