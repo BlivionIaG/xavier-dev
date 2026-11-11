@@ -44,6 +44,27 @@ example "Anyone have Armbian 24.11 image for Jetson Nano?", 8 replies,
 [forum](https://forum.armbian.com/forum/176-other-families)) and nothing for Xavier. I found no Armbian-on-Xavier
 users in a quick search; absence of results is not proof there are none.
 
+### Can we retrofit / port? Yes, as a rootfs swap, not as Armbian/Omarchy as shipped
+
+Keep NVIDIA's boot chain, L4T 5.10 kernel, `nvgpu` and initrd exactly as flashed, and replace only the **userland**
+(Debian 12 / Ubuntu 22.04-24.04 / Arch ARM rootfs) with NVIDIA's L4T userspace libraries (`libcuda`, `nvrm`, tegra
+EGL, from the `nvidia-l4t-*` debs) dropped in. This does not touch the boot chain, so it fits `AGENTS.md` section 6.
+Existing proof that non-Ubuntu rootfs on L4T kernels works: NixOS ([jetpack-nixos](https://github.com/anduril/jetpack-nixos)),
+Yocto ([OE4T](https://github.com/OE4T/meta-tegra)), and corupta's 22.04 userland on JP5 (as containers).
+
+- **Armbian:** its value is board configs and mainline kernel patches; neither applies. You could use its build
+  system to produce a rootfs, but a plain `debootstrap` does the same. [INFERENCE: effort weeks, untested.]
+- **Omarchy:** its Hyprland desktop needs Wayland GPU acceleration, which NVIDIA does not provide on R35 (X11-era
+  Tegra display stack) [INFERENCE]; headless it is just Arch + dotfiles with no benefit for inference.
+- **Hard parts:** `nvidia-l4t-*` package scripts assume Ubuntu 20.04 (force-install or unpack manually), keeping
+  kernel modules in sync with the userland, and re-creating `nv-l4t-bootloader-config` so the UEFI retry counter
+  (ADR 0003) is reset on every good boot, otherwise the board can drop into recovery again.
+- **What it buys:** newer glibc/gcc/Python natively. It does **not** raise the CUDA ceiling (12.2 safe / 12.4
+  hack), which is set by the driver. The same userland is available today in a container for far less risk.
+- **Cheapest experiment:** `debootstrap` a Debian 12 or Ubuntu 22.04 arm64 rootfs into a directory on the NVMe
+  and `systemd-nspawn` into it with `/usr/lib/aarch64-linux-gnu/tegra` and `/dev/nvhost-*` bound in; if
+  `deviceQuery` and llama.cpp run there, a full rootfs swap is proven feasible without touching boot.
+
 ## Ranked table
 
 | # | Candidate | Boots Xavier? | GPU / CUDA | Newer than stock? | Effort | Risk | Source |
