@@ -13,18 +13,21 @@ measured on-board numbers** in this file; everything under "Phase A procedure" i
 | ALARM `ArchLinuxARM-aarch64-latest.tar.gz` downloaded and verified | done | md5 OK; gpg: good signature, ALARM Build System key `68B3537F39A313B3E574D06777193F152BDBE6A6`; sha256 `42a4eeaa038994ffd31fa173256ef2f0ef511358eeb41b9ea1f8626391b9b319` |
 | NVIDIA L4T 35.6.5 debs (core, cuda, 3d-core, firmware, init, nvpmodel, nvfancontrol, tools, configs, xusb-firmware) | downloaded, sha256 == apt `Packages` index | `dl/urls.txt` |
 | CUDA 12.2.2 debs (37 + config-common, same versions as the board's `dpkg -l`, `cuda-compat-12-2` 12.2.34086590-1) | downloaded, sha256 == index | `dl/urls.txt` |
-| `xavier_os/packages/l4t/PKGBUILD` (split, 10 packages) | **built** in the ALARM aarch64 container (first pass, 10 .pkg.tar.zst, repo db created) | sizes: l4t-core 6.0 MB, l4t-cuda 3.7 MB, l4t-3d-core 33 MB, l4t-3d-core-gl 31 MB, l4t-firmware 1.7 MB, rest < 0.4 MB |
+| `xavier_os/packages/l4t/PKGBUILD` (split, 10 packages) | **built** (10 .pkg.tar.zst; rebuilt with the fixes below) | sizes: l4t-core 6.0 MB, l4t-cuda 3.7 MB, l4t-3d-core 33 MB, l4t-3d-core-gl 31 MB, l4t-firmware 1.7 MB, rest < 0.4 MB |
 | `cuda/cuda-compat-12-2` | **built** (27.7 MB) | repo/ |
-| `cuda/cuda-toolkit-12-2` (split, 9 packages) | `cuda-runtime-12-2` (43.5 MB) and `cuda-cublas-12-2` (305.7 MB) built; `cuda-math-libs-12-2` was being packaged when I stopped; nvcc/dev/cublas-dev/math-dev/tools/meta **not finished** | build log on build-host |
+| `cuda/cuda-toolkit-12-2` (split, 9 packages) | **built** (runtime 43.5 MB, cublas 305.7 MB, math-libs 530 MB, nvcc 110.9 MB, dev 41.3 MB, cublas-dev 320 MB, math-libs-dev 582 MB, tools 23.7 MB, meta 19 kB) | repo/ (20 packages, `SHA256SUMS`, `xavier-os.db`) |
 | `cuda/gcc12` PKGBUILD | written, **never built** (see below) | - |
-| Whole-stack install test (`verify_packages.sh`), `build_rootfs.sh` run, rsync, nspawn, deviceQuery, llama-bench | **not done** | - |
+| Install test in a fresh ALARM container (`verify_packages.sh`, without gcc12) | **passed** for install: l4t + CUDA pieces + nvcc install with no file conflicts once ALARM's `linux-firmware*` are removed; `pacman -Qkk` clean; ldconfig finds libcuda.so.1/libnvrm_gpu (tegra), libcudart/libcublas.so.12 | `verify.log` on build-host |
+| Unresolved NEEDED in that test | `libEGL.so.1` for tegra camera/fnet libs (fixed in PKGBUILD source with `depends=libglvnd`, **not rebuilt**), `libnvcudla.so` (lives in the compat dir, expected) | - |
+| nvcc 12.2 sm_72 compile with host gcc 16 + `-allow-unsupported-compiler` | **FAILED**: EDG front end cannot parse gcc 16 headers (`0.0bf16` literal, `_Float32/_Float64` undefined, 100 errors). So gcc12 is mandatory, not optional | `verify.log` |
+| `build_rootfs.sh` run, rsync, nspawn, deviceQuery, llama-bench | **not done** | - |
 
 ### Defects found by the first install test and already fixed in the PKGBUILD (rebuild of `l4t` was in progress)
 `pacman -S` of the first l4t build failed with file conflicts: (1) `/usr/sbin` is a symlink to `/usr/bin` on ALARM, so NVIDIA's
 `/usr/sbin/*` must be installed under `/usr/bin` (fixed with `_sbin`, units updated); (2) ALARM's tarball ships `linux-firmware-nvidia`
 and `linux-firmware-broadcom`, which own `nvidia/tegra194/*.bin` and `cypress/*` (fixed: `conflicts=` in `l4t-firmware`, and
 `build_rootfs.sh` removes `linux-aarch64*`, `linux-firmware*`, `uboot-*` before installing our packages).
-The rebuilt `l4t` packages in `repo/` may therefore still be the old, conflicting ones until `build-l4t2.log` finishes.
+The rebuilt `l4t` packages (04:16-04:18 in `repo/`) contain these fixes and installed cleanly.
 
 ## Findings that change the plan
 
@@ -32,7 +35,7 @@ The rebuilt `l4t` packages in `repo/` may therefore still be the old, conflictin
    (`host_config.h:143`). I wrote `packages/cuda/gcc12/PKGBUILD` (gcc 12.5.0, C/C++, `--prefix=/opt/gcc12`, `/usr/bin/{gcc,g++}-12`). A
    qemu-user build on build-host was started and killed: the shared host (load 10-15) made `configure` alone take > 10 minutes; a native build on the
    board (8 cores, after BenchCuda122 is done) is the realistic route. It is untested against gcc 16 as bootstrap compiler (`-std=gnu17/gnu++17` pinned, libsanitizer disabled).
-   Fallback: `nvcc -allow-unsupported-compiler` with gcc 16 (the PKGBUILD also fixes glibc >= 2.41 `rsqrt/sinpi/cospi` noexcept in `crt/math_functions.h`; not yet compiled to prove it).
+   There is **no** fallback: `-allow-unsupported-compiler` with gcc 16 fails in the headers (see table). Use gcc 12 (or at most 13 [INFERENCE]). The glibc >= 2.41 `rsqrt/sinpi/cospi` fix in `crt/math_functions.h` is therefore still unproven.
 2. **The board has no `systemd-nspawn`** (`systemd-container` not installed; installing it would change the host outside `/srv/alarm`).
    Done instead, with no host change: `mkdir /srv/alarm/{root,host-tools,logs}` and `apt-get download systemd-container=245.4-4ubuntu3.24`
    (same version as the installed `systemd`) + `dpkg -x` into `/srv/alarm/host-tools`; `host-tools/usr/bin/systemd-nspawn --version` prints
@@ -54,7 +57,7 @@ Read-only probes only otherwise (`dpkg -l`, `/etc/nv_boot_control.conf` copy int
 
 ## Procedure to finish (untested)
 ```bash
-# on build-host, when the CUDA packages are done
+# on build-host (packages are already built; this is the re-run recipe)
 export XB=~/xavier-build/rootfs; cd $XB
 xavier_os/scripts/build_packages.sh build l4t cuda/cuda-toolkit-12-2   # if the running builds were stopped
 XB=$XB xavier_os/scripts/verify_packages.sh                            # pacman -S whole stack, -Qkk, ldd, nvcc compile (gcc16 + -allow-unsupported-compiler)
@@ -72,5 +75,5 @@ same flags `-ngl 99 -p 512 -n 128`, same model, back to back, target within ~5%)
 
 ## Leftovers on build-host (kept so the work can resume; remove with the commands below)
 `~/xavier-build/rootfs/{dl (2.7 GB debs/tarball), repo, x, manifests}`, docker images `xavier-alarm-base` (3 GB) and `xavier-alarm-builder` (7.8 GB), and
-two running nice'd build containers (`ecstatic_taussig` l4t, `crazy_agnesi` cuda-toolkit) writing into `repo/`.
-Cleanup: `docker rm -f ecstatic_taussig crazy_agnesi; docker rmi xavier-alarm-builder xavier-alarm-base; rm -rf ~/xavier-build/rootfs`.
+no running containers.
+Cleanup: `docker rmi xavier-alarm-builder xavier-alarm-base; rm -rf ~/xavier-build/rootfs`.

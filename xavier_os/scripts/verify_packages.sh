@@ -17,8 +17,16 @@ printf "\n[xavier-os]\nSigLevel = Optional TrustAll\nServer = file:///repo\n" >>
 pacman -Sy --noconfirm >/dev/null
 echo "== repo contents"; pacman -Sl xavier-os
 echo "== install"
-pacman -S --noconfirm --needed l4t-jetson-cuda-runtime cuda-toolkit-12-2 2>&1 | tail -30
-pacman -Qq gcc12 >/dev/null 2>&1 || pacman -S --noconfirm --needed gcc12 2>&1 | tail -3 || true
+# same as build_rootfs.sh: ALARM firmware packages own the files l4t-firmware ships (declared conflict)
+drop=$(pacman -Qq | grep -E "^linux-firmware" || true); [[ -z $drop ]] || pacman -Rdd --noconfirm $drop >/dev/null
+if pacman -Si gcc12 >/dev/null 2>&1; then
+  pacman -S --noconfirm --needed l4t-jetson-cuda-runtime cuda-toolkit-12-2 gcc12 2>&1 | tail -30
+else
+  echo "gcc12 not in repo yet: installing the toolkit pieces and cuda-nvcc-12-2 with -dd"
+  pacman -S --noconfirm --needed l4t-jetson-cuda-runtime cuda-runtime-12-2 cuda-cublas-12-2 cuda-math-libs-12-2 cuda-dev-12-2 \
+    cuda-cublas-dev-12-2 cuda-math-libs-dev-12-2 cuda-tools-12-2 2>&1 | tail -30
+  pacman -Sdd --noconfirm cuda-nvcc-12-2 2>&1 | tail -5
+fi
 echo "== pacman -Qkk (ours)"
 pacman -Qqs "^(l4t-|cuda-|gcc12)" | xargs pacman -Qkk 2>&1 | grep -v " 0 altered files" | grep -E "warning|error" | head -20 || true
 echo "== ldconfig / ld.so.conf.d"

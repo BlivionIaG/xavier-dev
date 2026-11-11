@@ -92,7 +92,7 @@ _license() { install -Dm644 "$srcdir/x/$1/usr/share/doc/nvidia-l4t-$1/copyright"
 
 package_l4t-core() {
   pkgdesc='NVIDIA L4T core libraries (nvrm/nvos/nvsocsys/nvsciipc, DLA/PVA, nvphs) and /etc/nv_tegra_release'
-  depends=(glibc gcc-libs)
+  depends=(glibc gcc-libs libglvnd)   # libEGL.so.1: NEEDED by the camera/fnet libs in tegra/
   local x="$srcdir/x/core" f
   install -d "$pkgdir/$_T"
   for f in "$x/$_T"/*; do
