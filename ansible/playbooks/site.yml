@@ -17,3 +17,5 @@
       tags: [docker]
     - role: xavier_llm
       tags: [llm]
+    - role: xavier_cuda
+      tags: [cuda]
