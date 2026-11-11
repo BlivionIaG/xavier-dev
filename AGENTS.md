@@ -39,6 +39,18 @@ nvcc 12.2.140, deviceQuery/bandwidthTest/vector-add PASS at `-arch=sm_72`. Never
 Containers wanting 12.2 need `-v /usr/local/cuda-12.2:/usr/local/cuda-12.2` plus `LD_LIBRARY_PATH`
 with `compat` first (untested). Rollback: see the install doc.
 
+llama.cpp CUDA 12.2 benchmark (2026-11-11, board in stock `MODE_15W_DESKTOP`: GPU max 675 MHz, EMC 1331 MHz,
+4 cores; NOT MAXN): llama.cpp master `aa75ff323` (b12282) builds fine natively with gcc 9.4.0 + nvcc 12.2.140
+(`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=72`, ~50 min at `-j4`; used the cmake 3.30.5 aarch64 tarball, apt's 3.16 not tried) and runs on
+the compat driver; vs the CUDA 11.4 container (b3642) pp512 is equal (GPU-clock-bound at the same clocks) and tg128 is
+mixed: 3B models +1..+7%, Qwen2.5-7B/14B -5..-9% with default op fusion (`GGML_CUDA_DISABLE_FUSION=1` restores parity,
+but costs Gemma-3-12B 6%), e.g. Qwen2.5-7B Q4_K_M tg 8.76 vs 9.55 tok/s, Qwen3-8B Q4_K_M tg 8.45 (9.04 with `-fa`;
+9.51 fusion off), 14B ~5 tok/s. `-DGGML_CUDA_FORCE_MMQ=ON` cuts pp ~40% on Volta, tg unchanged. The gain of 12.2 is new
+model support (Qwen3/Gemma 3 cannot load in the b3642 container), not speed; tg is DRAM-bound (~50% of 85 GB/s).
+`GGML_CUDA_NO_VMM` is compile-time only. Report, raw logs and reproducer:
+`docs/research/benchmarks/llama-cpp-cuda122-20261111.md`, `scripts/llm/bench_llama_cuda122.sh`. Builds/models live
+on the board in `~/llama.cpp-cuda122` and `/mnt/llm-models`.
+
 Storage: **KIOXIA EXCERIA G2 500 GB** NVMe (serial `<NVME_SERIAL>`, fw `ECFA17.1`),
 PCIe Gen3 x4, SMART PASSED, 0% used, 89 unsafe shutdowns (from the 2026-08..11
 hard power-offs). Details: `docs/research/hardware-nvme.md`. `smartmontools` and
