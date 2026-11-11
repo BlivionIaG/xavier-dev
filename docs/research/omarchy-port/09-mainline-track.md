@@ -114,7 +114,7 @@ Mainline `host1x`/`tegra-drm` are disabled; the built-in `TEGRA_HOST1X_CONTEXT_B
 
 ### 3.3 ABI pairing
 
-[VERIFIED by diffing `include/uapi/linux/nvgpu*.h`: R35.6.5 on build-host vs OE4T `patches-r36.5`.] R36's uAPI is mostly additive (`nvgpu.h`: 6 lines removed, 204 added; `nvgpu-nvs.h`: 1/208) but **removes** calls R35 userspace uses: `GPU_IOCTL_REGISTER_BUFFER`/`GET_BUFFER_INFO` (ioctls 41/42), `SUPPORT_PARTIAL_MAPPINGS`, `USERSPACE_MANAGED_AS`, and `AS_MAP_BUFFER_FLAGS_{IO_COHERENT,DIRECT_KIND_CTRL,PLATFORM_ATOMIC}` (replaced by `SYSTEM_COHERENT`). R36 also moves nodes under `/dev/nvgpu/igpu0` and syncpoints to host1x/DRM [INFERENCE from forum 370627]. Hence **our R35.6.5 `libcuda`/`cuda-compat-12-2` should not be assumed to run on an R36-derived nvgpu** [INFERENCE]. The mainline track swaps userspace to **R36.x `nvidia-l4t-core/cuda/3d-core` + `cuda-compat-12-6` (or 12.9)**, the pairing jetson-nixos validated. The 12.2 toolkit (nvcc 12.2.140, cuBLAS 12.2.5.6) still compiles sm_72 and runs on a newer driver API; "CUDA 12.x on sm_72" holds.
+[VERIFIED by diffing `include/uapi/linux/nvgpu*.h`: R35.6.5 on build-host vs OE4T `patches-r36.5`; corrected by the Addendum.] R36's nvgpu ioctl set is a strict superset of R35's (no `_IO*` macro removed; `nvgpu.h`: 6 lines removed, 204 added; `nvgpu-nvs.h`: 1/208), but R36 **drops flag bits** R35 userspace uses: `SUPPORT_PARTIAL_MAPPINGS`, `USERSPACE_MANAGED_AS`, `SUPPORT_MAP_DIRECT_KIND_CTRL` and `AS_MAP_BUFFER_FLAGS_{IO_COHERENT,DIRECT_KIND_CTRL,PLATFORM_ATOMIC}` (bit 9 re-purposed as `SYSTEM_COHERENT`), and R36 `nvmap` changes ioctl struct sizes (Addendum §A.4). [An earlier draft claimed `REGISTER_BUFFER`/`GET_BUFFER_INFO` (ioctls 41/42) were removed; that was a line-wrap diff artefact and is wrong. R35 also already uses `/dev/nvgpu/igpu0/*`.] Hence **our R35.6.5 `libcuda`/`cuda-compat-12-2` should not be assumed to run on an R36-derived nvgpu** [INFERENCE]. The mainline track swaps userspace to **R36.x `nvidia-l4t-core/cuda/3d-core` + `cuda-compat-12-6` (or 12.9)**, the pairing jetson-nixos validated. The 12.2 toolkit (nvcc 12.2.140, cuBLAS 12.2.5.6) still compiles sm_72 and runs on a newer driver API; "CUDA 12.x on sm_72" holds.
 
 ### 3.4 Why not port the R35.6.5 nvgpu
 
@@ -254,3 +254,107 @@ Gates: E1 (go/no-go for the track), E3 (CUDA feasible), E5 (parity → promote),
 ## 11. Sources
 
 kernel.org <https://www.kernel.org/releases.json>; v7.3.4 files via `https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/<path>?h=v7.3.4`; ALARM <https://github.com/archlinuxarm/PKGBUILDs/tree/master/core/linux-aarch64>; jetson-nixos <https://github.com/AkosSeres/jetson-nixos>; Armbian fork <https://github.com/CybrixSystems/armbian-build/commit/b673d05018528b6735408bd777f4e3bf33d5becf>; OE4T `nvidia-kernel-oot`, `linux-nv-oot`, `linux-nvgpu` (GitHub compare), `meta-tegra` issue 2196; NVIDIA forum 370627 <https://forums.developer.nvidia.com/t/dev-nvhost-ctrl-missing-with-jetpack-6-out-of-tree-modules-on-mainline-kernel/370627>; BYOK <https://docs.nvidia.com/jetson/archives/r36.5/DeveloperGuide/SD/Kernel/BringYourOwnKernel.html>; Tegra PR <https://lists.infradead.org/pipermail/linux-arm-kernel/2026-October/1183052.html>; systemd NEWS <https://github.com/systemd/systemd/blob/main/NEWS>; aquamarine-swrender <https://github.com/timsonner/aquamarine-swrender/blob/main/docs/FEASIBILITY.md>; aquamarine #351 <https://github.com/hyprwm/aquamarine/issues/351>; NVK <https://docs.mesa3d.org/drivers/nvk.html>; linux-firmware `WHENCE`; Anastas 2020 <https://anastas.io/embedded/linux/2020/06/01/mainline-linux-xavier.html>. Repo: `05`, `02`, `04`, `AGENTS.md` §0.0; build-host `~/xavier-build/kernel/ks/kernel/{nvgpu,nvidia}` (R35.6.5; line counts, uAPI diff).
+
+---
+
+## Addendum: userspace pairing (2026-11-11)
+
+Scope: which CUDA userspace pairs with OE4T's R36.5 out-of-tree nvgpu on T194, and what that implies for the display. Everything below was read from files/APIs fetched today unless tagged [INFERENCE]; nothing was run on the board. Raw artefacts were analysed on the workstation (`strings`, `nm -D`, header diffs) and deleted afterwards.
+
+### A.0 Answers in one table
+
+| Q | Answer | Basis |
+| --- | --- | --- |
+| (a) userspace | **R36.5.2 `nvidia-l4t-{core,cuda,3d-core,gbm}` from the `t234` feed + `cuda-compat` 12.6 (`common` feed) or 12.9 (CUDA redist) + R35.6 GV11B firmware.** No t194 feed exists for R36. | A.1 |
+| (b) `nvidia.ko` | **Unknown for plain host CUDA.** Both public stacks ship it (NVRM-only probe, 9 T194 patches); nobody published a run without it. One 1-hour strace experiment decides (X2). | A.2 |
+| (c) sm_72 libs | cuBLAS: only Jetson **12.2.5.6** works; 12.6.4.1/12.9.1.4 give `ARCH_MISMATCH`. cuDNN: no evidence. llama.cpp: build with nvcc 12.9 or 12.2, link cuBLAS 12.2.5.6. | A.3 |
+| (d) keep R35 libcuda | **Not a "small shim".** ioctl numbers are fine, but flag bits, `nvmap` struct sizes, possibly userspace-managed VA and `/dev/nvhost-ctrl` break. 8-25 pd, high variance, permanent fork. **Do not.** Use R36 userspace and keep R35 userspace only for the 5.10 label. | A.4 |
+| (e) display | OOT `tegra-drm` still contains the full T194 display path (same lineage as mainline) and Armbian *intends* to scan out through it with Plasma/Wayland, but **no source reports it working**; jetson-nixos explicitly excludes display. Rung E3b stays the gate. | A.5 |
+
+### A.1 (a) What the two stacks actually install
+
+- **No R36 feed for Xavier.** `repo.download.nvidia.com/jetson/t194/dists/r36.4/Release` and `.../r36.5/Release` return 404; `t194/r35.6` returns 200; `t234` and `common` have `r36.4` and `r36.5` (HTTP probes, 2026-11-11). Armbian's installer says the same: "L4T 36.x never shipped a t194 feed" and takes the T234 userspace anyway (`extensions/jetson-l4t/files/l4t/install-l4t.sh`, CybrixSystems/armbian-build @ `b673d05`).
+- **Packages and versions** (feed `t234/r36.5`, `Packages.gz`): `nvidia-l4t-core` 36.5.2-20260716114719 (3.7 MB, sha256 `014265f2…cacfa4`), `nvidia-l4t-cuda` 36.5.2 (6.7 MB, `88ea0b4e…ba5a`), `nvidia-l4t-3d-core` 36.5.2 (89 MB), `nvidia-l4t-gbm` 36.5.2, `nvidia-l4t-nvml`, `nvidia-l4t-init`; 36.5.0 builds are also still listed. `common/r36.5` has `cuda-compat-12-6` 12.6.36890662-1 (19.7 MB), `cuda-toolkit-12-6`, `libcublas-12-6`. CUDA-redist `cuda_compat` 12.9.40580548 (`https://developer.download.nvidia.com/compute/cuda/redist/cuda_compat/linux-aarch64/cuda_compat-linux-aarch64-12.9.40580548-archive.tar.xz`, 37.4 MB, sha256 `c03fe18b…1c898`, licence field "CUDA Toolkit", from `redistrib_12.9.1.json`).
+- **jetson-nixos** (the one with the longest validation): R36.5.2 = JetPack 6.2.3, driver 540.5.0; `driverPackages = [l4t-core l4t-cuda l4t-3d-core l4t-gbm]`; the BSP's native CUDA is 12.6 but applications use `cudaPackages_12_9` whose RUNPATH puts `cuda_compat` 12.9.40580548 *ahead of* the system libcuda; `libnvrm_*` come from R36.5.2 `l4t-core` (`docs/integration.md` lines 46-54, `docs/validation.md` rows "R36 userspace" and "CUDA toolkit and selected cuBLAS"). Both compat 12.6 (native fill passed) and 12.9 (API 12090, SGEMM passed with cuBLAS 12.2.5.6) were exercised on Xavier. **Armbian** uses R36.4 userspace (`common` + `t234`), repacks the debs (`apt`'s solver and the L4T maintainer scripts, which test `/proc/device-tree/compatible`, refuse to install them) and takes GV11B firmware (netlists `NET*_img.bin`, absent from R36) from `t194/r35.6` `nvidia-l4t-firmware`.
+- **Library layout** (checked by unpacking the debs): R36 libs live in `/usr/lib/aarch64-linux-gnu/nvidia/`, R35 in `.../tegra/`; the dirs do not collide, so both userlands can be installed side by side and chosen by `ld.so.conf.d` [INFERENCE: not tried].
+- **The NvRm layer is a near-superset (R35 → R36 only adds, bar 2 `libnvrm_mem` symbols).** Exported symbols, R35.6.5 → R36.5.2 (`nm -D --defined-only`): `libnvrm_gpu` 171 → 187 (0 removed, 16 added: DomainScheduler, device-local submit info), `libnvrm_host1x` 86 → 88 (0 removed), `libnvrm_mem` 68 → 70 (2 removed, 4 added: `NvRmMemGetFdForRangeFromList`, `NvRmMemGetHwid`, ...). Device paths are the same in both generations (`/dev/nvgpu…`, `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/host1x-fence`, `/dev/dri`). So R36 userspace is not an alien stack for Xavier: it is the next revision of the code we already run.
+- **Licensing/redistribution.** L4T debs, firmware and CUDA fall under NVIDIA's separate licences; Armbian ships none of them in images and fetches at first boot (`extensions/jetson-l4t/README.md`), jetson-nixos keeps them out of git (`docs/licensing.md`). The OOT kernel sources are mixed MIT/GPL-2.0. [INFERENCE: I did not read the Jetson Software Licence text.] Policy for us, consistent with `xavier_os/packages/l4t`: private repack from NVIDIA's apt on the build host, never published; only our PKGBUILDs/patches go to git.
+
+### A.2 (b) Does host CUDA need `nvidia.ko`?
+
+- Evidence *for*: jetson-nixos's headless reference "includes an NVRM-only `nvidia.ko` path from the nvdisplay source", with a service that creates `/dev/nvidiactl` and `/dev/nvidia0` "because the NVRM frontend does not create those nodes"; "creating the nodes alone does not prove a working GPU" (`docs/integration.md` 64-74). Armbian patches 0006-0015 (MC helper, HAL/rmconfig T194 tables, `nv_platform_device_nvrm_probe()`) exist only to make this module probe on T194 with `nvidia,tegra194-nvrm` and to create `/dev/nvidia*`; its documented reason is graphics (`libnvidia-allocator` talks NVRM).
+- Evidence *against* being required: R35.6.5 `libcuda.so.1` already contains the strings `/dev/nvidiactl`, `/dev/nvidia%d`, `/dev/nvidia-uvm` and R35 works with no `nvidia.ko`; the strings only prove shared code with dGPU builds, in R36 as well (`nvidia-l4t-cuda` 36.5.2 and compat 12.6 contain the same set). No log or doc in either project tests CUDA with the module absent.
+- So: **[INFERENCE] 55-65% that plain host CUDA runs without it, nobody has shown it.** The cost of carrying it is known (OOT patches 0006-0015, 0018-0020 against 6.18.46/57; ~420 lines per §2) and is already in budget; risk is only that the 6.18 → 7.3 drift adds `nvdisplay` conftest breakage (+1-3 pd in the existing +4-12). Test X2 below.
+
+### A.3 (c) sm_72 libraries and llama.cpp
+
+Verbatim from jetson-nixos `docs/validation.md` 31-54 (Xavier, 6.18.57), SGEMM 32x32:
+
+| Compiler/runtime | cuBLAS payload | UMD | Result |
+| --- | --- | --- | --- |
+| 12.6 | Jetson 12.6.4.1 | compat 12.6 | `ARCH_MISMATCH` (status 8) |
+| 12.9 | Jetson 12.9.1.4 | compat 12.9 or native 12060 | `ARCH_MISMATCH` |
+| 12.9 | SBSA 12.9.1.4 | compat 12.9 | `ALLOC_FAILED` (status 3) |
+| 12.9 | **Jetson 12.2.5.6** | compat 12.9 | **pass**, all 1024 results, `CUDA_DISABLE_PTX_JIT=1` |
+
+Original-payload inspection there finds no Volta SASS in Jetson cuBLAS 12.6/12.9 and native sm_72 in 12.2.5.6. That is the same cuBLAS our current 12.2 stack runs (baseline 9.07 tok/s), so cuBLAS does not change between the stock and mainline labels.
+
+- **cuDNN: no evidence either way.** jetson-nixos lists cuDNN/TensorRT as unvalidated (`docs/validation.md` 110). The cuDNN 9.10 support matrix lists Volta only as compute capability 7.0 and marks pre-Turing "deprecated" (<https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.0/reference/support-matrix.html>); 7.2 is not mentioned. The JetPack 5 line (cuDNN 8.x) is the native sm_72 one [INFERENCE]. Anything needing cuDNN 9 on Xavier is untested and should not gate the port.
+- **llama.cpp.** Builds with `-DCMAKE_CUDA_ARCHITECTURES=72` and nvcc 12.2/12.9 (both accept sm_72) produce native SASS. Its GEMM path calls cuBLAS (`cublasGemmEx` family) for FP16/F32 and its own MMQ kernels for quantised weights; the Qwen3-8B tg128 baseline runs mostly MMQ/MMVQ. With cuBLAS 12.2.5.6 on the loader path (RUNPATH or `LD_LIBRARY_PATH`, soname `libcublas.so.12`) everything stays as today [INFERENCE: ABI-compatible across 12.x minors]. The failure mode to fear is a *silent* swap to a newer Jetson cuBLAS (e.g. via `libcublas-12-6` as a dependency of `cuda-toolkit-12-6`) → `cublasCreate` fails at first use; guard with a test that checks the mapped `libcublas` path (jetson-nixos does exactly this). Fallback if cuBLAS ever breaks: `-DGGML_CUDA_FORCE_MMQ=ON` keeps quantised models working without cuBLAS for the hot path [INFERENCE, not run].
+
+### A.4 (d) Could R35.6.5 `libcuda` + `cuda-compat-12-2` run on the R36 nvgpu/nvmap?
+
+Re-verified today from `drivers/gpu/nvgpu` (R35.6.5 on build-host vs OE4T `patches-r36.5`) and the uAPI headers, and **correcting §3.3**: no ioctl was removed.
+
+| Break | R35.6.5 | R36.5 | Effect on R35 userspace | Shim size |
+| --- | --- | --- | --- | --- |
+| ioctl numbers (`nvgpu`, `nvgpu-ctrl`, `nvgpu-as`) | - | superset: `_IOWR` 43/44 in ctrl, TSG 17-21, profiler, dbg 33 added | none | 0 |
+| `AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL` (1<<8) | **mandatory**: `gk20a_as_ioctl_map_buffer_ex` returns `-EINVAL` without it (`ioctl_as.c:112`) | bit removed; `nvgpu_vm_translate_linux_flags` returns `-EINVAL` ("Extra flags") for any unconsumed bit (`vm.c`) | **every map ioctl fails** | ~3 lines (consume and ignore) |
+| `IO_COHERENT` (1<<4, deprecated), `PLATFORM_ATOMIC` (1<<9) | accepted | bit 9 = `SYSTEM_COHERENT` (different meaning), bit 4 dropped | likely unused on Xavier [INFERENCE] | ~5 lines |
+| characteristics bits 1 `PARTIAL_MAPPINGS`, 7 `USERSPACE_MANAGED_AS`, 23 `MAP_DIRECT_KIND_CTRL` | reported (`nvgpu_init.c:1062`) | gone (bits free in R36 header) | UMD may refuse paths when unreported | ~5 lines |
+| `ALLOC_AS_FLAGS_USERSPACE_MANAGED` | 28 references in `common/mm` (`vm.c`, `vm_area.c`, `as.c`) | **0 references**; R36 `gk20a_as_translate_as_alloc_flags` silently ignores it | semantic: VM is kernel-managed instead; works only if the UMD's fixed-offset maps always sit in a reserved vm_area | unknown, 3-10 pd if mm core must be restored |
+| `nvmap` ioctl structs (`NVMAP_IOC_*` encodes `sizeof`; `nvmap_ioctl()` is `switch (cmd)`, `nvmap_dev.c:385`) | `nvmap_alloc_handle` 16 B, `nvmap_handle_parameters`, `nvmap_query_heap_params`, `nvmap_sciipc_map.sci_ipc_id` u32 | +`numa_nid`, +`serial_id`, +`granule_size`, `sci_ipc_id` u64; +ioctl 107 | **R35 `NVMAP_IOC_ALLOC` (basic buffer allocation) gets `-ENOTTY`** | 4 legacy-size handlers: 100-250 lines, 3-6 pd |
+| Syncpoints | `/dev/nvhost-ctrl` (string present in R35 and R36 `libnvrm_host1x`); R35 kernel `nvhost` presumably provides it [INFERENCE: grep of its `tegra/host` found no literal] | OOT `host1x-nvhost`/`host1x-fence` provide fences, not that node (forum 370627) | CUDA stream/fence paths may open `/dev/nvhost-ctrl` and fail [INFERENCE] | 0 if the UMD tolerates absence (R36's own lib carries the string and works); otherwise a large nvhost-ctrl emulation (≥10 pd) |
+
+Judgement: **three independent ABI breaks, two certain (map flag, nvmap sizes), two unverified (managed VA, nvhost-ctrl)**, and every fix lives in NVIDIA code that OE4T rebases each release. Optimistic 8 pd, realistic 15-25 pd, tail unbounded; and it buys only "keep the R35 libcuda", which R36 userspace replaces for free (A.1). **Recommendation: do not shim.** The R35 userland remains the production userland of the *stock-5.10 `arch-usb` label* and Ubuntu; the mainline label uses R36 userspace.
+
+*Cheap way to bound the shim anyway* (runs on the existing stock boot, no new kernel): X1 below.
+
+### A.5 (e) Display: OOT `host1x`+`tegra-drm` vs mainline `tegra-drm` on T194
+
+Facts:
+
+1. **They cannot coexist.** Both provide `host1x`/`tegra-drm`. jetson-nixos disables mainline `DRM_TEGRA` and `TEGRA_HOST1X` and keeps only the built-in `TEGRA_HOST1X_CONTEXT_BUS` (patch `0003`), building OOT `host1x`, `host1x-fence`, `host1x-nvhost`, `tegra-drm`, `nvmap`, `nvgpu`, `nvidia` (`docs/integration.md` 76-90, `pkgs/kernel-config.nix` 81-84, `pkgs/nvidia-oot.nix` 141). nvgpu needs the OOT `host1x-nvhost` shim, hence OOT host1x; a mainline `tegra-drm` cannot be paired with the OOT `host1x`.
+2. **OOT `tegra-drm` does contain T194 display.** `drivers/gpu/Makefile` exports `CONFIG_DRM_TEGRA_HAVE_DISPLAY=y`; `drivers/gpu/drm/tegra/Makefile` then builds `dc.o hub.o sor.o dpaux.o hdmi.o dsi.o dp.o`; match tables include `nvidia,tegra194-dc`, `-display`, `-sor`, `-vic`; `host1x/dev.c` has `nvidia,tegra194-host1x` → `host1x07`; `DRIVER_MODESET|ATOMIC|RENDER` are set and cleared only if no CRTC registers (`drm.c:909,1373`), exactly like mainline. This is NVIDIA's rebased copy of the mainline driver (copyright 2022-2025), so mainline's DT bindings (§5) should carry over [INFERENCE: not diffed against 7.3.x].
+3. **No one reports it working on Xavier.** jetson-nixos: "Display, camera and hardware video support are outside the headless scope", "do not claim ... display" (`docs/validation.md` 312, `docs/archive/bringup-2026-09.md` 204); the display-hub/SOR/DPAUX DT nodes' state under its patched DTB is not documented. Armbian *plans* it: README says with the extension "the display driver on Xavier is tegra-drm.ko" and builds `tegra-udrm-gbm` (`tegra_gbm.so`, because NVIDIA's `libnvidia-allocator` needs a PCI GPU: "NVRM: No NVIDIA GPU found") plus `egl-gbm`, installs **KDE Plasma on Wayland only** ("X11 on Tegra EGL is a documented dead end"), and denies `nvidia-drm`/`nvidia-modeset`; but the board is `.wip`, the first-boot path "has not yet had a full clean-image validation run. Treat it as staging". So: intent and plumbing, no evidence of a lit panel.
+4. **Mainline-only display is proven in principle**: the Armbian README states that without the extension the same board gives "display through `drm/tegra`, no GPU acceleration, no CUDA", and `04`/§5 verified the p2972 DT enables the HDMI path in v7.3.4. No board log either (the claim is documentation), so also [INFERENCE].
+5. **Hyprland needs more than scanout.** On either driver, Aquamarine needs a GBM allocator and EGL. With Mesa's `libgbm` plus llvmpipe/kms_swrast, dumb-buffer scanout through `tegra-drm` is enough [INFERENCE from `05`/Aquamarine notes]. Accelerated Hyprland via NVIDIA's EGL (`egl-gbm` + `tegra_gbm.so`) is Armbian-only, untested with Hyprland, and not in scope.
+
+Judgement [INFERENCE]: P(OOT `tegra-drm` lights HDMI on T194 within +3 pd) ≈ 60%, P(after up to +10 pd) ≈ 85%. The residual risk is regressions NVIDIA's fork never exercised on T194 (it dropped T194 in R36) and DT-binding drift of the 7.3 `tegra194.dtsi`. If it fails, the two-label fallback of §0/§6 stands: `arch-desktop` = mainline `host1x`+`tegra-drm` (no CUDA), `arch-cuda` = OOT stack headless.
+
+### A.6 Recommendation and effort
+
+1. **Userspace for the CUDA label: R36.5.2 `nvidia-l4t-core/cuda/3d-core/gbm` (t234 feed) + `cuda-compat` 12.9 (RUNPATH-first) or 12.6 + Jetson cuBLAS 12.2.5.6 + GV11B firmware from R35.6.** Keep the 12.2 toolkit for builds if preferred (nvcc 12.2 accepts sm_72). R35 userspace stays on the stock label.
+2. **Packaging:** new PKGBUILD set `l4t-r36` next to `xavier_os/packages/l4t`, downloading from NVIDIA at build time into private storage, installing under `/usr/lib/aarch64-linux-gnu/nvidia/` with an `ld.so.conf.d` snippet; selecting R35 vs R36 per boot via a one-line systemd unit that rewrites that snippet from `uname -r` (or two roots) [INFERENCE: design not tried]. Effort 2-4 pd.
+3. **Kernel side:** unchanged from §6 (OOT R36.5 `nvmap/nvgpu/host1x*/tegra-drm`, plus `nvidia.ko` unless X2 shows it is unnecessary). A.2 saves up to ~1-3 pd if `nvidia.ko` can be dropped; A.5 adds 0-10 pd on top of the §6 display line; A.4's rejection removes a 15-25 pd option. **Net effect on the §6 total: +0 to +4 pd** (+2-4 packaging, minus 0-3 if `nvidia.ko` can be dropped); A.5 only re-labels the existing display risk. Range stays ≈25-55 pd.
+
+### A.7 Experiments that settle each point
+
+| ID | Where | What | Settles | Cost |
+| --- | --- | --- | --- | --- |
+| **X1** | **stock boot (5.10, already working)** | `strace -f -ttt -e trace=openat,ioctl -s0 deviceQuery` and a short `llama-bench`; histogram ioctl `(type,nr,size)` for `nvgpu`/`nvmap`/`nvhost-ctrl`; record `ALLOC_AS` flags (managed bit), `MAP_BUFFER_EX` flags, whether `/dev/nvhost-ctrl` is opened and for what | A.4: bounds the shim (is managed VA used? which nvhost-ctrl calls?) | 0.5 h, no reboot |
+| **X2** | OOT stack booted (E3/E4) | run vectorAdd/deviceQuery with `nvidia.ko` **not loaded** and no `/dev/nvidiactl`, then with it; `strace -e openat,ioctl` on `cuInit` | A.2 | 1 h |
+| **X3** | E4 | R36.5.2 libs + compat 12.6 and 12.9 + cuBLAS 12.2.5.6: deviceQuery, SGEMM with `CUDA_DISABLE_PTX_JIT=1`, mapped-library paths; then llama-bench Qwen3-8B tg128 (abort < 8.2 tok/s, §8) | A.1/A.3, pairing and perf | 2 h |
+| **X4** | E3b (OOT `host1x`+`tegra-drm` only, no `nvgpu`) | HDMI scanout: `modetest`/`kmscube`, `dmesg` for `tegra-dc`/`sor`/`hdmi`; then repeat with `nvgpu` loaded | A.5 | 2-4 h (+ serial) |
+| **X5** | any x86 box or build-host build dir | cross-build OOT modules (nvmap, nvgpu, host1x*, tegra-drm, nvidia) against 6.18.y and 7.3.4 headers | drift for A.2/A.5 | 1-2 d (off-board) |
+
+Order: X1 now (needs no new kernel), X5 in parallel off-board, then X2-X4 as soon as E3 exists. Abort/defer rules from §8 are unchanged; add: **if X3 fails with R36.5.2 libs on a booted OOT stack and the cause is in libcuda or `nvidia.ko` (not nvgpu), try 36.4 userspace (Armbian's pairing) before abandoning the track.**
+
+### A.8 Sources (addendum)
+
+- NVIDIA apt feeds: `https://repo.download.nvidia.com/jetson/{t234,common}/dists/r36.5/main/binary-arm64/Packages.gz`, `.../t194/dists/r35.6/...` (fetched 2026-11-11); `https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.9.1.json`.
+- jetson-nixos: `docs/integration.md`, `docs/validation.md`, `docs/sources.md`, `docs/licensing.md`, `pkgs/kernel-config.nix`, `pkgs/nvidia-oot.nix`, `pkgs/userspace.nix` (repo `AkosSeres/jetson-nixos`, shallow clone 2026-11-11).
+- Armbian: `extensions/jetson-l4t/README.md`, `files/l4t/install-l4t.sh`, `files/graphics/install-gbm.sh`, `files/tools/install-desktop.sh`, `files/dkms/0007,0013,0015*.patch`, `files/modprobe/denylist-nvidia-pci.conf` at `https://github.com/CybrixSystems/armbian-build/tree/b673d05018528b6735408bd777f4e3bf33d5becf`.
+- OE4T `linux-nvgpu` and `linux-nv-oot` branch `patches-r36.5`: `drivers/gpu/nvgpu/os/linux/{ioctl_as,ioctl_ctrl,vm,ioctl}.c`, `include/uapi/linux/nvgpu*.h`; `drivers/gpu/{Makefile,host1x/dev.c,drm/tegra/{Makefile,drm.c,dc.c,hub.c}}`; `drivers/video/tegra/nvmap/nvmap_dev.c`, `include/uapi/linux/nvmap.h`. R35.6.5 counterparts from the public sources on build-host (`~/xavier-build/kernel/ks/kernel/{nvgpu,nvidia}`).
+- Library analysis: `nvidia-l4t-core`/`-cuda` 35.6.5 (t194 feed) and 36.5.2 (t234 feed), `cuda-compat-12-6` 12.6.36890662-1; `strings`/`nm -D` on `libnvrm_{gpu,mem,host1x}.so`, `libcuda.so.1`.
+- cuDNN support matrix: <https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.0/reference/support-matrix.html>.
