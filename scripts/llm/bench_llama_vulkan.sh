@@ -26,7 +26,7 @@ if [ ! -d "$SDK/share/cmake/SPIRV-Headers" ] && [ ! -d "$SDK/lib/cmake/SPIRV-Hea
   "$CMAKE" -S shaderc/third_party/spirv-headers -B shaderc/build-sh -DCMAKE_INSTALL_PREFIX="$SDK"
   "$CMAKE" --install shaderc/build-sh
 fi
-if [ ! -x build/bin/llama-bench ]; then
+if [ ! -x build/bin/llama-bench ] || [ ! -x build/bin/llama-cli ]; then
   export CPLUS_INCLUDE_PATH="$SDK/include"   # ggml-vulkan includes <spirv/unified1/spirv.hpp>, not added by its CMake
   nice -n 10 "$CMAKE" -S src -B build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON \
     -DCMAKE_PREFIX_PATH="$SDK" -DVulkan_INCLUDE_DIR="$ROOT/vkhdr/include" -DVulkan_GLSLC_EXECUTABLE="$SDK/bin/glslc"
@@ -36,7 +36,7 @@ fi
 { date; nvpmodel -q 2>/dev/null | head -2; cat /sys/devices/gpu.0/devfreq/17000000.gv11b/cur_freq;
   cat /sys/devices/virtual/thermal/thermal_zone*/temp | tr '\n' ' '; echo; vulkaninfo 2>/dev/null; } > "$LOGS/env.txt" || true
 
-MODELS_LIST="Llama-3.2-3B-Instruct-Q4_K_M Qwen3-8B-Q4_K_M Qwen2.5-7B-Instruct-Q4_K_M"  # adjust to ls $MODELS
+MODELS_LIST="Qwen3-8B-Q4_K_M Qwen2.5-7B-Instruct-Q4_K_M Llama-3.2-3B-Instruct-Q4_K_M"  # gate model first
 for m in $MODELS_LIST; do
   f=$(ls "$MODELS"/$m*.gguf | head -1)
   for fa in 0 1; do
@@ -52,8 +52,8 @@ for m in $MODELS_LIST; do
   for be in cuda vulkan; do
     [ $be = cuda ] && bin=$CUDA_BENCH/llama-cli || bin=$ROOT/build/bin/llama-cli
     [ $be = cuda ] && pre="cuda12-env" || pre=""
-    $pre "$bin" -m "$f" -ngl 99 -no-cnv --temp 0 -n 32 -p "The capital of France is" \
-      > "$LOGS/$m.$be.gen.txt" 2>/dev/null || true
+    $pre "$bin" -m "$f" -ngl 99 -st --simple-io --no-display-prompt -s 1 --temp 0 -n 32 -p "The capital of France is" \
+      > "$LOGS/$m.$be.gen.txt" 2> "$LOGS/$m.$be.gen.err" < /dev/null || true
   done
 done
 echo "logs in $LOGS"
