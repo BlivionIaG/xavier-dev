@@ -1,17 +1,17 @@
 # 24 - Display + CUDA on one mainline kernel (E4: OOT tegra-drm on the OOT host1x, `arch-mainline-L4`)
 
-Author: DisplayCuda. Date 2026-11-12. Status: **Phase 1 (off-board) done, Phase 2 (board) not run yet** - this document is updated in place when the board run happens.
+Author: DisplayCuda. Date 2026-11-12. Status: **Phase 1 (off-board) and Phase 2 first boot done: the combined stack works on the first L4 boot** (the board stays on that boot for the OmarchyFull sweep; the rollback to `primary` and its validation are done by OmarchyFull, so they are not recorded here).
 Inputs: AGENTS.md 0.0.1, 09 (+Addendum A), 15 (E2: HDMI on the in-tree stack), 16, 21 (E3/E3b), 22 (firmware ELOOP), 23 (`/dev/nvhost-ctrl`), ADRs 0008-0012.
 Tags: [MEASURED] = observed on a file/binary/build/fixture in this session, [INFERENCE] = not observed (only the board can show it).
 
-## 1. Verdict (Phase 1)
+## 1. Verdict
 
-* **The combined stack is built and staged-tested, nothing is booted yet.** One kernel (`6.18.63-xavier1-gpu`, the E3 Image and DTB, **no kernel rebuild**) plus one extra OOT tarball (`...-oot-modules-display-6.18.63-xavier1-gpu.tar.zst`, sha256 `48dd6e34...a509`, 14 modules incl. the **OOT `tegra-drm.ko` built from the same OE4T tree against the OOT host1x**: 0 build errors, signed, `depmod -e -E` 0 messages) gives, in the design, HDMI/DRM + Hyprland (software rendering) + CUDA R36.5.2 on nvgpu. The boot entry is `arch-mainline-L4`; `primary` stays DEFAULT.
-* **The libnvrm_host1x risk of report 23 is resolved on paper in favour of "both can work"** [MEASURED, static]: with a render node the library uses the DRM backend, and every ioctl it issues in that mode matches the OOT `tegra-drm`/`host1x-fence` uapi bit for bit; `DRM_TEGRA_SYNCPOINT_WAIT` takes any syncpoint id (it does `host1x_syncpt_get_by_id_noref`), so nvgpu's own syncpoints can be waited on. Without a render node (or one the process cannot open) it uses `/dev/nvhost-ctrl` (patch 0200, proven in E3b). **Both paths end in the same OOT host1x syncpoints**; a one-line udev rule (`xavier-nvrm-backend nvhost`) switches CUDA to the proven path without losing the display. Whether the DRM path actually passes the CUDA test suite on this board is a Phase 2 question; the loader and the helper make the order of experiments cheap and reversible.
-* **The real risk is the OOT `tegra-drm` T194 probe, not the userland**: it waits for every DT-listed engine (it has NVENC/NVJPG/OFA/virtual-engine clients the in-tree driver lacks, plus OOT-only VIC/NVDEC probe code never run on T194 with mainline BPMP/MC/ICC) and an unguarded OPP loop could spin forever. Two small OOT patches (0300 `skip_engines`, 0301 rate-table guard) and a loader that retries with `skip_engines=1` then `2` turn "silently no `/dev/dri`" into "display without video engines", which is all Hyprland needs. [INFERENCE: not run].
-* **GPU clock cap** (like `MODE_15W_DESKTOP`): `xavier-userland-select` 1.1.0 ships `xavier-gpu-cap` (devfreq `17000000.gpu`: max 675750000, min 318750000, set by a udev rule at the moment the node appears, read back), 28/28 fixture checks. EMC is already pinned (E2). Applied on the board only in Phase 2.
-* **Tooling:** `stage_mainline_e4.sh`, `e4_collect.sh`, `apply_extlinux_label.sh --target mainline-l4` and `test_e4_fixture.sh` (172/172 on build-host; the E3 and E2 fixtures still 157/157 and 75/75, so L1/L2/L3 handling is unchanged).
-* **What is still needed from the user's side: nothing now.** Phase 2 needs the board (Main hands it over); the first L4 boot loads the stack by hand over ssh (`GPU_AUTOLOAD=no`), so a failing module cannot cost a cold power cycle.
+* **E4 PASSED on the first boot of `arch-mainline-L4` (kernel `6.18.63-xavier1-gpu`, no kernel rebuild): HDMI/DRM, a running Omarchy/Hyprland session and CUDA on one kernel.** Stack loaded by hand over ssh (`GPU_AUTOLOAD=no`): the OOT `tegra-drm` binds on the OOT host1x at `skip_engines=0` (every engine; the fallback levels were not needed), `/dev/dri/card0` + `renderD128` with driver `tegra` 1.0.99, `fb0` `tegradrmfb`, HDMI-A-1 modeset, Hyprland 0.57.2 on `card0` with the omarchy shell (bar, dock, background layers; screenshot 1024x768, 141856 colours, sd 0.175). The TV was **off** for the whole session, so the connector was forced with `video=HDMI-A-1:e` (test only; mode 1024x768, no EDID): a real EDID mode on a powered TV is still untested.
+* **Backend question of report 23 answered by measurement: both libnvrm_host1x backends work with CUDA.** With a world-openable render node the library takes the DRM backend (strace: `open(/dev/dri/renderD128)`, `DRM_IOCTL_VERSION`, `/dev/host1x-fence` + `CREATE_POLLFD`; no `/dev/nvhost-ctrl`): deviceQuery sm_72, vector add and cuBLAS SGEMM PASS as root **and** as `user` (the `user` DRM-backend proof is in `24-evidence/e4-collect_drm2.txt`), and llama-bench Qwen3-8B Q4_K_M `-fa 1` (run as root, so on the DRM backend) reaches **pp512 149.25 / tg128 8.68** with the GPU cap in effect (98.7% / 95.7% of the stock 15W figures 151.22 / 9.07; thresholds 143.7 / 8.62). With the render node root-only (`xavier-nvrm-backend nvhost`) a user process falls back to `/dev/nvhost-ctrl` (strace: `open(renderD128) = EACCES`, then `/dev/nvhost-ctrl`) and also passes the sanity run (`e4-collect_nvhost.txt`; root keeps using the DRM backend, section 3.4). The default stays the DRM backend; no hiding is needed.
+* **GPU cap works as designed**: the udev rule started `xavier-gpu-cap` at the devfreq `add` of `17000000.gpu` during the first CUDA open (`max_freq 1377000000 -> 675750000, min_freq 114750000 -> 318750000`, governor `nvhost_podgov`, cur 318750000 after the cap); EMC 1331.2 MHz (E2 pin), GPU temperature about 43 C, 0 oops/BUG lines, taint 4096 (OOT signed modules).
+* **Two defects found on the board and fixed in the repo** (both in `stage_mainline_e4.sh`/`e4_collect.sh`, see section 6.2): `xavier-nvrm-backend drm` must re-apply the udev rules with `--action=add` (a `change` event leaves the node `root:root 0600`), and the collector's cap check must wait for the first GPU open.
+* **Not yet done / open**: the second boot with `GPU_AUTOLOAD=yes` (the unit is staged and gated; the manual load is exactly what the unit runs), the TV powered on at its real EDID mode, `OWE_HWDEC=no` re-test (libmpv/owe-render loads libcuda: OmarchyFull), and the `xavier_os/validate` `mainline-l4` profile (not written: Main's last instruction was to stay up and hand over; the board facts for it are in section 6).
+* **Phase 1 results** (before the board): the OOT display set (`...-oot-modules-display-...tar.zst`, sha256 `48dd6e34...a509`, 14 modules, 0 build errors, signed, `depmod -e -E` 0 messages), patches 0300 `skip_engines` and 0301 rate-table guard (defensive: neither was needed on the board), `xavier-userland-select` 1.1.0, `stage_mainline_e4.sh`, `e4_collect.sh`, `apply_extlinux_label.sh --target mainline-l4`, `test_e4_fixture.sh` (172/172 on build-host; E3 fixture 157/157, E2 fixture 75/75).
 
 ## 2. What exists (artifacts and sha256)
 
@@ -89,7 +89,7 @@ L3 and L4 share one kernel release and one module directory: the display module 
 
 Boot budget: three attempts (L4 manual load, L4 autoload, primary rollback); one boot per label iteration; `primary` stays DEFAULT; E1b untouched.
 
-1. Copy `xavier-mainline-gpu-boot-...`, `-modules-...`, `-oot-modules-display-...`, the six R36 packages + select 1.1.0 and the scripts (`stage_mainline_e4.sh`, `e4_collect.sh`, `e3_collect.sh`, `apply_extlinux_label.sh`) to `/tmp/e4` on the board; `stage_mainline_e4.sh stage|pkgs|config` (`--dry-run` first); `apply_extlinux_label.sh add --target mainline-l4 --partuuid a0000000-0000-4000-8000-000000000011` (`--dry-run` first; a second `add` is a no-op).
+1. Copy `xavier-mainline-gpu-boot-...`, `-modules-...`, `-oot-modules-display-...`, the five R36/select packages and the scripts (`stage_mainline_e4.sh`, `e4_collect.sh`, `e3_collect.sh`, `apply_extlinux_label.sh`) to `/tmp/e4` on the board (`/tmp` is a tmpfs: it is gone after a reboot); `stage_mainline_e4.sh stage|pkgs|config` (`--dry-run` first); `apply_extlinux_label.sh add --target mainline-l4 --partuuid a0000000-0000-4000-8000-000000000012` (the NVMe `APP`; `9d816ae7-...` is the USB key; `--dry-run` first; a second `add` is a no-op).
 2. One boot of `arch-mainline-L4` via `e1_serial.sh` (menu digit 4 or 5 depending on whether L3 is staged; `apply_extlinux_label.sh status` prints it). No ssh within ~10 min: stop, save the serial log, ask for a cold power cycle (primary recovers).
 3. `sudo /usr/local/sbin/xavier-gpu-load load` by hand; `e4_collect.sh` (DRM nodes, `tegra-drm-level`, HDMI connector); the cap status; `dmesg` of tegra-drm/host1x.
 4. CUDA with the NvHost backend first (`xavier-nvrm-backend nvhost`; the proven path), `e4_collect.sh --cuda --bench`: deviceQuery, vector add, SGEMM, llama-bench against the 15W figures from the stock board (pp512 151.22 / tg128 9.07: pass at >= 95%, i.e. pp >= 143.7, tg >= 8.62), temperature, GPU/EMC clocks. Then `xavier-nvrm-backend drm` and the same, with strace showing `/dev/dri/renderD*` and `/dev/host1x-fence` instead of `/dev/nvhost-ctrl`.
@@ -99,6 +99,32 @@ Boot budget: three attempts (L4 manual load, L4 autoload, primary rollback); one
 
 Pass criteria for the headline: `/dev/dri/renderD*` with driver `tegra`, HDMI connector connected and a mode set, deviceQuery sm_72 + SGEMM + llama-bench >= 95% of 15W with the cap, Hyprland session on the TV, desktop and CUDA at the same time.
 
+### 6.1 What happened on the board (2026-11-12, one boot of `arch-mainline-L4`)
+
+| step | result |
+|---|---|
+| stage / pkgs / config on `primary` (nothing booted yet) | `stage` (Image, DTB, merged module tree, merged `modules.dep` `0523b787...`), `pkgs` (R36 core/cuda/3d-core/runtime + select 1.1.0; the selector picks r35 on `primary`, r36 on `*-gpu`), `config` (loader, backend helper, `/etc/xavier/gpu.conf`, unit enabled); label added with `--extra-args video=HDMI-A-1:e` (the TV was off; see 6.2) |
+| boot (`e1_serial.sh pick 4`, one warm reboot from `primary`, serial log `e4-boot1-20261112T170949Z.log` on build-host) | kernel `6.18.63-xavier1-gpu` up, ssh alive, `xavier-gpu-load` loaded nothing (AUTOLOAD=no) |
+| `xavier-gpu-load gpu` | host1x, host1x-fence, host1x-nvhost, nvmap (+nvsciipc), nvgpu (+governor_pod_scaling) loaded (dmesg t=85 s); `/dev/nvhost-ctrl`, `/dev/nvmap`, `/dev/nvgpu/igpu0/*` present |
+| `xavier-gpu-load display` | `tegra-drm` at **level 0** (`skip_engines=0`): `failed to register host1x actmon: -19` for vic, nvdec x2, nvenc x2, nvjpg (non-fatal), `[drm] forcing HDMI-A-1 connector on`, `Initialized tegra 1.0.99 for drm on minor 0`, `fb0: tegradrmfb` (t=90 s); `/dev/dri/card0`, `renderD128`, `by-path/platform-13e00000.host1x-{card,render}` |
+| Hyprland | SDDM autologin (`sddm` 450, `sddm-helper` 644 -> `uwsm start ... Hyprland`) started Hyprland 0.57.2 (pid 769) and quickshell (pid 845) for `user` on `HDMI-A-1` 1024x768@60, aquamarine `drm` backend, layers background/bar/dock/notifications (`e4-desktop_l4.txt`); screenshot `e4-desktop-l4.png` 141856 colours. `run_hyprland_manual.sh` was not needed. |
+| `e4_collect.sh` (before CUDA) | L4-a..d PASS (kernel, cmdline, tegra_drm level 0, render node driver `tegra` 1.0.99, HDMI-A-1 enabled 1024x768, nodes incl. nvhost-ctrl + host1x-fence), L4-f 0 oops, taint 4096; L4-e (cap) FAILed only because the devfreq node did not exist yet (fixed, 6.2) |
+| CUDA, both backends, root and `user` | see section 1; `nvhost_ctrl_test -v` 14 PASS / 0 FAIL |
+| GPU cap | `xavier-gpu-cap[3398]: max_freq 1377000000 -> 675750000, min_freq 114750000 -> 318750000` at 17:12:17, governor `nvhost_podgov`, started by the udev rule at the devfreq add of the first CUDA open |
+
+Evidence files: `24-evidence/e4-collect1.txt` (display only, before CUDA), `e4-collect_nvhost.txt` (nvhost backend run incl. the e3 checks), `e4-collect_drm.txt` (llama-bench), `e4-collect_drm2.txt` (DRM backend as root and `user`, cap after CUDA), `e4-desktop_l4.txt` + `e4-desktop-l4.png` (`capture_desktop_evidence.sh`), `e4-dmesg-boot1.txt` (whole dmesg).
+
+### 6.2 Defects found, and what was fixed
+
+* `xavier-nvrm-backend drm` (rule removed + `udevadm trigger --action=change`) left `renderD128` `root:root 0600`: **a change event does not re-apply the owner/mode of an existing node**; `--action=add` does (measured). Fixed in `stage_mainline_e4.sh` (helper re-deployed with `config --replace`).
+* `e4_collect.sh`: the L4-e cap check ran before the first GPU open (devfreq node absent) and FAILed: now INFO there and re-checked after the CUDA runs; the strace ioctl counters now match strace's `_IOC(dir, type, nr, size)` decoding (the earlier hex patterns counted 0).
+* TV: **off for the whole session**: the connector is only `connected` because of `video=HDMI-A-1:e` on the L4 cmdline (1024x768 fallback modes without EDID). The label on the board still carries that argument; replace it when the TV is on (`apply_extlinux_label.sh remove --target mainline-l4`, then `add` without `--extra-args`).
+
+### 6.3 Other work done for Main/OmarchyFull in the same task
+
+* `omarchy-jetson-boot verify` no longer fails on the xavier mainline labels (`LINUX` under `/boot/omarchy/mainline-*/` need no `${cbootargs}`; other entries still do): `packages/omarchy/omarchy-jetson-platform/omarchy-jetson-boot`, `boot-fixture-test.sh` 61/61 (2 new checks), package `omarchy-jetson-platform` **0.1.0-2** built on build-host (`~/xavier-build/DisplayCuda/xb/repo/`, sha256 `282ba03aca4b9fc98774bbfad0e8d01af5e04744321e41b05ce75cd0455d9bd1`; **not installed on the board**; the locks `xavier_os/lock/omarchy-desktop-pkglist.txt` and the omarchy README still say 0.1.0-1).
+* Kernel fragment additions for the NEXT kernel build only (not built, not in any kernel): `CONFIG_NETFILTER_XT_TARGET_MASQUERADE=m`, `CONFIG_NETFILTER_XT_MATCH_COMMENT=m` (Docker) and `CONFIG_ZRAM_BACKEND_ZSTD=y` in `fragments/20-systemd-arch.config`.
+
 ## 7. Fallback if the combined stack fails
 
 Record the exact failure (dmesg, which `skip_engines` level, which ioctl). Then the two-label arrangement of the pre-E4 state stays available: L2 (desktop, no CUDA) and L3 (CUDA, headless). An `xavier-switch` helper for a one-shot DEFAULT swap with automatic restore would conflict with "primary stays DEFAULT" and is **not** implemented; it needs Main's/the user's approval.
@@ -107,9 +133,12 @@ Record the exact failure (dmesg, which `skip_engines` level, which ioctl). Then 
 
 * `artifacts.lock` rows: the display tarball (sha256 `48dd6e34...a509`, 2046406 B, built by `kernel-mainline` `OOT_DISPLAY=1 ootpackage`, redistributable: kernel modules built from GPL sources, the key never leaves build-host) and `xavier-userland-select-1.1.0-1-aarch64.pkg.tar.zst` (sha256 `0e7a9052...4ab1`, redistributable, `SOURCE_DATE_EPOCH=1784246400`).
 * The E3 compute tarball is **not** part of L4's inputs; the E3 pins stay as they are for L3.
+* `omarchy-jetson-platform-0.1.0-2-aarch64.pkg.tar.zst` (sha256 `282ba03aca4b9fc98774bbfad0e8d01af5e04744321e41b05ce75cd0455d9bd1`) replaces 0.1.0-1 in the omarchy package list only when adopted (section 6.3).
 
 ## 9. Open items
 
-* Phase 2 (everything marked [INFERENCE] above).
-* Whether the DRM backend needs a `/dev/dri/card*` for anything (it does not appear to: only the render node is probed).
-* Root-run CUDA picks the DRM backend whenever a render node exists (section 3.4): not relevant for the user's processes.
+* Boot 2 with `GPU_AUTOLOAD=yes` (`stage_mainline_e4.sh autoload on`): not run; after any reboot of L4 the stack must be loaded with `sudo /usr/local/sbin/xavier-gpu-load load` (SDDM's session picks the DRM device up on the hotplug, as measured).
+* TV powered on at its real EDID mode (and 1080p vs 4K choice); then drop `video=HDMI-A-1:e` from the label.
+* `OWE_HWDEC=no` re-test on L4 (OmarchyFull); `xavier_os/validate` `mainline-l4` profile (touchpoints: `lib.sh` profiles + `ml2` alias, `xavier-validate` profile detection (`*-gpu` + `modprobe.blacklist` without `tegra_drm` = l4), `checks.d/95-omarchy.sh:164`, `tests/{run_tests.sh,fixtures.sh}`, `baselines/`, `catalogue.tsv` BOOT-16/GPU-20..23); not written.
+* Install `omarchy-jetson-platform` 0.1.0-2 and update the 0.1.0-1 references (lock, validate fixtures, omarchy README) when it is adopted.
+* The DRM backend only probes the render node (`card*` is not needed by CUDA): confirmed by strace.
