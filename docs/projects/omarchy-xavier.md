@@ -18,7 +18,7 @@ the NVIDIA 5.10 stock-kernel path is only the known-good fallback and comparison
 | S5 | Reboot loop x10 + 24 h soak with no lockout and no CUDA fault | loop script output |
 | S6 | Updates (`omarchy update` / pacman) keep kernel + modules + boot files consistent, with rollback | update drill |
 | S7 | Fewer vulnerabilities than the stock stack: monthly kernel stable bumps, hardened kernel fragment, sandboxed GPU device nodes, signed repo, CVE tracking (report 12) | security report 12 + audit run |
-| S8 | Ubuntu 20.04 removed from the board: Arch Linux ARM boots from the internal NVMe (APP) by itself, the USB key is a rescue medium only, no Ubuntu rootfs left on any board storage | `verify_nvme_arch.sh` output in `post-nvme-<date>.txt`, `nvbootctrl`/slot A `00000000`, reboot loop x10, `dumpe2fs -h` (no `metadata_csum_seed`), backup record on build-host; eMMC stale APP copy emptied (ADR 0011, report 17) |
+| S8 | Ubuntu 20.04 removed from the board: Arch Linux ARM boots from the internal NVMe (APP) by itself, the USB key is a rescue medium only, no Ubuntu rootfs left on any board storage | `verify_nvme_arch.sh` output in `post-ubuntu-exit-20261112.txt`, `nvbootctrl`/slot A `00000000`, reboot loop x10, `dumpe2fs -h` (no `metadata_csum_seed`), backup record on build-host; eMMC stale APP copy emptied (ADR 0011, report 17). **Status 2026-11-12: NVMe part met (11/11 boots, DEFAULT primary); NOT fully met until the key-unplugged cold boot and the eMMC copy are done** |
 
 ## Tracks
 | Track | What | Owner dir / doc | State |
@@ -29,7 +29,7 @@ the NVIDIA 5.10 stock-kernel path is only the known-good fallback and comparison
 | D Omarchy | omarchy-lite done; full desktop edition (Hyprland, llvmpipe) | `xavier_os/packages/omarchy*`, report 10 | package and patches built off-board (report 10); not installed or booted on the board |
 | E Storage/boot layout | permanent rootfs on NVMe (btrfs `ARCH`), boot files on APP, kernel update hooks | report 08 | designed; not started (D4/APP shrink vs in-place replace undecided, direction update 3) |
 | F Release | repo signing, reproducible image, docs, upstream PRs (Omarchy platform, kernel patches) | - | later |
-| G Ubuntu exit | verified backup of the Ubuntu rootfs to build-host, in-place replacement of APP's contents by the Arch rootfs (keeps the filesystem, UEFI-safe), rollback, post-boot verifier, eMMC stale copy retired | `xavier_os/scripts/migrate/`, ADR 0011, report 17 | runbook + scripts written and tested on loop-device fixtures on build-host (158 checks); **not run on the board** (board busy with E2; needs go/no-go in report 17 section 2) |
+| G Ubuntu exit | verified backup of the Ubuntu rootfs to build-host, in-place replacement of APP's contents by the Arch rootfs (keeps the filesystem, UEFI-safe), rollback, post-boot verifier, eMMC stale copy retired | `xavier_os/scripts/migrate/`, ADR 0011, report 17 | **executed 2026-11-12**: backup verified (22.7 GB), APP replaced, NVMe Arch boots by DEFAULT, verifier 33/0, reboot loop 10/10 + default boot (report 17 section 11); **open:** cold boot without the key (physical), mainline L1/L2 from the NVMe, eMMC stale copy (needs its own go after the 14-day soak) |
 
 ## Gates and ladder for the mainline kernel (stop at the first failure, fall back to the stock-kernel Arch entry)
 1. L1 boots to an Arch shell from USB, serial only, no GPU module. **PASSED 2026-11-11** (`6.18.63-xavier1`, label `arch-mainline-L1`, report 14).

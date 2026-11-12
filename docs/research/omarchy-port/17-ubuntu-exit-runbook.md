@@ -3,11 +3,11 @@
 Author: UbuntuExit, 2026-11-12. Goal (user, repeated 2026-11-12): "move out of Ubuntu 20.04". Charter: success criterion **S8**, track **G**.
 Decision and alternatives: `docs/decisions/0011-retire-ubuntu-2004.md`. Tooling: `xavier_os/scripts/migrate/` (`backup_ubuntu_rootfs.sh`, `migrate_nvme_to_arch.sh`, `verify_nvme_arch.sh`, `common.sh`, `test_migrate_fixture.sh`).
 
-**State of this document: prepared and rehearsed off-board only.** The board was busy with the E2 boot test, so nothing here was run on it, not even read-only. Every command below was exercised against loop-device fixtures on build-host (section 8, 158 checks, 3 consecutive green runs); what the fixtures cannot prove is listed in section 9 and every such statement here is marked **[INFERENCE]**. The first real action on the board is the go/no-go of section 2.
+**State of this document: EXECUTED on the real board on 2026-11-12 (section 11). Ubuntu 20.04 is retired from the NVMe: `/dev/nvme0n1p1` now boots Arch Linux ARM by default, 11 of 11 boots passed, a verified 22.7 GB backup of Ubuntu is on build-host; the cold boot without the key and the eMMC copy are still open (section 9).** Everything in sections 2-8 was prepared and rehearsed first on loop-device fixtures on build-host (section 8, 158 checks, green after the real-run fixes too).
 
 ## 1. What happens, in one paragraph
 
-Boot the board from the Arch USB key (label `arch-usb`, so `/dev/nvme0n1p1` is not mounted). Stream a **verified backup** of the Ubuntu rootfs to build-host (sha256 on both sides plus `tar --compare` against the read-only source). Stage the boot payload and a trial `extlinux.conf` (DEFAULT stays the key). Erase everything on APP except the boot payload (`/boot/{Image,initrd,dtb,extlinux,omarchy}`), the models and a moved copy of Ubuntu's home, and clone the key's rootfs into it with `rsync`. **The filesystem is never recreated**: same UUID, same PARTUUID, same features (no `mkfs`, no `tune2fs`; UEFI's Ext4Dxe keeps reading it, ADR 0007). Fix up `fstab`/identity, verify, boot the NVMe once from the menu (`primary`), run the post-boot checklist, 10 reboots, then flip `DEFAULT` to `primary`. The key stays as rescue. Rollback exists after every step.
+Boot the board from the Arch USB key (label `arch-usb`, so `/dev/nvme0n1p1` is not mounted). Stream a **verified backup** of the Ubuntu rootfs to build-host (sha256 on both sides plus `tar --compare` against the read-only source). Stage the boot payload and a trial `extlinux.conf` (DEFAULT stays the key). Erase everything on APP except the boot payload (the entire `/boot`, 142 MB), the models and a moved copy of Ubuntu's home, and clone the key's rootfs into it with `rsync`. **The filesystem is never recreated**: same UUID, same PARTUUID, same features (no `mkfs`, no `tune2fs`; UEFI's Ext4Dxe keeps reading it, ADR 0007). Fix up `fstab`/identity, verify, boot the NVMe once from the menu (`primary`), run the post-boot checklist, 10 reboots, then flip `DEFAULT` to `primary`. The key stays as rescue. Rollback exists after every step.
 
 ```
  Mac ──ssh -A──▶ board (booted from the key, APP unmounted)             build-host
@@ -160,7 +160,7 @@ Effects: `extlinux.conf.ubuntu-premigrate` copy on APP; `boot-payload.tar` (+ sh
 sudo bash ~/migrate/migrate_nvme_to_arch.sh wipe-and-extract --dry-run          # lists every rm and the rsync; changes nothing
 sudo bash ~/migrate/migrate_nvme_to_arch.sh wipe-and-extract --yes --confirm <UUID printed by plan>
 ```
-Order of operations: all guards; phase marker `/.xavier-migrate-state` = `wiping`; Ubuntu's `/home/user` moved to `/home/user/ubuntu-backup`; remove every top-level entry except `mnt/llm-models`, `boot/{Image,initrd,dtb,extlinux,omarchy}`, `lost+found`, the marker and the moved home; `rsync -aHAX --numeric-ids -x` of the key's rootfs (excluding `proc sys dev run tmp mnt/* boot/* var/cache/pacman/pkg var/tmp journal gpg sockets`); marker `extracted`. Interrupted anywhere (power loss, ssh drop): run the same command again, it resumes (`wiping` re-wipes what remains, `extracted` re-syncs); a completed migration is never wiped again without `--redo`. The boot payload is never removed, so a reboot after an interruption still reaches the menu and the key. Expected tail: `PASS clone complete; phase is now 'extracted'`, then `next: fixup --yes, then verify`. Time [INFERENCE]: erasing 41 GB 1-3 min, cloning about 11 GB from the key 5-15 min.
+Order of operations: all guards; phase marker `/.xavier-migrate-state` = `wiping`; Ubuntu's `/home/user` moved to `/home/user/ubuntu-backup`; remove every top-level entry except `mnt/llm-models`, `boot` (all of it), `lost+found`, the marker and the moved home; `rsync -aHAX --numeric-ids -x` of the key's rootfs (excluding `proc sys dev run tmp mnt/* boot/* var/cache/pacman/pkg var/tmp journal gpg sockets`); marker `extracted`. Interrupted anywhere (power loss, ssh drop): run the same command again, it resumes (`wiping` re-wipes what remains, `extracted` re-syncs); a completed migration is never wiped again without `--redo`. The boot payload is never removed, so a reboot after an interruption still reaches the menu and the key. Expected tail: `PASS clone complete; phase is now 'extracted'`, then `next: fixup --yes, then verify`. Measured on the board: erase under 45 s, clone of 8.6 GB 2.5 min. In `--dry-run` the clone's `rsync -n` reports rc 23 ("could not make way for new symlink usr/sbin"): nothing was erased, so the old Ubuntu directories block the Arch symlinks; this is expected and only a WARNING in dry-run.
 
 ### Step 11 - fixup and verify (key)
 ```bash
@@ -185,24 +185,12 @@ sudo bash ~/migrate/verify_nvme_arch.sh --cuda --bench /mnt/llm-models/<Qwen3-8B
 (`~/migrate` came along in the cloned home directory; the models are in `/mnt/llm-models`, kept in place.) Checks: root PARTUUID == NVMe APP and `rw`, cmdline `root=`, `fstab` UUID == running root UUID, no `metadata_csum_seed` and no forbidden features, identity (hostname, host key, user, `authorized_keys`, sudoers, machine-id, sshd active, MAC), `/boot/Image` and `/boot/initrd` sha256, extlinux validity and label roots, no Ubuntu remnants, `nv-update-verifier` ran this boot and exited 0, `RootfsStatusSlotA = 0700000000000000` (efivar), `nvbootctrl` slot 0 normal, `nvgpu`/`nvmap` loaded and `/dev/nvhost-gpu`, `is-system-running`, no failed units, dmesg without `EXT4-fs error|BUG|Oops|Call trace|blk_update_request|I/O error|nvme timeout`, rescue key present. `--cuda`: `deviceQuery` PASS and a 7.2 device (CUDA 12.2 compat environment). `--bench`: llama-bench pp512/tg128 within 5 % of the Phase C numbers 151.22 / 9.07 tok/s (MODE_15W_DESKTOP; no `nvpmodel` change is made). Expected last line: `== verify_nvme_arch: N pass, 0 fail, 0 warn`. Save the output as `docs/research/state-snapshots/post-nvme-<date>.txt` (it contains no secret). The static mode used by the fixtures (`--static --root DIR`) ran 18 checks, 18 pass.
 
 ### Step 14 - reboot loop x10 (build-host, against the NVMe Arch)
-Adapted from report 08 section 4 (not run on the NVMe yet; **untested adaptation**). `K=0` while DEFAULT is `arch-usb`, empty after step 15.
+Run from a workstation that can ssh to the board and to build-host (it only reboots the board; serial is touched only through `e1_serial.sh` on build-host, never directly). Start the single serial reader first (`~/xavier-build/e1_serial.sh start nvme-loop`).
 ```bash
-ARCH='ssh -o HostKeyAlias=xavier-arch user@192.0.2.11'; K=0
-LOG=~/xavier-build/serial/nvme-loop-$(date -u +%Y%m%dT%H%M%SZ).log     # the single serial reader appends here (e1_serial.sh start)
-for i in $(seq 1 10); do
-  off=$(stat -c %s "$LOG"); t0=$(date +%s)
-  $ARCH 'sudo systemctl reboot' || true
-  until tail -c +$((off+1)) "$LOG" | grep -qE 'Booting Linux Kernel|Starting L4T initial'; do
-    [ -n "$K" ] && printf '%s' "$K" | sudo tee /dev/ttyUSB3 >/dev/null; sleep 0.2; (( $(date +%s)-t0 < 150 )) || break; done
-  until tail -c +$((off+1)) "$LOG" | grep -q 'login: '; do sleep 1; (( $(date +%s)-t0 < 150 )) || break; done
-  t1=$(date +%s); sleep 5
-  echo "iter $i login_s=$((t1-t0))"
-  $ARCH 'findmnt -no SOURCE,FSTYPE /; xxd -p /sys/firmware/efi/efivars/RootfsStatusSlotA-781e084c-a330-417c-b678-38e696380cb9;
-    systemctl is-system-running; systemctl --failed --no-legend | wc -l; journalctl -b -u nv-update-verifier -o cat --no-pager | tail -2;
-    sudo dmesg -l err,crit,alert,emerg | wc -l; lsmod | grep -c nvgpu'
-done
+xavier_os/scripts/migrate/reboot_loop.sh --count 10 --digit 0     # DEFAULT is still arch-usb: press 0 (the NVMe) on every boot
+xavier_os/scripts/migrate/reboot_loop.sh --count 1 --digit ''     # after step 15: no key press, DEFAULT boots the NVMe
 ```
-Pass for all 10 (report 08): `login:` within 120 s; root is `/dev/nvme0n1p1`; slot A `0700000000000000`; verify service exit 0; 0 failed units; `running`; no EXT4/NVMe errors; `nvgpu` loaded. Any failure: stop, go to the key (digit 1), investigate, no further reboots into the NVMe until understood.
+(`ARCH_SSH` / `BUILD-HOST_SSH` / `LOGIN_MAX_S` env vars adjust the transports; `--dry-run` prints the plan.) Each boot: `e1_serial.sh pick` presses the menu digit, `await 'login: '` measures the serial login, then the script waits for ssh with a new boot id and checks root, slot A, verifier, `is-system-running`, failed units, dmesg and nvgpu. Pass for all 10 (report 08): `login:` within 120 s; root is `/dev/nvme0n1p1`; slot A `0700000000000000`; verify service exit 0; 0 failed units; `running`; no EXT4/NVMe errors; `nvgpu` loaded. The first failure stops the loop: go to the key (digit 1), investigate, no further reboots into the NVMe until understood. Run on the real board: 10/10 PASS (section 11).
 
 ### Step 15 - promote DEFAULT (NVMe Arch)
 ```bash
@@ -253,7 +241,7 @@ root; running from the key (PARTUUID and `root=PARTUUID=` in `/proc/cmdline`); t
 
 Command: `cd ~/xavier-build/UbuntuExit/repo && nice -n 19 sudo bash xavier_os/scripts/migrate/test_migrate_fixture.sh` (copies of the repo scripts; fixture = 2 GiB sparse GPT image, partition 1 `APP` with the board's PARTUUID, ext4 built with `scripts/flash/make_mke2fs_conf.sh` + `orphan_file` like the real APP, an Ubuntu-20.04-like tree with xattrs/ACLs/hard links/fifo/device node/sparse file/odd names/setuid, the real `extlinux.conf` of the board (4 labels), kept models, and an Arch "key root" directory with host key, modules, units). Three consecutive runs: **`RESULT: 158 passed, 0 failed`** each (about 45 s per run, no loop device or mount left behind). Four worlds:
 
-- **A happy path + rollback** (backup with xattr/ACL/default ACL/capability/setuid checks; preflight; stage-boot dry-run changes nothing, real run, idempotent re-run; `extlinux.conf` label order/DEFAULT/blocks byte-identical/mainline roots re-pointed, parsed by the repo's own `apply_extlinux_label.sh status`; wipe-and-extract dry-run changes nothing, kept models byte-identical, Ubuntu home moved, `/boot` is exactly the whitelist, machine state not cloned; resume; fixup idempotent (second run changes no file); `verify --deep`; `verify_nvme_arch.sh --static` 18 pass and a FAIL on an Ubuntu-looking tree; `set-default` refused from the key, accepted from a simulated NVMe root, only `DEFAULT` changes; `rollback --boot-only`; `rollback --full` and the restored tree compared against a block-level copy of the pristine image with `rsync -aHAXnc` (content, owner, mode, xattr, ACL, links): **no difference**; special files, `e2fsck -fn`, no `metadata_csum_seed`; then the whole migration a second time).
+- **A happy path + rollback** (backup with xattr/ACL/default ACL/capability/setuid checks; preflight; stage-boot dry-run changes nothing, real run, idempotent re-run; `extlinux.conf` label order/DEFAULT/blocks byte-identical/mainline roots re-pointed, parsed by the repo's own `apply_extlinux_label.sh status`; wipe-and-extract dry-run changes nothing, kept models byte-identical, Ubuntu home moved, the entire `/boot` survived, machine state not cloned; resume; fixup idempotent (second run changes no file); `verify --deep`; `verify_nvme_arch.sh --static` 18 pass and a FAIL on an Ubuntu-looking tree; `set-default` refused from the key, accepted from a simulated NVMe root, only `DEFAULT` changes; `rollback --boot-only`; `rollback --full` and the restored tree compared against a block-level copy of the pristine image with `rsync -aHAXnc` (content, owner, mode, xattr, ACL, links): **no difference**; special files, `e2fsck -fn`, no `metadata_csum_seed`; then the whole migration a second time).
 - **B guards:** production mode refuses an `XAVIER_TARGET_DEV` override and a non-key host; test mode refuses non-loop targets; `COMPARE=SKIPPED` record refused; root device == target; wrong key PARTUUID; cmdline without the key root; wrong target PARTUUID; target too small; target mounted elsewhere; a subtree mounted below the mountpoint; other ssh host key; missing `nv-update-verifier`; pacman lock; unexpected stock `Image`; **target written after the backup refused by preflight and stage-boot (nothing changed)**; a flipped byte in the archive detected by `verify` and by `rollback --full` **before** anything is wiped (filesystem hash unchanged); target neither Ubuntu nor a migration refused; wipe without `--yes`, without `--confirm`, with a wrong UUID, without stage-boot, without a record.
 - **C interruption:** crash injected after the marker and after the wipe (Ubuntu gone, payload + models + old home survive, nothing left mounted), preflight in that state phase-aware, resume finishes, fixup + `verify --deep`; `rollback --full` from the finished state and from a crashed half-wiped dirty state: restored tree byte-identical again.
 - **D:** an ext4 with `metadata_csum_seed` is refused by backup and preflight.
@@ -266,7 +254,7 @@ ok   backup (tar | zstd | remote, sha256, tar --compare)
      | backup_ubuntu_rootfs.sh: == BACKUP VERIFIED
 ok   preflight passes     (... PASS backup record ...: COMPARE=OK, fs UUID matches, target unchanged since ... == preflight: 16 pass, 0 fail, 1 warn)
 ok   wipe-and-extract --yes --confirm UUID
-     | migrate_nvme_to_arch.sh: == wiping (kept: mnt/llm-models boot/Image boot/initrd boot/dtb boot/extlinux boot/omarchy lost+found .xavier-migrate-state home/ubuntu-20.04-user)
+     | migrate_nvme_to_arch.sh: == wiping (kept: mnt/llm-models boot lost+found .xavier-migrate-state home/ubuntu-20.04-user)
      | PASS  clone complete; phase is now 'extracted'
 ok   fixup --yes          (== fixup: 25 pass, 0 fail)
 ok   verify --deep        (== verify: 33 pass, 0 fail, 1 warn; deep compare: the NVMe equals the key except fstab, release stamp, kept data, boot payload)
@@ -276,19 +264,52 @@ ok   RESTORED TREE IS BYTE-IDENTICAL to the pre-migration copy (rsync -aHAXnc: c
 ```
 Bugs the fixtures caught and that are fixed (so they are not a surprise on the board): `tar --acls` needs `--format=posix`; a stdout-polluted phase peek; a one-second-granular fingerprint that missed a write (now UUID, write time, free blocks/inodes, mount count); a re-run of `stage-boot` that would have overwritten the payload copy with the already-staged files (now kept once, `boot-payload.ok`); `rollback --full` left tool by-products in `/boot/extlinux` (now removed before the extraction, so the directory mtimes restored by tar stay exact) and no longer deletes the boot payload while restoring (a power loss mid-restore keeps a valid `extlinux.conf`).
 
-## 9. What stays unverified until it runs on the real board (all [INFERENCE] until then)
+## 9. What was verified on the real board, and what stays unverified
 
-1. **A read-only mount of APP does not change the write-time fingerprint on the board's 5.10.216-tegra kernel** (fixtures ran on a recent Fedora kernel). If it does, the migration refuses ("written after the backup") with a message naming the cause; the fix is a new backup, not a forced run.
-2. **Tools on the key:** `tar` (GNU, `--xattrs --acls --format=posix`), `zstd`, `rsync`, `e2fsck`/`dumpe2fs` 1.47 (reads `orphan_file`), `ssh`, `xxd` exist in the rootfs tarball's `usr/bin` (checked) but have not been run on the key; step 2 checks them.
-3. **ssh agent forwarding survives `sudo --preserve-env=SSH_AUTH_SOCK`** on the key and the build-host host key is accepted (`StrictHostKeyChecking=accept-new`); the production transport path (`ssh` instead of the test harness's `bash -c`) is the one code path the fixtures cannot run.
-4. **Real size and throughput:** backup 15-40 min, restore 20-40 min, clone 5-15 min are estimates (40 GB read, 1 GbE); the archive size (15-25 GB) is a guess.
-5. **UEFI reads the `extlinux.conf` the script writes** (atomic rename on the NVMe APP, clean unmount, no `needs_recovery`), and menu text/digits are as printed. The format change is limited to `DEFAULT` and the mainline labels' PARTUUID/menu text.
-6. **The stock Image/NVIDIA initrd boots the cloned root on `/dev/nvme0n1p1`** in this layout. It is the same kernel line as `primary` today with a different rootfs content; the initrd that carries `xusb.bin` and mounts the NVMe is unchanged, so the risk is low, but it was only ever tested with the Ubuntu content there.
-7. **Mainline `arch-mainline-L1/L2` booting the NVMe root** (needs NVMe + `nvme` driver in the mainline build: seen at Gen3 x4 in E1, but the root was the key then).
-8. **Which APP L4TLauncher reads** (NVMe vs eMMC): inferred from E1/E2 evidence (labels added only to the NVMe file appeared), never measured directly; step 17 is designed so either answer is safe.
-9. `verify_nvme_arch.sh` dynamic checks (`nv-update-verifier` result, efivar, `nvbootctrl`, `lsmod`, dmesg patterns, deviceQuery/llama-bench parsing) were written against known outputs but ran nowhere; only `--static` is tested.
-10. The reboot-loop snippet in step 14 and the eMMC commands in step 17 are untested adaptations.
+Resolved by the real run (2026-11-12, section 11):
+1. A read-only mount of APP under the key's 5.10.216-tegra does **not** change the fingerprint (state clean, free blocks/inodes, mount count 6, write time 1970 before and after).
+2. All tools exist and run on the key (tar 1.35, zstd 1.5.7, rsync 3.5.2, e2fsck 1.47.4).
+3. ssh agent forwarding survives `sudo --preserve-env=SSH_AUTH_SOCK`; the production transport path (tar | zstd | ssh build-host) worked.
+4. Real sizes and times: archive 22.7 GB (351 167 objects, 42 GB of data before compression), stream 495 s, read-back compare 436 s; wipe under 45 s; clone 8.6 GB 2.5 min; 10 reboots 58 s each.
+5. UEFI/L4TLauncher read the `extlinux.conf` the script wrote: the menu showed the four labels, digit `0` and DEFAULT both booted the NVMe.
+6. The stock Image and the NVIDIA initrd boot the cloned root on `/dev/nvme0n1p1` (10/10 plus 1 default boot).
+9. The `verify_nvme_arch.sh` dynamic checks ran on the board (3 verifier bugs found and fixed on the way: root PARTUUID lookup, a dmesg pattern matching the harmless "Shutdown timeout set to 10 seconds", the llama-bench table parser; final run 33 pass, 0 fail).
+10. The reboot loop ran (rewritten as `reboot_loop.sh`, serial only through `e1_serial.sh`).
+
+**Still unverified** (all [INFERENCE] or simply not done):
+- **Cold boot without the key** (step 16, needs a physical unplug and a cold power-cycle): not done. Every NVMe boot in this run was a warm reset (`systemctl reboot`) with the key plugged in.
+- **Mainline `arch-mainline-L1/L2` booting the NVMe root:** the labels are re-pointed and their files verified present, but none was booted from the NVMe (E2's test ladder owns that; ADR 0009).
+- **Which APP L4TLauncher reads** (NVMe vs eMMC): still inferred. The eMMC copy of APP (`/dev/mmcblk0p1`, stale Ubuntu 20.04) is **untouched**; step 17 (boot-only mirror) is not done and needs its own go after the 14-day soak.
+- **Restore rehearsal of the archive** (step 6): not run; the archive was proven by sha256 on both sides, `zstd -t`, `tar -t` (351 167 members) and `tar --compare` against the live source, and `rollback --full` was proven on fixtures only. A real restore onto the board was never exercised.
+- **Soak:** one afternoon of use, 11 boots. The 14-day retention of the backup (build-host `~/xavier-build/ubuntu-backup/ubuntu2004-20261112/`) is the safety net; deletion stays manual.
+- The CUDA parity run used the Ubuntu-built `llama-bench` and `deviceQuery` that live in Ubuntu's old home (`/home/user/ubuntu-backup/...`, 3.8 GB, kept on purpose): they must be rebuilt or moved before that home is deleted.
 
 ## 10. Files
 
-`xavier_os/scripts/migrate/{common.sh,backup_ubuntu_rootfs.sh,migrate_nvme_to_arch.sh,verify_nvme_arch.sh,test_migrate_fixture.sh}`; ADR 0011; charter S8 + track G. Nothing under `xavier_os/scripts/usb/`, the kernel build or other agents' files was changed.
+`xavier_os/scripts/migrate/{common.sh,backup_ubuntu_rootfs.sh,migrate_nvme_to_arch.sh,verify_nvme_arch.sh,reboot_loop.sh,test_migrate_fixture.sh}`; ADR 0011; charter S8 + track G; snapshots `pre-ubuntu-exit-20261112.txt` and `post-ubuntu-exit-20261112.txt`. Nothing under `xavier_os/scripts/usb/`, the kernel build or other agents' files was changed.
+
+## 11. Real run on the board, 2026-11-12 (UbuntuExit; user approval relayed by Main: "do the migration")
+
+Times are board clock (CET on build-host, UTC in the board logs). Evidence: `docs/research/state-snapshots/pre-ubuntu-exit-20261112.txt` and `post-ubuntu-exit-20261112.txt`.
+
+| Step | Result |
+|---|---|
+| Pre-snapshot on Ubuntu | APP UUID `d04122f3-...`, 70 GB used, `/boot` 142 MB, extlinux 4 labels, `Image`/`initrd` sha256 = the constants, host key of Ubuntu differs from Arch |
+| Board into the key | Ubuntu reboot, serial `pick 1`: key booted, `/dev/sda1`, host key `SHA256:AV5qCNd8...`, 192.0.2.11 |
+| Backup (`backup_ubuntu_rootfs.sh backup --name ubuntu2004-20261112`) | **VERIFIED**: 22 672 425 476 bytes, sha256 `80c0a505...5fa77` identical on both sides, `tar --compare` OK 351 167 members == 351 167 source objects; excludes `mnt/llm-models` (28 728 MiB); stream 495 s, compare 436 s |
+| Independent check on build-host | `sha256sum -c` OK, `zstd -tq` OK, `tar -t` 351 167 members |
+| `preflight` / `plan` | 15 pass, 0 fail, 1 warn (`orphan_file`, expected) |
+| `stage-boot` | 13 pass; DEFAULT `arch-usb`, L1/L2 re-pointed to the NVMe PARTUUID; payload tar 147 947 520 bytes (the entire `/boot`) |
+| `wipe-and-extract --yes --confirm d04122f3-...` | 10 pass; 20 top-level entries removed in under 45 s; clone 74 357 files, 8.9 GB, 2.5 min |
+| `fixup --yes` | 25 pass, 0 fail (host key `AV5qCNd8...` preserved, fstab by UUID) |
+| `verify --deep` | all structural checks pass (`e2fsck -fn` clean, no `metadata_csum_seed`, journal clean); the deep compare listed only live-state noise of the running key (an ssh agent socket, `/proc` and `/sys` directory modes, `lastlog2.db`, the timesync clock) and later only the freshly copied script itself: excludes added, see Findings |
+| First NVMe boot (reboot, `pick 0`) | `/dev/nvme0n1p1`, `root=/dev/nvme0n1p1`, kernel 5.10.216-tegra, host key unchanged, `Startup finished in 8.4 s (kernel) + 11.5 s (userspace)` |
+| `verify_nvme_arch.sh --cuda --bench` | final **33 pass, 0 fail, 0 warn**; slot A `0700000000000000`; `nv-update-verifier` exit 0; nvgpu + nvmap; deviceQuery sm_72 CUDA 12.2/12.2; llama-bench Qwen3-8B Q4_K_M `-fa 1`: pp512 151.37-151.62 / tg128 9.07-9.08 tok/s vs 151.22 / 9.07 (Phase C key) |
+| Reboot loop x10 (`reboot_loop.sh --count 10 --digit 0`) | **10/10 PASS**: serial login 45-48 s after the reboot command, root `/dev/nvme0n1p1`, slot A `0700000000000000`, verifier `Result=success ExecMainStatus=0`, `running`, 0 failed units, 0 EXT4/NVMe errors, nvgpu loaded |
+| `set-default primary --yes` (from the NVMe) + reboot with no key press | DEFAULT `primary`; login after 50 s, same checks **PASS** |
+
+**Resulting state:** `/dev/nvme0n1p1` is Arch Linux ARM (hostname `xavier-board`, same host key, user), DEFAULT boots it; `arch-usb` (digit 1) is the rescue label; `arch-mainline-L1/L2` (digits 2/3) point at the NVMe root. Ubuntu 20.04 is gone from the NVMe and recoverable from the build-host archive. `/mnt/llm-models` (29 GB) and `/home/user/ubuntu-backup` (3.8 GB) kept.
+
+Findings fixed in the scripts during the run (none touched the board's data): (1) `BOOT_KEEP` is the entire `/boot` (real directory has `.t19x`/`.sig` siblings and loose DTBs); (2) `wipe-and-extract --dry-run` ended with rc 23 because the dry-run rsync cannot create Arch symlinks over still-present Ubuntu directories: now a WARNING in dry-run only; (3) `verify --deep` ignores live-state noise of the running key; (4) `verify_nvme_arch.sh`: root PARTUUID lookup via `blkid`, the dmesg pattern no longer matches `nvme nvme0: Shutdown timeout set to 10 seconds`, the llama-bench table parser (trailing `|`); (5) the step 14 snippet wrote to `/dev/ttyUSB3` directly, replaced by `reboot_loop.sh`, which goes through `e1_serial.sh pick` and `await`.
+
+Needed for a re-run of the NVMe CUDA check: `sudo env LD_LIBRARY_PATH=<build>/bin LLAMA_BENCH=<build>/bin/llama-bench PATH=$PATH:<deviceQuery dir> bash ~/migrate/verify_nvme_arch.sh --cuda --bench /mnt/llm-models/Qwen3-8B-Q4_K_M.gguf` (the verifier does not set `LD_LIBRARY_PATH` for the bench binary's own `.so` files).

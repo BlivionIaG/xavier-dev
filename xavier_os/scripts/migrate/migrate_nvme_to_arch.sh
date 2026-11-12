@@ -3,7 +3,7 @@
 # retire Ubuntu (ADR 0011, runbook docs/research/omarchy-port/17-ubuntu-exit-runbook.md). Runs ON THE BOARD, as root, booted from the
 # Arch rescue key (label arch-usb), so /dev/nvme0n1p1 is not mounted. Needs a verified backup (backup_ubuntu_rootfs.sh) first.
 # Why: the filesystem is KEPT (no mkfs/tune2fs: UEFI's Ext4Dxe rejects metadata_csum_seed, ADR 0007) and only its contents change; the
-#   boot payload L4TLauncher reads (/boot/{Image,initrd,dtb,extlinux,omarchy}) is never removed, so the key can always boot and
+#   boot payload L4TLauncher reads (the entire /boot) is never removed, so the key can always boot and
 #   every step is recoverable from the key or, in the worst case, restored from the backup (`rollback --full`).
 #
 #   migrate_nvme_to_arch.sh plan                       what will happen, with numbers and the state of every guard (read only, never fails)
@@ -35,7 +35,9 @@ source "$here/common.sh"
 
 STATE_MARK=.xavier-migrate-state
 TRIAL_DEFAULT=arch-usb FINAL_DEFAULT=primary
-BOOT_KEEP=(boot/Image boot/initrd boot/dtb boot/extlinux boot/omarchy)
+# the ENTIRE /boot survives (142 MB on the real board: Image/initrd, their .t19x/.sig siblings, dtb dir + loose dtb/dtbo, extlinux, omarchy):
+# L4TLauncher and the NVIDIA update tooling read from it and Arch's rootfs clone excludes /boot/*
+BOOT_KEEP=(boot)
 OLD_HOME_SRC=home/user OLD_HOME_DST=home/ubuntu-20.04-user
 KEEP=(mnt/llm-models)
 USER_NAME=user
@@ -303,7 +305,7 @@ cmd_stage_boot() {
   # a re-run must not overwrite it with the already-staged (trial) files, so boot-payload.ok keeps the first copy.
   local members tar_out=$STATE_DIR/boot-payload.tar ok=$STATE_DIR/boot-payload.ok
   mapfile -t members < <(payload_members)
-  ((${#members[@]} >= 3)) || die "boot payload incomplete: ${members[*]}"
+  ((${#members[@]} >= 1)) || die "boot payload incomplete: ${members[*]}"
   say "payload members: ${members[*]}"
   if [[ -f $ok && $(sha_of "$tar_out" 2>/dev/null) == "$(cat "$STATE_DIR/boot-payload.tar.sha256" 2>/dev/null)" ]]; then
     pass "boot payload copy from the first stage-boot kept ($tar_out, holds the original files)"
@@ -389,7 +391,9 @@ cmd_wipe_and_extract() {
   rc=$?
   set -e
   sed -n '/^Number of files/p;/^Total file size/p;/^Total transferred file size/p' "$STATE_DIR/rsync.out"
-  if ((rc != 0 && rc != 24)); then cat "$STATE_DIR/rsync.err" >&2; die "rsync failed (rc=$rc); the target is in phase 'wiping': re-run this command or 'rollback --full'"; fi
+  if ((DRY && rc == 23)); then
+    warn "dry-run rsync rc=23 is expected: nothing was erased, so old Ubuntu directories block new symlinks: $(tr '\n' ' ' <"$STATE_DIR/rsync.err" | cut -c1-200)"
+  elif ((rc != 0 && rc != 24)); then cat "$STATE_DIR/rsync.err" >&2; die "rsync failed (rc=$rc); the target is in phase 'wiping': re-run this command or 'rollback --full'"; fi
   ((rc != 24)) || warn "rsync rc=24 (files vanished on the live key; harmless: logs/temp)"
   if ((!DRY)); then
     local d
@@ -511,7 +515,8 @@ cmd_verify() {
     local diffs
     diffs=$(rsync -aHAXnc --numeric-ids -x --itemize-changes --delete "${SRC_EXCLUDES[@]}" --exclude="/$STATE_MARK" --exclude="/$OLD_HOME_DST" --exclude="/home/user/ubuntu-backup/***" --exclude='/mnt/llm-models/***' \
       --exclude='/boot/***' --exclude='/lost+found/***' --exclude=/etc/fstab --exclude=/etc/xavier-usb-release --exclude=/etc/xavier-nvme-release --exclude=/var/lib/xavier-migrate/ --exclude='/var/lib/xavier-migrate/***' \
-      "$(rsync_src)" "$t/" 2>/dev/null | grep -Ev '^\.d\.\.t\.{6} |^\.d\.\.\.\.\.\.\.\.\. ' || true)
+      --exclude='/home/*/.ssh/agent/***' --exclude=/var/lib/lastlog --exclude='/var/lib/lastlog/***' --exclude=/var/lib/systemd/timesync/clock \
+      "$(rsync_src)" "$t/" 2>/dev/null | grep -Ev '^\.d\.\.t\.{6} |^\.d\.\.\.\.\.\.\.\.\. |^\.d\.\.\.p\.{5} (proc|sys|dev|run|tmp)/$' || true)
     [[ -z $diffs ]] && pass "deep compare: the NVMe equals the key except fstab, release stamp, kept data, boot payload" || { fail "deep compare found differences:"; echo "$diffs" | head -20; }
   fi
   umount_target

@@ -8,14 +8,14 @@
 
 ---
 
-## 0.0 CURRENT STATUS (2026-11-11) — board boots, JP5.1.7 / L4T R35.6.5 on NVMe; Arch USB boot works (§0.0.1)
+## 0.0 CURRENT STATUS (2026-11-12) — Arch Linux ARM runs from the NVMe (Ubuntu 20.04 retired); JP5.1.7 / L4T R35.6.5 firmware (§0.0.1)
 
 Board restored 2026-11-10. Reachable at **`192.0.2.11`** (DHCP, MAC
 `00:00:5e:00:53:01`; `192.0.2.10` is now an Epson printer), `ssh xavier`
 (Mac `~/.ssh/config` entry, passphrase-less `~/.ssh/<BOARD_KEY>`; the
 personal `id_ed25519` has a passphrase). Hostname `xavier-board`, user
 `user`/`user`, NOPASSWD sudo (`/etc/sudoers.d/90-user-nopasswd`), rootfs
-`/dev/nvme0n1p1` grown to 458 GB, extlinux with the stock `primary` label as DEFAULT plus the `arch-usb` label (§0.0.1; UEFI reads it since 2026-11-11).
+`/dev/nvme0n1p1` grown to 458 GB, **Arch Linux ARM since 2026-11-12 (Ubuntu retired, §0.0.1)**; extlinux DEFAULT `primary` boots it, plus the `arch-usb` rescue label (§0.0.1; UEFI reads it since 2026-11-11).
 Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
 `XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
 `bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
@@ -85,9 +85,12 @@ Plan and gates: `docs/research/omarchy-port/00-master-plan.md`; charter, milesto
 | A chroot proof (CUDA 12.2 in an Arch rootfs on the Ubuntu host) | **PASSED** | `docs/research/omarchy-port/06-phase-a-results.md` |
 | B packages / signed repo / reproducible rootfs script | in progress (`xavier_os/`); Gate B (identical rebuilds, signed repo) not recorded as closed | `xavier_os/README.md` |
 | C Arch from a USB key on the stock kernel via an extlinux label | **PASSED** (2026-11-11); Gate C remainder still open: x10 reboot loop, formal rollback drill, DEFAULT flip (D8) | ADR 0006 Outcome, `docs/research/omarchy-port/07-phase-c-prep.md` §9, `docs/research/state-snapshots/{pre,post}-phase-c-20261111.txt` |
+| **G Ubuntu exit (S8)** | **DONE 2026-11-12** except the cold-boot-without-key drill and the eMMC copy: NVMe `APP` boots Arch Linux ARM by DEFAULT, 11/11 boots passed, verified Ubuntu backup on build-host | `docs/research/omarchy-port/17-ubuntu-exit-runbook.md` §11, ADR 0011, `docs/research/state-snapshots/{pre,post}-ubuntu-exit-20261112.txt` |
 | **E1 mainline kernel boots Arch from the USB key (ladder rung L1)** | **PASSED** (2026-11-11, boot at 22:16 UTC, one attempt): kernel **`6.18.63-xavier1`**, label `arch-mainline-L1` (menu entry 2), **no initrd**, `efi=noruntime`, padded DTB; login on `ttyTCU0` ~45 s after the menu key (13.4 s kernel + 27.0 s userspace); **eth0 1 Gbps** (`dwc-eth-dwmac`, but a **random MAC**: mainline ignores `chosen/nvidia,ether-mac`, DHCP lease `.74` not `.145`); NVMe Gen3 x4 and USB OK; **EMC stuck at 1600 MHz** (no OPP tables, scaling disabled); no display (`tegra_drm`/`host1x` blacklisted for E1); `nvbootctrl verify` exit 0 under `efi=noruntime` (efivars empty, `get-current-slot` fails), slot A stayed `00000000`; `tegra-mc` EQOS decode error at 0.33 s and one eMMC CQE recovery (both benign so far) | `docs/research/omarchy-port/14-e1-mainline-boot.md` §7, ADR 0009, `docs/research/state-snapshots/{pre,post}-e1-20261111.txt` |
-| **Next: E2 (L2)** mainline display KMS (`tegra-drm`/`host1x` without the E1 blacklist: `/dev/dri`, `modetest`, EDID, `kmscube`), after the MAC fix; then E1b (runtime services without `efi=noruntime`), EMC pin, 5-boot loop, E3 (out-of-tree `nvgpu`, `gpu` kernel profile) | needs its own approval per boot (one boot per approval; Ubuntu stays DEFAULT) | `docs/research/omarchy-port/14-e1-mainline-boot.md` §7.7, `docs/research/omarchy-port/09-mainline-track.md` §9, ADR 0009 |
+| **Next: E2 (L2)** mainline display KMS (`tegra-drm`/`host1x` without the E1 blacklist: `/dev/dri`, `modetest`, EDID, `kmscube`), after the MAC fix; then E1b (runtime services without `efi=noruntime`), EMC pin, 5-boot loop, E3 (out-of-tree `nvgpu`, `gpu` kernel profile) | needs its own approval per boot (one boot per approval; DEFAULT stays `primary`, the NVMe Arch since 2026-11-12, not Ubuntu) | `docs/research/omarchy-port/14-e1-mainline-boot.md` §7.7, `docs/research/omarchy-port/09-mainline-track.md` §9, ADR 0009 |
 | D NVMe btrfs (offline `APP` shrink), F Omarchy-lite polish | not started; master-plan Phase E (stage-2 kernel) is **superseded by the mainline track** (ADR 0008). E1-E6 in this table are the mainline ladder rungs of report 09 §9, not master-plan phases | master plan, ADR 0008 |
+
+**UPDATE 2026-11-12, track G (S8): Ubuntu 20.04 is retired from the NVMe.** After a verified backup (22.7 GB, `~/xavier-build/ubuntu-backup/ubuntu2004-20261112/` on build-host, sha256 `80c0a505...5fa77`, `tar --compare` OK, keep >= 14 days) `/dev/nvme0n1p1` (APP, same ext4 filesystem, UUID `a0000000-0000-4000-8000-000000000010`, never recreated) now holds the Arch rootfs cloned from the key: hostname `xavier-board`, user `user`, host key `<SSH_HOSTKEY_FP_2>`, stock kernel `5.10.216-tegra`, `/dev/nvme0n1p1` as `/`. `extlinux.conf` DEFAULT is `primary` (menu 0, NVMe Arch); `arch-usb` (1) boots the key as rescue; `arch-mainline-L1/L2` (2/3) boot the NVMe root. Verified on the board: `verify_nvme_arch.sh --cuda --bench` 33 pass / 0 fail (deviceQuery sm_72, llama-bench Qwen3-8B pp512 151.4 / tg128 9.07 = parity), slot A `00000000`, `nv-update-verifier` exit 0, reboot loop 10/10 and a no-key default boot, all warm resets with the key plugged in. **Not verified:** cold boot without the key, mainline L1/L2 from the NVMe, the eMMC stale APP copy (`/dev/mmcblk0p1`, old Ubuntu) is untouched. Kept: `/mnt/llm-models`, Ubuntu's old home as `/home/user/ubuntu-backup` (3.8 GB). Runbook and results: `docs/research/omarchy-port/17-ubuntu-exit-runbook.md` (§11), ADR 0011, snapshots `{pre,post}-ubuntu-exit-20261112.txt`. The paragraphs below that say "Ubuntu is the DEFAULT" describe the state before this date.
 
 Board state after Phase C (no secrets here): Ubuntu 20.04 on NVMe `APP` is still the **DEFAULT** boot. `/boot/extlinux/extlinux.conf` on `APP`
 has the marked block `# BEGIN xavier-arch-usb ... # END xavier-arch-usb` (label `arch-usb`: stock kernel `/boot/Image`, stock `INITRD /boot/initrd`, no `FDT`, `root=PARTUUID=a0000000-0000-4000-8000-000000000011`);
@@ -102,10 +105,10 @@ llama-bench Qwen3-8B Q4_K_M `-fa 1` pp512 151.22 / tg128 9.07 tok/s vs Ubuntu 15
 After E1 (2026-11-11, ADR 0009): `extlinux.conf` also has the marked block `# BEGIN xavier-arch-mainline-L1 ... # END xavier-arch-mainline-L1` (label `arch-mainline-L1`: `LINUX /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1`, `FDT /boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb`, no `INITRD`, `root=PARTUUID=a0000000-0000-4000-8000-000000000011 rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=tegra_drm,host1x`); the menu is `0 primary [DEFAULT]`, `1 arch-usb`, `2 arch-mainline-L1` (`Press 0-2 within 3.0 s`). The files and the label were kept after the rollback (`/boot/Image` `29ba7487...`, `/boot/initrd` `b9001f2e...` unchanged). `modules/6.18.63-xavier1` sit on the key beside `5.10.216-tegra`; modules are signed and `MODULE_SIG_FORCE=y` (key on build-host only).
 
 **Boot Arch:** serial capture first (build-host `/dev/ttyUSB3`, 115200 8N1), key in a USB-A port, **cold power-cycle** (never warm resets: they spend the RootfsStatus retry budget), and within the 3.0 s
-extlinux menu (`Press 0-1 within 3.0 s`) send the digit **1** on the serial console (L4TLauncher reads the digit from `ttyTCU0`, not from keyboard/HDMI). Without a keypress the default (Ubuntu) boots. To return to Ubuntu: cold power-cycle and press nothing.
+extlinux menu (`Press 0-3 within 3.0 s`) send the digit on the serial console (L4TLauncher reads the digit from `ttyTCU0`, not from keyboard/HDMI): `0` = `primary` (NVMe Arch, the DEFAULT since 2026-11-12), `1` = `arch-usb` (the key, rescue), `2`/`3` = mainline L1/L2 on the NVMe root. Without a keypress DEFAULT `primary` boots the NVMe Arch. (Before 2026-11-12 the DEFAULT was Ubuntu and only digit 1 existed.)
 Procedure, rollback ladder and abort criteria: `docs/research/omarchy-port/07-phase-c-prep.md` §4, §5, §7.
 
-**Boot the mainline label** (only with explicit approval, one boot per approval): same procedure as above with serial capture first and a cold power-cycle, send digit **2** at the menu; roll back by a plain warm `reboot` from Arch with no key pressed (Ubuntu is DEFAULT). The mainline kernel needs no initrd (xHCI firmware is built in); the stock labels still need the stock initrd.
+**Boot the mainline label** (only with explicit approval, one boot per approval): same procedure as above with serial capture first and a cold power-cycle, send digit **2** at the menu. Since 2026-11-12 the L1/L2 labels boot the **NVMe** Arch root (not the key); roll back by a plain warm `reboot` from Arch with no key pressed (DEFAULT `primary` = the NVMe Arch on the stock kernel). The mainline kernel needs no initrd (xHCI firmware is built in); the stock labels still need the stock initrd.
 
 **Known quirks**
 
@@ -139,7 +142,7 @@ the **NVMe SSD** with UEFI bootloader on eMMC.
 
 | Field | Value |
 |---|---|
-| OS | **Ubuntu 20.04.6 LTS** (focal) |
+| OS | **Arch Linux ARM since 2026-11-12** (this table and §1-§9 below describe the Ubuntu 20.04.6 LTS that ran here until then; it was replaced on the NVMe, see §0.0.1; backup on build-host) |
 | Kernel | **5.10.216-tegra** aarch64 |
 | L4T | **R35 (release), REVISION: 6.5** (`# R35 , REVISION: 6.5`) |
 | `/etc/nv_tegra_release` | `R35 (release), REVISION: 6.5, GCID: 46196569, BOARD: t186ref, EABI: aarch64, DATE: Wed Jul  1 09:42:50 UTC 2026` |

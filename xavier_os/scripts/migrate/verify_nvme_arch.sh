@@ -51,9 +51,8 @@ _emit "== verify_nvme_arch $(date -u +%FT%TZ) kernel=$KVER expect=$KERNEL root=$
 
 # ---- 1. what is booted ------------------------------------------------------------------------------------------------------
 if dyn; then
-  mm=$(findmnt -no MAJ:MIN / 2>/dev/null)
-  rp=$(lsblk -dno PARTUUID "/dev/block/$mm" 2>/dev/null | tr 'A-F' 'a-f' | head -n1)
   src=$(findmnt -no SOURCE /); fst=$(findmnt -no FSTYPE /); opt=$(findmnt -no OPTIONS /)
+  rp=$(blkid -s PARTUUID -o value "$(readlink -f "$src")" 2>/dev/null | tr 'A-F' 'a-f' | head -n1)
   [[ $rp == "$BOARD_TARGET_PARTUUID" ]] && pass "root is the NVMe APP (PARTUUID $rp, $src, $fst, $opt)" || fail "root PARTUUID is '${rp:-?}' ($src), expected the NVMe APP $BOARD_TARGET_PARTUUID: this boot is NOT from the NVMe"
   [[ $opt == *rw* ]] && pass "root mounted read-write" || fail "root is not read-write: $opt"
   cl=$(cat /proc/cmdline)
@@ -131,7 +130,7 @@ if dyn; then
   failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | { [[ $KERNEL == mainline ]] && grep -vx nvpmodel.service || cat; } | tr '\n' ' ')
   [[ -z ${failed// /} ]] && pass "no failed units (is-system-running: $sr)" || fail "failed units: $failed"
   if dmesg >/dev/null 2>&1; then
-    errs=$(dmesg 2>/dev/null | grep -E 'EXT4-fs (error|warning)|BUG:|Oops|Call trace|blk_update_request|I/O error|nvme[0-9n]+.*(timeout|reset controller|I/O .* timeout)' | head -5)
+    errs=$(dmesg 2>/dev/null | grep -E 'EXT4-fs (error|warning)|BUG:|Oops|Call trace|blk_update_request|I/O error|nvme[0-9n]*: (I/O .*timeout|controller is down|Device not ready|reset controller|failed)|nvme [^ ]*: (I/O .*timeout|failed)' | head -5)
     [[ -z $errs ]] && pass "dmesg: no ext4 errors, BUG/Oops/Call trace, block or NVMe timeouts" || fail "dmesg shows: $errs"
     dmesg 2>/dev/null | grep -E 'EXT4-fs \(nvme0n1p1\): mounted filesystem' | head -1 | sed 's/^/INFO  /'
   else info "dmesg not readable"; fi
@@ -168,8 +167,8 @@ if [[ -n $BENCH ]]; then
   elif [[ -z $lb || ! -x $lb || ! -f $BENCH ]]; then note "--bench: llama-bench ($lb) or model ($BENCH) not found"
   else
     out=$(cuda_env "$lb" -m "$BENCH" -fa 1 -p 512 -n 128 -r 3 2>&1)
-    pp=$(echo "$out" | awk -F'|' '/pp512/{gsub(/ ±.*/,"",$(NF)); print $(NF)+0; exit}')
-    tg=$(echo "$out" | awk -F'|' '/tg128/{gsub(/ ±.*/,"",$(NF)); print $(NF)+0; exit}')
+    pp=$(echo "$out" | awk -F'|' '/pp512/{v=$(NF-1); sub(/ ±.*/,"",v); print v+0; exit}')
+    tg=$(echo "$out" | awk -F'|' '/tg128/{v=$(NF-1); sub(/ ±.*/,"",v); print v+0; exit}')
     ok() { awk -v v="$1" -v r="$2" -v t="$TOL" 'BEGIN{exit !(v>=r*(1-t/100))}'; }
     if [[ -n $pp && -n $tg ]] && ok "$pp" "$REF_PP" && ok "$tg" "$REF_TG"; then pass "llama-bench pp512 $pp / tg128 $tg tok/s within $TOL % of $REF_PP / $REF_TG (Phase C, MODE_15W_DESKTOP)"
     else fail "llama-bench pp512 '${pp:-?}' / tg128 '${tg:-?}' vs reference $REF_PP / $REF_TG (tolerance $TOL %)"; echo "$out" | tail -6; fi
