@@ -274,7 +274,12 @@ exits 0 there. Whether that resets the scratch-register retry count is still not
 
 ### 9.7 Remove script
 
-Tested by the sub-agent `DesktopFinish.RemoveTest` on an Arch Linux ARM aarch64 container on build-host (real install then real remove, systemctl shim); its result and any defects of the install/remove scripts are in its own commit and `25-evidence/remove-test/`.
+Tested by the sub-agent `DesktopFinish.RemoveTest` (commit `dbfde8a`) on an Arch Linux ARM aarch64 container on build-host (qemu, systemctl shim, no board access): baseline capture, `install --dry-run` (changes nothing), real install (exit 0, 874 packages, real `omarchy-provision-user`), `remove --dry-run` (changes nothing), real remove (exit 0, 713 packages removed, no warnings), `--purge-user-layer` (layer moved aside, `.ssh`/`.bash_history` kept), a tpm2-tss `.pacnew` fixture, and remove then install again (`pacman -Q` identical to the first install).
+Post-remove state equals the baseline for unit-file states, `/etc` metadata, passwd/group, keyring fingerprints, the local repo listing, `.pacnew` files and `/etc/pacman.conf`; all 13 explicit checks pass.
+Differences that cannot be undone are listed in the script header: 20 packages upgraded by the install's `pacman -Su` (openssl, systemd, ...) and their rewritten `/etc/ssl` and `ld.so.cache`, shadow-utils backup files, hook-generated caches under `/usr/share/{mime,icons,man}`, the kept `/var/lib/xavier-omarchy` snapshots, and `~/.local`/`~/.config` unless purged.
+Nine defects of `remove_omarchy_desktop.sh` were found and fixed: `pacman-key --delete` failing on subkey fingerprints, `--dry-run` creating `/root/.gnupg`, `fstrim.timer` left enabled (undone only when the install log shows it created the symlink), the `NetworkManager-wait-online` mask left behind, dangling `/etc/fonts/conf.d` links and `/etc/nvme/hostid`/`hostnqn`, the blank line left in `pam_env.conf`, `xavier-os.*.tar.zst.old` backups left in the repo, the tpm2-tss `.pacnew` merge not undone (fixture-tested only), and nine spurious `groupdel` warnings.
+No install-script defect was found; the install script still records no pre-install unit state (a `pre-units.txt` in its `snapshot()` would replace the log-based fstrim inference).
+**Not testable in the container:** the `05-omarchy-passwordless-revoke` pre-transaction hook aborts under qemu-user (it reads `/proc/<parent>/exe`), so it was stubbed for the remove; `daemon-reload`/`start`/`stop` are shim no-ops and there is no `/boot`. The first board removal exercises those. Evidence and the result table: `25-evidence/remove-test/RESULT.md`.
 
 ## 10. Still to do
 
