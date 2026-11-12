@@ -29,6 +29,11 @@
 #                headless (no display driver in that kernel), cmdline = L1 minus the display blacklist plus a blacklist of the whole GPU stack (the
 #                modules are loaded by hand/xavier-gpu-load). Defaults: --kdir /boot/omarchy/mainline-6.18.63-gpu, --krel 6.18.63-xavier1-gpu.
 #                Coexists with L1/L2 (menu digit 4 after primary=0, arch-usb=1, L1=2, L2=3: read it from `status`).
+#   mainline-l4  label arch-mainline-L4, markers xavier-arch-mainline-L4 (report 24, rung E4): the SAME kernel Image + padded DTB as L3 (dir and
+#                release default as L3) with the out-of-tree tegra-drm (display + render node on the OOT host1x) loaded by xavier-gpu-load from
+#                stage_mainline_e4.sh: HDMI desktop AND CUDA on one boot. cmdline = L3 plus tegra_drm in the blacklist (the loader orders host1x/
+#                nvgpu/tegra-drm itself) and cma=512M (scanout buffers are contiguous dma_alloc_wc() without a display IOMMU, nvgpu/nvmap use the
+#                same pool). Menu digit 4 when L3 is not in the file (digits follow the label order: read it from `status`); stage one of L3/L4.
 #   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid a0000000-0000-4000-8000-000000000011
 #
 # Options: --extlinux FILE   operate on FILE instead of /boot/extlinux/extlinux.conf (fixture tests, no root needed)
@@ -67,6 +72,8 @@ MAINLINE_APPEND_L2='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115
 #   no cma=                         CONFIG_CMA_SIZE_MBYTES=256 is built into that kernel (E2 needed cma=256M only for the 32 MB default).
 #   unchanged from L1               console=ttyTCU0 LAST, no initrd (xHCI firmware built in), efi=noruntime, loglevel=7, no panic=.
 MAINLINE_APPEND_L3='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv'
+# mainline-l4 (E4, report 24): L3 + tegra_drm held back too (the loader loads it after nvgpu, with a skip_engines fallback) + cma=512M.
+MAINLINE_APPEND_L4='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv,tegra_drm'
 MAINLINE_APPEND=$MAINLINE_APPEND_L1
 TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS= KDIR_SET=0 KREL_SET=0
 LABEL_NAME= MENU_LABEL= BEGIN_PREFIX= BEGIN= END_PREFIX=
@@ -115,12 +122,24 @@ set_target() {
       BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l3; undo with: apply_extlinux_label.sh --target mainline-l3 remove)"
       END_PREFIX='# END xavier-arch-mainline-L3'
       ;;
-    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3)" ;;
+    mainline-l4)
+      ((KDIR_SET)) || KDIR=/boot/omarchy/mainline-6.18.63-gpu
+      ((KREL_SET)) || KREL=6.18.63-xavier1-gpu
+      [[ $KDIR == /* && $KDIR != *[[:space:]]* ]] || die "--kdir must be an absolute path without blanks: '$KDIR'"
+      [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
+      LABEL_NAME=arch-mainline-L4
+      MENU_LABEL="Arch Linux ARM (NVMe, mainline $KREL, E4 display+GPU)"
+      MAINLINE_APPEND=$MAINLINE_APPEND_L4
+      BEGIN_PREFIX='# BEGIN xavier-arch-mainline-L4'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l4; undo with: apply_extlinux_label.sh --target mainline-l4 remove)"
+      END_PREFIX='# END xavier-arch-mainline-L4'
+      ;;
+    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3|mainline-l4)" ;;
   esac
 }
 
 cmd=${1:-}
-[[ -n $cmd ]] || { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $cmd ]] || { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
 PARTUUID= DRY=0 DEVCHECK=1 REMOVE=0 CUSTOM=0
 while (($#)); do
@@ -134,7 +153,7 @@ while (($#)); do
     --dry-run) DRY=1; shift ;;
     --no-device-check) DEVCHECK=0; shift ;;
     --remove) REMOVE=1; shift ;;
-    -h | --help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -253,7 +272,7 @@ render_block_mainline() {
 render_block() {
   case $TARGET in
     usb) render_block_usb ;;
-    mainline-l1 | mainline-l2 | mainline-l3) render_block_mainline ;;
+    mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4) render_block_mainline ;;
   esac
 }
 
@@ -320,7 +339,7 @@ verify_add() {
     [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL $LABEL_NAME APPEND carries the canary"; fail=1; }
     case $TARGET in
       usb) [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL $LABEL_NAME APPEND lacks \${cbootargs}"; fail=1; } ;;
-      mainline-l1 | mainline-l2 | mainline-l3)
+      mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4)
         [[ ${lab_linux[found]} == "$KDIR/Image-$KREL" ]] || { echo "FAIL $LABEL_NAME LINUX is '${lab_linux[found]}'"; fail=1; }
         [[ ${lab_fdt[found]} == "$KDIR/tegra194-p2972-0000.dtb" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
         [[ -z ${lab_initrd[found]} ]] || { echo "FAIL $LABEL_NAME has an INITRD"; fail=1; }

@@ -236,7 +236,7 @@ EOF
   $SUDO env EXTLINUX="$X" bash "$LABEL" remove --target mainline-l3 >/dev/null
   check "L3 --kdir/--krel defaults on --extlinux (no file checks)" bash -c "bash '$LABEL' render --target mainline-l3 --partuuid '$P' --extlinux '$X' | grep -q 'LINUX /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu'"
   check "L1 defaults unchanged (kdir mainline-6.18.63, krel 6.18.63-xavier1)" bash -c "bash '$LABEL' render --target mainline-l1 --partuuid '$U' --extlinux '$X' | grep -q 'LINUX /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1\$'"
-  check_fail "unknown target refused" bash "$LABEL" render --target mainline-l4 --partuuid "$P" --extlinux "$X"
+  check_fail "unknown target refused" bash "$LABEL" render --target mainline-l9 --partuuid "$P" --extlinux "$X"
 }
 
 # ---------------------------------------------------------------- 5. stage / config on a loop-mounted ext4 fixture
