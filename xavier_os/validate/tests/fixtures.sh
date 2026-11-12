@@ -274,6 +274,8 @@ GPU MinFreq=318750000 MaxFreq=675750000 CurrentFreq=318750000
 EMC MinFreq=204000000 MaxFreq=1331200000 CurrentFreq=1331200000 FreqOverride=0"
   else
     fx_cmd "systemctl is-active xavier-emc-pin.service" active
+    fx_w /sys/class/thermal/cooling_device0/type pwm-fan
+    fx_cmd "systemctl is-active nvfancontrol.service" inactive
     fx_w /etc/xavier/emc-pin.conf "EMC_PIN_MHZ=1331"
     fx_w /sys/kernel/debug/emc/min_rate 1331200000; fx_w /sys/kernel/debug/emc/max_rate 1331200000
   fi

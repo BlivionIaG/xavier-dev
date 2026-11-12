@@ -15,7 +15,7 @@
 #                       nvpower.service + nv-update-verifier.service (= `nvbootctrl verify`, replaces
 #                       nv-l4t-bootloader-config.service which needs dpkg/lsblk/partx)
 #   l4t-nvpmodel        nvpmodel + t194 configs + nvpmodel.service
-#   l4t-nvfancontrol    nvfancontrol + t194 configs + nvfancontrol.service
+#   l4t-nvfancontrol    nvfancontrol + t194 configs + nvfancontrol.service (not started on mainline *xavier* kernels, pkgrel 2: report 25 F9)
 #   l4t-tools           tegrastats, jetson_clocks, nvbootctrl, helpers, /etc/nv_boot_control.conf
 #                       (nvidia-l4t-tools' OTA/bootloader updaters are NOT shipped on purpose)
 #   l4t-jetson-cuda-runtime   meta: everything needed to run CUDA + the ops tooling
@@ -28,7 +28,7 @@ pkgname=(l4t-core l4t-cuda l4t-3d-core l4t-3d-core-gl l4t-firmware l4t-init l4t-
          l4t-nvfancontrol l4t-tools l4t-jetson-cuda-runtime)
 pkgver=35.6.5
 _build=20260701022834
-pkgrel=1
+pkgrel=2
 arch=(aarch64)
 url='https://developer.nvidia.com/embedded/jetson-linux-r3565'
 license=(LicenseRef-NVIDIA-L4T)
@@ -58,7 +58,7 @@ sha256sums=('da40db27fa65d0b2820e84294219ceecb5bd6da04d9d5336fde665cbfe488c36'  
             'd26f78d247404ff4c1bda613edc1f6cc6897e2f9fc7e26a2b36b442a109028e1'  # nvpower.service
             'a9393421b098a79c728e7baa46d5e693f131339c6cb04ff7e2353c439e84f8cd'  # nv-update-verifier.service
             '1ca4d013e6c0722b339409e9d3273c372e3cb578ee99095e4b09bc9e80d9c49b'  # nvpmodel.service
-            '129f857a2394320de5574e8aa80d4c48f83f964a7931a391a9e96df955e0339c'  # nvfancontrol.service
+            'e99b1b471d524de09a9a5e850ed9e5fbe8cbb945fb1d53344d5d5c8d0ebad028'  # nvfancontrol.service
             'c95a47284e6790222b5b2d73af588964ea012bc632dae08fb01acda485806984'  # l4t.sysusers
             'cd0c067567fcacdff8af7aedb5d8ffda330ea43e102859531fb3a15a64ffef59'  # l4t-nvpmodel.tmpfiles
             '68d1cf33916e9f6d900c48561c5cf167f19d1c49d9da67422a1d692c99f37084'  # l4t-nvfancontrol.tmpfiles

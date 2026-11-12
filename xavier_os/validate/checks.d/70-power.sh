@@ -58,6 +58,14 @@ chk_PWR_05() {
   if is_stock; then
     xrun o systemctl is-active nvfancontrol.service
     [[ $o == active ]] && ok "nvfancontrol.service active" || bad "nvfancontrol.service is '$o'"
+  else
+    # mainline kernels: the in-kernel pwm-fan cooling device runs the fan from the thermal trips, and l4t-nvfancontrol 35.6.5-2 skips the
+    # NVIDIA daemon there (ConditionKernelVersion=!*xavier*; on the *-gpu kernels it aborted in __stpcpy_chk, report 25 F9): never "failed"
+    local cd cool=0
+    for cd in "$R"/sys/class/thermal/cooling_device*; do [[ -r $cd/type && $(<"$cd/type") == pwm-fan ]] && cool=1; done
+    ((cool)) && ok "pwm-fan cooling device present (in-kernel fan control)" || bad "no pwm-fan cooling device (nothing drives the fan)"
+    xrun o systemctl is-active nvfancontrol.service
+    [[ $o != failed ]] && ok "nvfancontrol.service is '${o:-unknown}' (not failed)" || bad "nvfancontrol.service failed (it must be skipped on mainline kernels: l4t-nvfancontrol >= 35.6.5-2)"
   fi
 }
 
