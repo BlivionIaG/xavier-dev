@@ -93,6 +93,7 @@ out "efi=noruntime: $NORT   (yes: efivarfs is empty and nvbootctrl cannot read v
 # ---- 1. UEFI variables visible through efivarfs (runtime services GetVariable; read only) ------------------
 out ""
 out "--- 1. efivarfs (Rootfs*, BootChain*, L4T* variables that exist)"
+evA="" evB=""
 if [[ -d $EFIVARS ]]; then
   nvars=$(find "$EFIVARS" -maxdepth 1 -type f 2>/dev/null | wc -l)
   out "efivars dir: $EFIVARS, $nvars variables"
@@ -104,6 +105,8 @@ if [[ -d $EFIVARS ]]; then
       data=$(cut -d' ' -f5- <<<"$hex")
       val=; [[ $(wc -w <<<"$data") -eq 4 ]] && val=" value=$(le32 "$data")"
       out "  $n: attr=$attr data=[$data]$val"
+      [[ $n == RootfsStatusSlotA ]] && evA=${data// /}
+      [[ $n == RootfsStatusSlotB ]] && evB=${data// /}
     else
       out "  $n: absent"
     fi
@@ -127,7 +130,7 @@ fi
 # ---- 3. the variable store partition (read-only dd, as E1Boot did) --------------------------------------
 out ""
 out "--- 3. UEFI variable store ($STORE_DEV)"
-mtc=n/a sa=n/a sb=n/a
+mtc=n/a sa=${evA:-n/a} sb=${evB:-n/a}
 if [[ -e $STORE_DEV ]]; then
   if dd if="$STORE_DEV" of="$T/store.bin" bs=512 count=256 status=none 2>"$T/dd.err"; then
     out "sha256 $(sha256sum "$T/store.bin" | cut -d' ' -f1)  size $(wc -c <"$T/store.bin") B  (first 128 KiB)"
