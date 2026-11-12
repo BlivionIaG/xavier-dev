@@ -24,12 +24,15 @@
 #                                               xavier-gpu-load.service (ConditionKernelVersion=*-gpu, enabled, ordered before the display manager),
 #                                               etc/xavier/gpu.conf (GPU_AUTOLOAD=no GPU_DISPLAY=yes ...; user-editable, created once),
 #                                               usr/local/sbin/xavier-nvrm-backend (drm|nvhost: which libnvrm_host1x backend CUDA uses).
+#                                               usr/local/sbin/xavier-dockerd + etc/systemd/system/docker.service.d/10-xavier-dockerd.conf (report 27): docker.service starts dockerd
+#                                               with --firewall-backend=nftables (+ ip_forward=1) when the kernel has nf_tables/nft_masq but no xt_MASQUERADE (all xavier mainline kernels).
 #                                               Takes over an E3 overlay (stage_mainline_e3.sh config) and removes its sddm drop-in (that one would
 #                                               stop the display manager on every *-gpu boot).
 #   stage_mainline_e4.sh unconfig [--root DIR]  remove exactly what `config` wrote (also the backend rule when present)
 #   stage_mainline_e4.sh autoload on|off        GPU_AUTOLOAD in /etc/xavier/gpu.conf (default off: the first boot loads the modules by hand)
 #   stage_mainline_e4.sh display on|off         GPU_DISPLAY in /etc/xavier/gpu.conf (default on: the loader also loads tegra-drm)
-#   stage_mainline_e4.sh print loader|unit|conf|backend|rule   show one payload (no root needed)
+#   stage_mainline_e4.sh docker on|off          enable/disable docker.socket (socket activation; the config overlay's xavier-dockerd picks the firewall backend, report 27)
+#   stage_mainline_e4.sh print loader|unit|conf|backend|rule|dockerd|dropin   show one payload (no root needed)
 # Options: --dir DIR  --pkgdir DIR  --compat V  --root DIR (an already mounted rootfs tree; fixtures)  --replace  --force  --dry-run  -h
 # Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP KDIR_REL (another build), E4_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
 #
@@ -82,7 +85,7 @@ while (($#)); do
     --force) FORCE=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h | --help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    loader | unit | conf | backend | rule | on | off) if [[ $cmd == print ]]; then PRINT_ARG=$1; else ARG2=$1; fi; shift ;;
+    loader | unit | conf | backend | rule | dockerd | dropin | on | off) if [[ $cmd == print ]]; then PRINT_ARG=$1; else ARG2=$1; fi; shift ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -493,12 +496,55 @@ esac
 EOS
 }
 
+gen_dockerd() {
+  cat <<'EOS'
+#!/bin/bash
+# managed by stage_mainline_e4.sh config
+# xavier-dockerd - dockerd with the firewall backend the running kernel can do (report 27).
+# Docker's default firewall backend is iptables (iptables-nft here): it needs the xtables targets/matches MASQUERADE, comment, ... The xavier mainline
+# kernels have nf_tables with nft_nat/nft_masq/nft_ct/nft_fib/nft_reject but NOT those xtables modules, so there dockerd dies with
+# "iptables ... RULE_INSERT failed (No such file or directory): rule in chain POSTROUTING". On such a kernel this wrapper starts dockerd with
+# --firewall-backend=nftables (Docker's own native backend, no iptables at all) and switches IPv4 forwarding on, which the nftables backend leaves to the
+# host (Docker's iptables mode does it itself). A kernel that has xt_MASQUERADE keeps the default backend (ufw-docker's DOCKER-USER rules need it).
+# XAVIER_DOCKER_FIREWALL=iptables|nftables|auto (default auto) forces the choice, e.g. in a docker.service drop-in. Extra arguments go to dockerd.
+# Env (tests): XAVIER_DOCKERD (default /usr/bin/dockerd)
+set -u
+want=${XAVIER_DOCKER_FIREWALL:-auto}
+have() { modinfo "$1" >/dev/null 2>&1; }
+fw=()
+case $want in
+  auto)
+    if ! have xt_MASQUERADE && have nf_tables && have nft_nat && have nft_masq && have nft_ct; then fw=(--firewall-backend=nftables); fi ;;
+  nftables) fw=(--firewall-backend=nftables) ;;
+  iptables) ;;
+  *) echo "xavier-dockerd: XAVIER_DOCKER_FIREWALL=$want: expected auto|iptables|nftables" >&2; exit 2 ;;
+esac
+if ((${#fw[@]})); then
+  echo "xavier-dockerd: kernel $(uname -r): firewall backend nftables (no xt_MASQUERADE); enabling IPv4 forwarding" >&2
+  sysctl -qw net.ipv4.ip_forward=1 || echo "xavier-dockerd: could not set net.ipv4.ip_forward=1" >&2
+fi
+exec "${XAVIER_DOCKERD:-/usr/bin/dockerd}" -H fd:// --containerd=/run/containerd/containerd.sock "${fw[@]}" "$@"
+EOS
+}
+
+gen_docker_dropin() {
+  cat <<EOS
+# $MARK (report 27). docker.service starts dockerd through xavier-dockerd, which picks the firewall backend the running kernel can do.
+# The first ExecStart= clears the packaged one; keep the arguments in xavier-dockerd in step with /usr/lib/systemd/system/docker.service.
+[Service]
+ExecStart=
+ExecStart=/usr/local/sbin/xavier-dockerd
+EOS
+}
+
 # mode:path-relative-to-root:generator
 OVERLAY=(
   "755:usr/local/sbin/xavier-gpu-load:gen_loader"
   "644:etc/systemd/system/xavier-gpu-load.service:gen_unit"
   "644:etc/xavier/gpu.conf:gen_conf"
   "755:usr/local/sbin/xavier-nvrm-backend:gen_backend"
+  "755:usr/local/sbin/xavier-dockerd:gen_dockerd"
+  "644:etc/systemd/system/docker.service.d/10-xavier-dockerd.conf:gen_docker_dropin"
 )
 WANTS=etc/systemd/system/multi-user.target.wants/xavier-gpu-load.service
 WANTS_TARGET=/etc/systemd/system/xavier-gpu-load.service
@@ -563,6 +609,7 @@ overlay_verify() { # every managed file is exactly what the generator prints (gp
   done
   bash -n "$ROOT/usr/local/sbin/xavier-gpu-load" || bad=1
   bash -n "$ROOT/usr/local/sbin/xavier-nvrm-backend" || bad=1
+  bash -n "$ROOT/usr/local/sbin/xavier-dockerd" || bad=1
   if [[ -e $ROOT/$E3_SDDM ]] && grep -q "$MARK_E3" "$ROOT/$E3_SDDM" 2>/dev/null; then echo "E3 sddm drop-in still present: $E3_SDDM"; bad=1; fi
   [[ -L $ROOT/$WANTS && $(readlink "$ROOT/$WANTS") == "$WANTS_TARGET" ]] || { echo "missing: $WANTS"; bad=1; }
   ((bad == 0)) || die "overlay verification FAILED"
@@ -579,6 +626,8 @@ cmd_config() {
 cmd_unconfig() {
   local e rel link
   link=$ROOT/$WANTS
+  # docker.socket was enabled by `docker on` only when our launcher is there: undo that first (the unit would otherwise start dockerd with the stock iptables backend)
+  if [[ -f $ROOT/usr/local/sbin/xavier-dockerd ]] && grep -q "$MARK" "$ROOT/usr/local/sbin/xavier-dockerd" 2>/dev/null; then ARG2=off; cmd_docker; fi
   if [[ -L $link && $(readlink "$link") == "$WANTS_TARGET" ]]; then act rm -f -- "$link"; say "removed $WANTS"; fi
   for e in "${OVERLAY[@]}" "644:$RULE_REL:gen_rule"; do
     e=${e#*:}; rel=${e%%:*}
@@ -600,10 +649,29 @@ cmd_setvar() { # autoload|display on|off : rewrite one GPU_* line of the managed
   say "$f: $(grep "^$var=" "$f")"
 }
 
+DOCKER_SOCK_LINK=etc/systemd/system/sockets.target.wants/docker.socket
+cmd_docker() { # on|off : (de)activate docker.socket; the managed docker.service drop-in (config) makes dockerd start with a firewall backend this kernel can do
+  local link=$ROOT/$DOCKER_SOCK_LINK
+  case $ARG2 in on | off) ;; *) die "docker needs on|off" ;; esac
+  if [[ $ARG2 == on ]]; then
+    [[ -f $ROOT/usr/local/sbin/xavier-dockerd ]] && grep -q "$MARK" "$ROOT/usr/local/sbin/xavier-dockerd" || die "xavier-dockerd missing: run config first (docker would use the iptables backend this kernel cannot do)"
+    [[ -f $ROOT/usr/lib/systemd/system/docker.socket ]] || die "docker.socket not installed (pacman -S docker)"
+  fi
+  if [[ -z $ROOT ]]; then
+    if [[ $ARG2 == on ]]; then act systemctl daemon-reload; act systemctl enable --now docker.socket; else act systemctl disable --now docker.socket; fi
+  elif [[ $ARG2 == on ]]; then
+    if [[ -L $link ]]; then say "keep $DOCKER_SOCK_LINK (identical)"
+    elif ((DRY)); then say "[dry-run] link $DOCKER_SOCK_LINK"
+    else mkdir -p "$(dirname "$link")"; ln -s /usr/lib/systemd/system/docker.socket "$link"; say "wrote $DOCKER_SOCK_LINK"; fi
+  else
+    if [[ -L $link ]]; then act rm -f -- "$link"; say "removed $DOCKER_SOCK_LINK"; else say "keep: $DOCKER_SOCK_LINK absent"; fi
+  fi
+}
+
 cmd_print() {
   case ${PRINT_ARG:-} in
-    loader) gen_loader ;; unit) gen_unit ;; conf) gen_conf ;; backend) gen_backend ;; rule) gen_rule ;;
-    *) die "print needs one of: loader unit conf backend rule" ;;
+    loader) gen_loader ;; unit) gen_unit ;; conf) gen_conf ;; backend) gen_backend ;; rule) gen_rule ;; dockerd) gen_dockerd ;; dropin) gen_docker_dropin ;;
+    *) die "print needs one of: loader unit conf backend rule dockerd dropin" ;;
   esac
 }
 
@@ -640,6 +708,7 @@ cmd_status() {
   [[ -L $ROOT/$WANTS ]] && echo "  enabled xavier-gpu-load.service" || echo "  not enabled: xavier-gpu-load.service"
   [[ -e $ROOT/$E3_SDDM ]] && echo "  WARNING: $E3_SDDM present (E3 headless drop-in: stops sddm on *-gpu; run config)" || true
   [[ -e $ROOT/$RULE_REL ]] && echo "  present $RULE_REL (nvhost backend: render nodes root-only)" || echo "  absent  $RULE_REL (drm backend)"
+  [[ -L $ROOT/$DOCKER_SOCK_LINK ]] && echo "  enabled docker.socket (socket activation)" || echo "  not enabled: docker.socket (stage_mainline_e4.sh docker on)"
   [[ -f $ROOT/etc/xavier/gpu.conf ]] && grep -E '^GPU_' "$ROOT/etc/xavier/gpu.conf" | sed 's/^/  gpu.conf /' || true
   [[ -f $ROOT/etc/xavier/emc-pin.conf ]] && echo "  EMC pin: $(grep -E '^EMC_PIN_MHZ=' "$ROOT/etc/xavier/emc-pin.conf")" || echo "  WARNING: no etc/xavier/emc-pin.conf (E2 overlay: stage_mainline_e1.sh config)"
   n=$(grep -c '^LABEL arch-mainline-L4$' "$ROOT/boot/extlinux/extlinux.conf" 2>/dev/null || true)
@@ -657,6 +726,7 @@ case $cmd in
   unconfig) cmd_unconfig ;;
   autoload) cmd_setvar GPU_AUTOLOAD ;;
   display) cmd_setvar GPU_DISPLAY ;;
+  docker) cmd_docker ;;
   print) cmd_print ;;
-  *) die "unknown command '$cmd' (status|stage|unstage|pkgs|unpkgs|config|unconfig|autoload|display|print)" ;;
+  *) die "unknown command '$cmd' (status|stage|unstage|pkgs|unpkgs|config|unconfig|autoload|display|docker|print)" ;;
 esac

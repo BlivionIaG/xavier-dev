@@ -45,11 +45,13 @@ trap cleanup EXIT
 # ---------------------------------------------------------------- 1. payload syntax
 payload_tests() {
   local n
-  for n in loader unit conf backend rule; do check "print $n" bash "$STAGE" print "$n"; done
+  for n in loader unit conf backend rule dockerd dropin; do check "print $n" bash "$STAGE" print "$n"; done
   bash "$STAGE" print loader >"$T/loader.sh"
   bash "$STAGE" print backend >"$T/backend.sh"
   check "loader: bash -n" bash -n "$T/loader.sh"
   check "backend helper: bash -n" bash -n "$T/backend.sh"
+  bash "$STAGE" print dockerd >"$T/dockerd.sh"
+  check "xavier-dockerd: bash -n" bash -n "$T/dockerd.sh"
   check "stage script: bash -n" bash -n "$STAGE"
   check "e4_collect.sh: bash -n" bash -n "$HERE/e4_collect.sh"
   check "stage script: no argument prints the usage" bash -c "bash '$STAGE' 2>&1 | grep -q 'stage_mainline_e4.sh status'"
@@ -240,6 +242,36 @@ EOF
   check_fail "unknown target mainline-l9 refused" bash "$LABEL" render --target mainline-l9 --partuuid "$P" --extlinux "$X"
 }
 
+# ---------------------------------------------------------------- 4b. xavier-dockerd with stub modinfo / sysctl / dockerd (report 27)
+dockerd_tests() {
+  local D=$T/dockerd.sh BIN=$T/dbin out
+  mkdir -p "$BIN"
+  printf '#!/bin/sh\nfor m in "$@"; do case " $FAKE_MODS " in *" $m "*) ;; *) exit 1 ;; esac; done\nexit 0\n' >"$BIN/modinfo"
+  printf '#!/bin/sh\necho "sysctl $*" >>"$FAKE_LOG"\n' >"$BIN/sysctl"
+  printf '#!/bin/sh\necho "dockerd $*" >>"$FAKE_LOG"\n' >"$BIN/dockerd"
+  chmod 755 "$BIN"/*
+  dk() { env PATH="$BIN:$PATH" FAKE_LOG="$T/dk.log" XAVIER_DOCKERD="$BIN/dockerd" "$@"; }
+  local NFT="nf_tables nft_nat nft_masq nft_ct"
+  : >"$T/dk.log"; FAKE_MODS="$NFT" dk bash "$D" >/dev/null 2>&1
+  grep -qx 'dockerd -H fd:// --containerd=/run/containerd/containerd.sock --firewall-backend=nftables' "$T/dk.log" && ok "dockerd: nft kernel without xt_MASQUERADE -> nftables backend, packaged arguments kept" || { bad "dockerd: nft kernel did not get the nftables backend"; cat "$T/dk.log"; }
+  grep -qx 'sysctl -qw net.ipv4.ip_forward=1' "$T/dk.log" && ok "  IPv4 forwarding switched on" || bad "  no ip_forward sysctl"
+  : >"$T/dk.log"; FAKE_MODS="$NFT xt_MASQUERADE" dk bash "$D" >/dev/null 2>&1
+  grep -qx 'dockerd -H fd:// --containerd=/run/containerd/containerd.sock' "$T/dk.log" && ! grep -q sysctl "$T/dk.log" && ok "dockerd: kernel with xt_MASQUERADE keeps the default backend, no sysctl" || { bad "dockerd: xt_MASQUERADE kernel changed"; cat "$T/dk.log"; }
+  : >"$T/dk.log"; FAKE_MODS="" dk bash "$D" >/dev/null 2>&1
+  grep -qx 'dockerd -H fd:// --containerd=/run/containerd/containerd.sock' "$T/dk.log" && ok "dockerd: no netfilter modules at all -> default arguments" || { bad "dockerd: bare kernel changed"; cat "$T/dk.log"; }
+  : >"$T/dk.log"; FAKE_MODS="nf_tables nft_nat" dk bash "$D" >/dev/null 2>&1
+  ! grep -q 'firewall-backend' "$T/dk.log" && ok "dockerd: partial nft set (no nft_masq/nft_ct) is not enough for the nftables backend" || bad "dockerd: partial nft set selected nftables"
+  : >"$T/dk.log"; FAKE_MODS="$NFT" XAVIER_DOCKER_FIREWALL=iptables dk bash "$D" >/dev/null 2>&1
+  ! grep -q 'firewall-backend' "$T/dk.log" && ok "dockerd: XAVIER_DOCKER_FIREWALL=iptables forces the default backend" || bad "dockerd: override iptables ignored"
+  : >"$T/dk.log"; FAKE_MODS="" XAVIER_DOCKER_FIREWALL=nftables dk bash "$D" >/dev/null 2>&1
+  grep -q 'firewall-backend=nftables' "$T/dk.log" && ok "dockerd: XAVIER_DOCKER_FIREWALL=nftables forces nftables" || bad "dockerd: override nftables ignored"
+  : >"$T/dk.log"; FAKE_MODS="$NFT" dk bash "$D" --debug --log-level=warn >/dev/null 2>&1
+  grep -q -- '--firewall-backend=nftables --debug --log-level=warn$' "$T/dk.log" && ok "dockerd: extra arguments are passed through" || { bad "dockerd: extra arguments lost"; cat "$T/dk.log"; }
+  out=$(FAKE_MODS="$NFT" XAVIER_DOCKER_FIREWALL=bogus dk bash "$D" 2>&1) && bad "dockerd: bogus XAVIER_DOCKER_FIREWALL accepted" || { [[ $out == *'expected auto|iptables|nftables'* ]] && ok "dockerd: bogus XAVIER_DOCKER_FIREWALL refused (exit 2)" || bad "dockerd: bogus value gave a wrong message: $out"; }
+  bash "$STAGE" print dropin >"$T/dropin.conf"
+  check "docker drop-in: clears and replaces ExecStart with the launcher, nothing else" bash -c "grep -vE '^#|^\$' '$T/dropin.conf' | paste -sd' ' | grep -qx '\[Service\] ExecStart= ExecStart=/usr/local/sbin/xavier-dockerd'"
+}
+
 # ---------------------------------------------------------------- 5. stage / config on a loop-mounted ext4 fixture
 snap() { # snap NAME: content, mode, size, mtime, link target of every non-directory + the directory names, read-only mount
   mkdir -p "$T/ro"
@@ -266,7 +298,8 @@ loop_tests() {
   mkfs.ext4 -q -L NVME-APP-TEST -O ^metadata_csum_seed "$T/app.img" 2>/dev/null || mkfs.ext4 -q -L NVME-APP-TEST "$T/app.img"
   LOOP=$($SUDO losetup -f --show "$T/app.img")
   $SUDO mount "$LOOP" "$T/mnt"
-  $SUDO bash -c "cd '$T/mnt' && mkdir -p etc/systemd/system/multi-user.target.wants etc/xavier boot/extlinux boot/omarchy usr/local/sbin usr/lib/modules/5.10.216-tegra usr/lib/systemd/system usr/bin &&
+  $SUDO bash -c "cd '$T/mnt' && mkdir -p etc/systemd/system/multi-user.target.wants etc/systemd/system/docker.service.d etc/systemd/system/sockets.target.wants etc/xavier boot/extlinux boot/omarchy usr/local/sbin usr/lib/modules/5.10.216-tegra usr/lib/systemd/system usr/bin &&
+    printf '[Service]\nTimeoutStartSec=0\n' > etc/systemd/system/docker.service.d/no-block-boot.conf && printf '[Socket]\nListenStream=/run/docker.sock\n' > usr/lib/systemd/system/docker.socket &&
     ln -s usr/lib lib && printf 'EMC_PIN_MHZ=1331\n' > etc/xavier/emc-pin.conf &&
     printf '[Unit]\nDescription=sddm\n[Service]\nExecStart=/usr/bin/sddm\n' > usr/lib/systemd/system/sddm.service &&
     printf 'TIMEOUT 30\nDEFAULT primary\nLABEL primary\n      LINUX /boot/Image\n      APPEND root=/dev/nvme0n1p1 rw\n' > boot/extlinux/extlinux.conf"
@@ -290,6 +323,16 @@ loop_tests() {
   check "config again" st config
   ! grep -q 'wrote' "$T/last.out" && ok "  second run wrote nothing" || { bad "  second run wrote something"; cat "$T/last.out"; }
   snap 2
+  rw test -x "$T/mnt/usr/local/sbin/xavier-dockerd" && ok "  xavier-dockerd is executable" || bad "  xavier-dockerd missing or not executable"
+  rw grep -qx 'ExecStart=/usr/local/sbin/xavier-dockerd' "$T/mnt/etc/systemd/system/docker.service.d/10-xavier-dockerd.conf" && ok "  docker.service drop-in installed" || bad "  docker.service drop-in missing"
+  rw grep -qx 'TimeoutStartSec=0' "$T/mnt/etc/systemd/system/docker.service.d/no-block-boot.conf" && ok "  the other package's docker drop-in is untouched" || bad "  no-block-boot.conf changed"
+  check_fail "docker needs on|off" st docker maybe
+  check "docker on" st docker on
+  rw test -L "$T/mnt/etc/systemd/system/sockets.target.wants/docker.socket" && ok "  docker.socket enabled by symlink" || bad "  docker.socket link missing"
+  check "docker on again" st docker on
+  grep -q 'keep etc/systemd/system/sockets.target.wants/docker.socket' "$T/last.out" && ok "  second docker on changed nothing" || bad "  second docker on wrote something"
+  check "docker off" st docker off
+  rw test ! -e "$T/mnt/etc/systemd/system/sockets.target.wants/docker.socket" && ok "  docker.socket link removed" || bad "  docker.socket link still there"
   check "autoload on" st autoload on
   rw grep -qx 'GPU_AUTOLOAD=yes' "$T/mnt/etc/xavier/gpu.conf" && ok "  GPU_AUTOLOAD=yes" || bad "  autoload not set"
   check "display off" st display off
@@ -301,9 +344,11 @@ loop_tests() {
   check_fail "autoload needs on|off" st autoload maybe
   # the nvhost backend rule is removed by unconfig as well
   $SUDO mount "$LOOP" "$T/mnt"; $SUDO mkdir -p "$T/mnt/etc/udev/rules.d"; bash "$STAGE" print rule | $SUDO tee "$T/mnt/etc/udev/rules.d/71-xavier-nvrm-backend.rules" >/dev/null; $SUDO umount "$T/mnt"
+  check "docker on before unconfig" st docker on
   check "unconfig" st unconfig
   $SUDO mount "$LOOP" "$T/mnt"; $SUDO rmdir "$T/mnt/etc/udev/rules.d" "$T/mnt/etc/udev" 2>/dev/null || true; $SUDO umount "$T/mnt"
-  snap 3; cmp -s "$T/snap.0" "$T/snap.3" && ok "  fixture identical to the original after unconfig (files, modes, mtimes, dirs, incl. the backend rule)" || { bad "  fixture differs after unconfig"; diff "$T/snap.0" "$T/snap.3" | head; }
+  snap 3; cmp -s "$T/snap.0" "$T/snap.3" && ok "  fixture identical to the original after unconfig (files, modes, mtimes, dirs, incl. the backend rule and the docker.socket link)" || { bad "  fixture differs after unconfig"; diff "$T/snap.0" "$T/snap.3" | head; }
+  check_fail "docker on is refused without the overlay (dockerd would use the iptables backend)" st docker on
   # a foreign file with a managed name is never replaced
   $SUDO mount "$LOOP" "$T/mnt"; printf '#!/bin/sh\necho foreign\n' | $SUDO tee "$T/mnt/usr/local/sbin/xavier-gpu-load" >/dev/null; $SUDO umount "$T/mnt"
   check_fail "config refuses a foreign xavier-gpu-load" st config
@@ -402,6 +447,7 @@ loop_tests() {
 payload_tests
 loader_tests
 backend_tests
+dockerd_tests
 label_tests
 check "GPU cap fixture test (packages/l4t-r36/test/test-gpu-cap.sh)" bash "$CAPTEST"
 if ((SKIP_LOOP)); then echo "skip loop-mounted fixture (SKIP_LOOP=1)"; else loop_tests; fi
