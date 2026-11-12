@@ -6,7 +6,7 @@
 # Generated views: `xavier-validate --list --md` (the table in report 19). The check code lives in checks.d/*.sh as chk_<ID with - replaced by _>.
 id	group	profiles	severity	kind	description	how	pass
 BOOT-01	BOOT	all	blocker	file	extlinux.conf is structurally valid	parse /boot/extlinux/extlinux.conf (on the rescue key: the APP mounted at $XAVIER_APP_ROOT)	one DEFAULT; 1..10 unique labels; DEFAULT names a label; every LINUX/INITRD/FDT file exists
-BOOT-02	BOOT	all	blocker	file	DEFAULT boot label is primary	ext_default of extlinux.conf	DEFAULT == baseline boot.default (primary)
+BOOT-02	BOOT	all	blocker	file	DEFAULT boot label is the baseline default	ext_default of extlinux.conf	DEFAULT == baseline boot.default (arch-mainline-L4 since ADR 0013; primary and arch-usb stay as serial-selected fallbacks)
 BOOT-03	BOOT	all	blocker	file	expected boot labels present and in menu order	label list of extlinux.conf	primary, arch-usb, arch-mainline-L1, arch-mainline-L2 present in that order; extra labels are noted
 BOOT-04	BOOT	all	blocker	file	stock Image and initrd are hash-stable	sha256sum /boot/Image /boot/initrd	equal to baseline boot.stock_image_sha256 / boot.stock_initrd_sha256 (29ba7487.. / b9001f2e..)
 BOOT-05	BOOT	all	blocker	file	mainline 6.18.63 Image and padded DTB are hash-stable	sha256sum of /boot/omarchy/mainline-6.18.63/{Image-6.18.63-xavier1,tegra194-p2972-0000.dtb}	equal to baseline boot.mainline_image_sha256 / boot.mainline_dtb_sha256 (1f1a257d.. / cb9ffc1d..)

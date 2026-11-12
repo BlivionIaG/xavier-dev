@@ -7,7 +7,7 @@
   "identity.machine_id": "8663a81ec46f4bc1ab57796e06dbe9a3",
   "identity.clock_floor_epoch": 1767225600,
   "identity.os_id": "archarm arch",
-  "boot.default": "primary",
+  "boot.default": "arch-mainline-L4",
   "boot.labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2",
   "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3 arch-mainline-L4",
   "boot.timeout": 30,

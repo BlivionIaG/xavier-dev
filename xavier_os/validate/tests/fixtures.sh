@@ -70,8 +70,9 @@ fx_bw() { mkdir -p "$(dirname "$BR$1")"; printf '%s\n' "$2" >"$BR$1"; }         
 g_boot() {
   fx_bw /boot/Image STOCKIMAGE; fx_bw /boot/initrd STOCKINITRD
   fx_bw /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1 MLIMAGE; fx_bw /boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb MLDTB
+  fx_bw /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu MLGPUIMAGE; fx_bw /boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb MLGPUDTB
   fx_bw /boot/extlinux/extlinux.conf "TIMEOUT 30
-DEFAULT primary
+DEFAULT arch-mainline-L4
 
 MENU TITLE L4T boot options
 
@@ -103,7 +104,15 @@ LABEL arch-mainline-L2
       LINUX /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1
       FDT /boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb
       APPEND root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 cma=256M
-# END xavier-arch-mainline-L2"
+# END xavier-arch-mainline-L2
+
+# BEGIN xavier-arch-mainline-L4
+LABEL arch-mainline-L4
+      MENU LABEL Arch Linux ARM (NVMe, mainline 6.18.63-xavier1-gpu, E4 display + CUDA)
+      LINUX /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu
+      FDT /boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb
+      APPEND root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M video=HDMI-A-1:e
+# END xavier-arch-mainline-L4"
   local k
   mkdir -p "$D/dev/disk/by-uuid" "$D/dev/disk/by-partuuid" "$D/dev/disk/by-label" "$D/dev/disk/by-partlabel"
   ln -sfn ../../nvme0n1p1 "$D/dev/disk/by-partuuid/$APP"; ln -sfn ../../sda1 "$D/dev/disk/by-partuuid/$KEY"
@@ -521,7 +530,7 @@ mutate() {
   _profile_vars
   case $id in
     BOOT-01) fx_rm /boot/initrd; [[ $P == rescue ]] && { fx_rm /mnt/xavier-nvme-app/boot/initrd; } ;;
-    BOOT-02) fx_edit "$BRP/boot/extlinux/extlinux.conf" "DEFAULT primary" "DEFAULT arch-usb" ;;
+    BOOT-02) fx_edit "$BRP/boot/extlinux/extlinux.conf" "DEFAULT arch-mainline-L4" "DEFAULT arch-usb" ;;
     BOOT-03) fx_edit "$BRP/boot/extlinux/extlinux.conf" "LABEL arch-usb" "LABEL arch-rescue-renamed" ;;
     BOOT-04) printf 'tampered\n' >"$BR/boot/Image" ;;
     BOOT-05) printf 'tampered\n' >"$BR/boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb" ;;
