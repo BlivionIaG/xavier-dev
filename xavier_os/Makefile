@@ -108,14 +108,14 @@ define PKG_RULE
 $(call stamp_name,$(1)): $(shell find $(HERE)/packages/$(1) -maxdepth 1 \( -type f -o -type l \) 2>/dev/null) $(_prev)
 	@mkdir -p $(STAMPS)
 	@echo "== packages/$(1)"
-	XB=$(XB) SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(SCRIPTS)/build_packages.sh build $(1)
+	XB=$(XB) SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(if $(filter 1,$(SNAPSHOT)),ALARM_SNAPSHOT=$(SNAP)) $(SCRIPTS)/build_packages.sh build $(1)
 	@touch $$@
 _prev := $(call stamp_name,$(1))
 endef
 $(foreach p,$(PKGS),$(eval $(call PKG_RULE,$(p))))
 PKG_STAMPS := $(foreach p,$(PKGS),$(call stamp_name,$(p)))
 
-packages: builder-image $(PKG_STAMPS) ## build all PKGBUILDs (SOURCE_DATE_EPOCH applied) into REPO, refresh its pacman db
+packages: builder-image $(if $(filter 1,$(SNAPSHOT)),alarm-snapshot) $(PKG_STAMPS) ## build all PKGBUILDs (SOURCE_DATE_EPOCH applied, makedepends from the pinned ALARM snapshot) into REPO
 	@echo "packages: up to date -> $(REPO) ($$(ls -1 $(REPO)/*.pkg.tar.zst 2>/dev/null | wc -l) package files)"
 
 # ---- rootfs -----------------------------------------------------------------------------------------------------------------------------
