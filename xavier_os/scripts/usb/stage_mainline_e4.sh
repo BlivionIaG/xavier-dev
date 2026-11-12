@@ -460,7 +460,8 @@ say() { echo "xavier-nvrm-backend: $*"; }
 reload() {
   [ "${XAVIER_NO_UDEVADM:-0}" != 1 ] || return 0
   command -v udevadm >/dev/null 2>&1 || { say "no udevadm: reboot for the rule to take effect"; return 0; }
-  udevadm control --reload && udevadm trigger --subsystem-match=drm --action=change && udevadm settle --timeout=10 || say "udevadm reload/trigger failed"
+  # action=add, not change: on a change event udev keeps the owner/mode of the node, so removing the rule would leave root:root 0600 behind (measured, E4)
+  udevadm control --reload && udevadm trigger --subsystem-match=drm --action=add && udevadm settle --timeout=10 || say "udevadm reload/trigger failed"
 }
 status() {
   local n pick=nvhost

@@ -121,7 +121,8 @@ if ((!DRY)); then
   [[ -c /dev/nvgpu/igpu0/ctrl && -c /dev/nvmap ]] && pf "L4-d GPU nodes" PASS "nvgpu/igpu0/ctrl nvmap" || pf "L4-d GPU nodes" FAIL "missing nvgpu/nvmap node"
   [[ -c /dev/nvhost-ctrl ]] && pf "L4-d nvhost-ctrl" PASS "legacy backend available" || pf "L4-d nvhost-ctrl" FAIL "missing (patch 0200 module not loaded?)"
   [[ -c /dev/host1x-fence ]] && pf "L4-d host1x-fence" PASS "DRM backend waiters available" || pf "L4-d host1x-fence" FAIL "missing"
-  if xavier-gpu-cap status >/dev/null 2>&1; then pf "L4-e GPU cap" PASS "$(xavier-gpu-cap status 2>&1 | grep -E '^(min|max)_freq' | tr '\n' ' ')"
+  if [[ ! -d /sys/class/devfreq/17000000.gpu ]]; then pf "L4-e GPU cap" INFO "devfreq node not there yet: it appears at the first GPU open (re-checked after the CUDA run with --cuda)"
+  elif xavier-gpu-cap status >/dev/null 2>&1; then pf "L4-e GPU cap" PASS "$(xavier-gpu-cap status 2>&1 | grep -E '^(min|max)_freq' | tr '\n' ' ')"
   else pf "L4-e GPU cap" FAIL "$(xavier-gpu-cap status 2>&1 | grep -E '^(devfreq|cap)' | tr '\n' ' ')"; fi
   n=$(dmesg | grep -ciE "Oops|BUG:|Call trace|RIP:|Internal error" || true)
   [[ ${n:-0} -eq 0 ]] && pf "L4-f no oops/BUG/call trace" PASS "0 lines" || pf "L4-f no oops/BUG/call trace" FAIL "$n lines"
@@ -137,8 +138,8 @@ backend_proof() { # backend_proof TAG [COMMAND PREFIX...]: strace the CUDA sanit
   else timeout 300 "$@" strace -f -e trace=openat,ioctl -s 0 -o "$tr_" "$san" >"$out" 2>&1 || true; fi
   tail -5 "$out"
   echo "--- opens of the sync backends:"; grep -E 'openat.*(/dev/dri/render|/dev/nvhost-ctrl|/dev/host1x-fence)' "$tr_" | sed 's/^[0-9]* *//' | sort | uniq -c | head -12 || true
-  echo "--- DRM backend ioctls (SYNCPOINT_WAIT 0xc0206462, CREATE_POLLFD 0xc0085810, TRIGGER 0xc0105811, host1x-fence 0xc010580x):"; grep -cE 'ioctl\([0-9]+, (0xc0206462|0xc0085810|0xc0105811|0xc0105802)' "$tr_" || true
-  echo "--- NvHost backend ioctls (NVHOST_IOCTL_CTRL_*, magic 'H' = 0x48 in bits 8-15):"; grep -cE "ioctl\([0-9]+, (0x[0-9a-f]{2}48[0-9a-f]{2}|_IOC\([^)]*, 0x48,)" "$tr_" || true
+  echo "--- DRM backend ioctls (strace decodes them as _IOC(dir, type, nr, size): host1x-fence 'X'=0x58 nr 0x10/0x11/0x2/0x5, DRM_TEGRA_SYNCPOINT_* 'd'=0x64 nr 0x60-0x62, DRM_IOCTL_VERSION by name):"; echo "host1x-fence: $(grep -cE 'ioctl\([0-9]+, _IOC\([^)]*, 0x58, 0x(10|11|2|5),' "$tr_" || true)  DRM_TEGRA syncpoint: $(grep -cE 'ioctl\([0-9]+, _IOC\([^)]*, 0x64, 0x6[0-2],' "$tr_" || true)  DRM_IOCTL_VERSION: $(grep -c 'DRM_IOCTL_VERSION' "$tr_" || true)"
+  echo "--- NvHost backend ioctls on /dev/nvhost-ctrl (NVHOST_IOCTL_CTRL_* = 'H' 0x48 nr < 0x20; one ENOTTY of that family on a render fd is the library's probe):"; grep -cE 'ioctl\([0-9]+, _IOC\([^)]*, 0x48, 0x(1?[0-9a-f]),' "$tr_" || true
   if grep -qE 'openat.*/dev/dri/render.*= [0-9]' "$tr_"; then pf "L4-g CUDA backend ($tag)" INFO "DRM backend (render node opened)"; elif grep -qE 'openat.*/dev/nvhost-ctrl.*= [0-9]' "$tr_"; then pf "L4-g CUDA backend ($tag)" INFO "NvHost backend (/dev/nvhost-ctrl)"; else pf "L4-g CUDA backend ($tag)" INFO "no sync node opened (see $tr_)"; fi
   grep -qiE 'PASS|Result = PASS|deviceQuery|sm_72|7\.2' "$out" && pf "L4-g CUDA sanity ($tag)" PASS "see $out" || pf "L4-g CUDA sanity ($tag)" FAIL "see $out"
 }
@@ -170,6 +171,10 @@ if ((CUDA)); then
   sec "GPU/EMC/temperature after the CUDA runs"
   sh_ 'xavier-gpu-cap status 2>&1 | grep -E "^(cur|min|max)_freq|^cap"; cat /sys/kernel/debug/bpmp/debug/clk/emc/rate 2>&1'
   sh_ 'for z in /sys/class/thermal/thermal_zone*; do echo "$z $(cat $z/type 2>&1) $(cat $z/temp 2>&1)"; done | head -12'
+  if [[ -d /sys/class/devfreq/17000000.gpu ]]; then
+    if xavier-gpu-cap status >/dev/null 2>&1; then pf "L4-e GPU cap (after CUDA)" PASS "$(xavier-gpu-cap status 2>&1 | grep -E '^(min|max)_freq' | tr '\n' ' ')"
+    else pf "L4-e GPU cap (after CUDA)" FAIL "$(xavier-gpu-cap status 2>&1 | grep -E '^(devfreq|cap)' | tr '\n' ' ')"; fi
+  else pf "L4-e GPU cap (after CUDA)" FAIL "no devfreq node after the CUDA runs"; fi
 fi
 
 sec "summary"
