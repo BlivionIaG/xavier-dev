@@ -1,0 +1,54 @@
+---
+- name: Which CUDA stack packages are installed? (pacman -Q, read only)
+  ansible.builtin.command: pacman -Q {{ item }}
+  loop: "{{ xavier_cuda_packages }}"
+  register: xavier_cuda_q
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Missing packages
+  ansible.builtin.set_fact:
+    xavier_cuda_missing: "{{ xavier_cuda_q.results | selectattr('rc', 'ne', 0) | map(attribute='item') | list }}"
+
+- name: Report what would be installed
+  ansible.builtin.debug:
+    msg: "missing from the system: {{ xavier_cuda_missing }} (installed from [xavier-os] with pacman -S --needed)"
+  when: xavier_cuda_missing | length > 0
+
+- name: The local [xavier-os] repository is configured
+  ansible.builtin.command: grep -q '^\[xavier-os\]' /etc/pacman.conf
+  changed_when: false
+  check_mode: false
+  when: xavier_cuda_missing | length > 0
+
+- name: Install the missing packages from the local repository
+  ansible.builtin.command: pacman -S --needed --noconfirm {{ xavier_cuda_missing | join(' ') }}
+  register: xavier_cuda_install
+  changed_when: "'there is nothing to do' not in xavier_cuda_install.stdout"
+  when: xavier_cuda_missing | length > 0 and xavier_cuda_install_missing
+
+- name: CUDA environment files are in place
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: "{{ xavier_cuda_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: xavier_cuda_stat
+
+- name: Fail when a package file is missing although its stack is installed
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "{{ item.item.path }} (from {{ item.item.pkg }}) is missing"
+    quiet: true
+  loop: "{{ xavier_cuda_stat.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when: xavier_cuda_missing | length == 0 and not ansible_check_mode
+
+- name: Check that ld.so does not see the compat libcuda globally (it would shadow the L4T libcuda)
+  ansible.builtin.command: grep -r 'cuda-12.2/compat' /etc/ld.so.conf /etc/ld.so.conf.d
+  register: xavier_cuda_ldso
+  changed_when: false
+  failed_when: xavier_cuda_ldso.rc == 0
+  check_mode: false

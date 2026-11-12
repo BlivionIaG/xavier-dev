@@ -1,0 +1,21 @@
+---
+# xavier_cuda - the CUDA 12.2 stack on the stock 5.10.216 kernel (L4T R35.6.5 driver + cuda-compat-12-2 forward compatibility, ADR 0004/0008).
+# The packages come from the board's local [xavier-os] repo (built by `make packages`); this role verifies the set and its environment files and
+# installs what is missing. It never changes the power mode (no MAXN, no nvpmodel, no jetson_clocks).
+
+xavier_cuda_packages:
+  - l4t-jetson-cuda-runtime
+  - cuda-compat-12-2
+  - cuda-toolkit-12-2
+  - gcc12
+xavier_cuda_install_missing: true
+
+# files that must exist when the packages are installed (path -> owning package, for the message)
+xavier_cuda_files:
+  - { path: /etc/profile.d/cuda-12.2.sh, pkg: cuda-runtime-12-2 }
+  - { path: /etc/ld.so.conf.d/cuda-12-2.conf, pkg: cuda-runtime-12-2 }
+  - { path: /usr/local/bin/cuda-12.2-env, pkg: cuda-runtime-12-2 }
+  - { path: /usr/local/cuda-12.2/compat/libcuda.so.1, pkg: cuda-compat-12-2 }
+  - { path: /usr/local/cuda-12.2/bin/nvcc, pkg: cuda-nvcc-12-2 }
+
+xavier_in_container: false
