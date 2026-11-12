@@ -129,7 +129,7 @@ Variables: board facts in `group_vars/all.yml`; role knobs in `roles/*/defaults/
 
 ### Testing the roles without the board
 
-`ansible/test/container-test.sh` (on the builder) starts an aarch64 Arch container from the same builder image, installs ansible-core, and runs `site.yml` with
+`ansible/test/container-test.sh` (on the builder; `CT_CPUS=2` limits the container, default 1; ~30-45 min under qemu) starts an aarch64 Arch container from the same builder image, installs the ansible-core pinned in `ansible/requirements.txt` into a venv (the other tools are rolling ALARM), and runs `site.yml` with
 `-c local`: check mode, apply, apply again (must change nothing), check again (must report no drift); it also proves the network overlay equals `stage_mainline_e1.sh config --root`
 byte for byte, applies the mainline extlinux labels to a fixture `extlinux.conf`, and stages the real mainline kernel artifacts. **Not covered by the container**: systemd units (hostname,
 enabling services, `nv-update-verifier`), the GPU, the real Omarchy install and `xavier-validate` (needs the board). These run only on the board, in check mode first.

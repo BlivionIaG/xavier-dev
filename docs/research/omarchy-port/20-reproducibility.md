@@ -87,7 +87,7 @@ Pin classes (as in `inputs.lock`): **hashed** = the build itself verifies a sha2
 | G1 | ALARM has no archive; the snapshot lives only on build-host | a lost build-host disk loses the exact base | copy the snapshot to a second host; re-lock monthly |
 | G2 | NVIDIA CDN files have no retention promise and are not redistributable | a removed deb cannot be re-fetched | keep `$XB/dl` on build-host; never publish it |
 | G3 | builder images (`xavier-alarm-builder`, kernel builders) are pinned by ID only; the Dockerfiles use unpinned tags and unpinned apt/pacman | a rebuilt image has other compilers/tools and may change kernel/package bytes | `FROM image@sha256:...` and a dated package source in the Dockerfiles (owners: packages/kernel recipes); not changed here |
-| G4 | package builds run `pacman -Syu` for makedepends from the live mirror | `.BUILDINFO` records the build environment, so packages built on different days may differ [INFERENCE: not measured; two builds on the same day were bit-identical, section 5] | build inside an image created from the snapshot (`ALARM_SNAPSHOT` for `build_packages.sh`), not done |
+| G4 | package builds ran `pacman -S` for makedepends from the live mirror | **observed on 2026-11-12**: a `l4t` build failed at 13:44 because the mirror had moved (openssl 4.1.0) while it had worked at 12:15; `.BUILDINFO` also records the build environment [INFERENCE: other-day byte differences not measured] | **closed for builds that set `ALARM_SNAPSHOT`** (`make packages` with `SNAPSHOT=1`, the default): the builder's pacman reads the pinned snapshot; the builder image itself is still pinned by ID only (G3) |
 | G5 | `pacman-key --init` in the rootfs build creates a random local keyring | the rootfs tarball hash differs between two builds although the package set and files are identical | declared `content`-reproducible; compare with `make repro-check WHAT=rootfs` |
 | G6 | the Omarchy dependency closure (installed on the board by `install_omarchy_desktop.sh`) is rolling ALARM + Omarchy repo content | not in `packages-base.lock`; two installs on different days can differ | after the install: `make lock-packages ROOTFS=<snapshot of the board root>`; requires the board (not done: busy) |
 | G7 | signing keys exist once (build-host, mode 0600) | a new key changes every kernel and module hash | REPRODUCE.md "New keys"; back the keys up outside git |
@@ -103,24 +103,48 @@ Both runs of `make repro-check` use the same builder image (`sha256:54a6471d3678
 
 | Artifact | Compared | Result | What breaks it |
 |---|---|---|---|
-| packages `cuda-compat-12-2`, `mise-bin`, `omarchy-jetson-platform` (built twice, ~5 min per run) | sha256 of the `.pkg.tar.zst` | **bit-identical 3/3** (`bb76f952...`, `4023e983...`, `b02258ff...`) | no SOURCE_DATE_EPOCH; another builder image or day (G3/G4, not measured). The other 18 packages were not rebuilt (section 9) |
+| **all 21 `xavier-os` packages** + `mise-bin` + `omarchy-jetson-platform`: `cuda-compat-12-2` (1), `l4t` (10) + `gcc12` (1), `cuda-toolkit-12-2` (9), plus the two omarchy ones; each PKGBUILD built twice | sha256 of every `.pkg.tar.zst` | **bit-identical 23/23**, 0 different (printed by `repro-check`: 3 + 11 + 9). 16-hex prefixes: compat `bb76f952`, mise-bin `4023e983`, omarchy-jetson-platform `b02258ff`; l4t-core `86057d25`, l4t-cuda `1745b17d`, l4t-firmware `c98bc693`, l4t-init `55324255`, l4t-jetson-cuda-runtime `a7b0b3f3`, l4t-nvfancontrol `06e17602`, l4t-nvpmodel `d9606ad6`, l4t-tools `15de7c13`; cublas `9aec023b`, cublas-dev `763a32d1`, cuda-dev `78f68850`, math-libs `fc31f44d`, math-libs-dev `d99c2067`, nvcc `bc6a63ee`, runtime `7d84461c`, toolkit `eac28d7a`, tools `7c22d942` (l4t-3d-core, l4t-3d-core-gl and gcc12 were also identical but their rows were not captured) | no SOURCE_DATE_EPOCH; another builder image or day (G3/G4, not measured). Timing: compat+mise-bin+platform ~5 min per run; l4t+gcc12 25 min for both runs (3 CPUs); cuda-toolkit 39 min for both runs |
 | rootfs tarball (snapshot + epoch, ~8 min per run, 241 packages incl. `rsync`) | sha256 of the `.tar.zst` and a manifest (type/mode/owner/size/hash of 69530 entries) | **tarball differs (`f1a0e507...` vs `b7508dc2...`); 11 paths differ out of 69530, nothing else** | the random pacman keyring (`/etc/pacman.d/gnupg/*`, 8 paths), `/etc/nvme/hostid` (random), `/etc/ca-certificates/extracted/java-cacerts.jks` (keystore), `/var/cache/ldconfig/aux-cache`. Class `content`, not `bit` (G5) |
+| rootfs package set vs `packages-base.lock` | `name-version` of every `var/lib/pacman/local` entry of a freshly built tree vs the lock; `make verify-lock --rootfs` | **identical: 241 = 241, empty diff; `verify-lock --rootfs`: PASS "installed package set equals packages-base.lock"** | n/a |
 | stock module tar (`stock-modules.sh`) | `cmp` of two builds | **bit-identical** (`3f6988bf...`, 1106 modules) | none seen |
 | stage-2 5.10.216 kernel (recipe README) | recorded by the recipe | Image/System.map/.config bit-identical on rebuild; not re-measured here | not NVIDIA's binary (384 KiB smaller) |
 | mainline kernels 6.18.63 / 7.3.4 | not compared | `pinned` | G8 |
 
-First rootfs run: `.xavier-rootfs-stamp` and `/etc/xavier-os-release` also differed (12 paths) because the stamp hashed the *paths* of its inputs. Fixed in `build_rootfs.sh`
-(hashes only), re-run: 11 paths. That first run also showed the tree had 240 packages against 241 in `packages-base.lock`: `rsync` (the reference was built with `EXTRA_PKGS=rsync`) was
-missing; it is now in `BASE_EXTRA`, the re-run tree has 69530 entries. [INFERENCE: the 241 names then equal the lock; the name comparison was done on the 240-package run only.]
-The rebuilt rootfs was not compared with the reference tarball `64f23df5...` (built from the live mirror without epoch).
+Findings during the measurements (all fixed):
+
+- First rootfs run: `.xavier-rootfs-stamp` and `/etc/xavier-os-release` also differed (12 paths) because the stamp hashed the *paths* of its inputs. Fixed in `build_rootfs.sh` (hashes only); re-run: 11 paths.
+- That first run's tree had 240 packages against 241 in the lock: `rsync` was missing (the reference was built with `EXTRA_PKGS=rsync`); it is now in `BASE_EXTRA`; the final tree's set equals the lock (row above).
+- **G4 happened:** at 13:44 a build of `l4t` against the live mirror failed in the builder: `pacman -S` of its makedepends was refused because the mirror had moved to `openssl 4.1.0` ("breaks libcrypto.so=3-64 required by pacman, sudo, curl, ..."),
+  while the same step had worked at 12:15 the same day. `build_packages.sh` now takes `ALARM_SNAPSHOT` (the builder's pacman reads the pinned snapshot, not the mirror); the 11 + 9 package builds above ran that way. The first three
+  packages (compat, mise-bin, platform) were built against the live mirror before it moved and were not re-built with the snapshot.
 
 ## 6. Ansible layer: what was verified
 
-- `ansible-playbook --syntax-check` passes for all 7 playbooks; `ansible-lint` (production profile) reports 0 failures (ansible-core 2.19.11, ansible-lint 26.11.0, run on the Mac).
-- **Container test (`ansible/test/container-test.sh`, ALARM aarch64 builder image under qemu, ansible-core 2.22 from pacman) has NOT passed yet.** It found and I fixed: the harness lacked the playbook argument and
-  `xavier_os_dir`; check mode failed on the dangling symlink of the EMC unit (`force: true`); check mode failed in the label dry run when the kernel is not staged yet (treated as would-change).
-  The last run (before the label fix was re-tested) stopped at `xavier_cuda`: `grep -q '^\[xavier-os\]' /etc/pacman.conf` exits 1 in check mode (needs `failed_when: rc > 1`). Open.
-- Therefore idempotence (second apply = 0 changed), check-mode/apply equivalence and the roles' behaviour on services, GPU and Omarchy are **not demonstrated**. The board was not touched (G12).
+- `ansible-playbook --syntax-check` passes for all 7 playbooks; `ansible-lint` (production profile) reports 0 failures (ansible-core 2.19.11, ansible-lint 26.11.0, run on the Mac) [re-run after the last role edits: same result].
+- **Container test (`ansible/test/container-test.sh`) PASSES** (exit 0, "all assertions held"; ALARM aarch64 builder image under qemu, 2 CPUs, python 3.14.10, **ansible-core 2.19.11 = the pin of `requirements.txt`, installed into a venv** (the test reads the pin from the file); the other tools are rolling ALARM). Recap lines of the final run:
+
+```
+check run 1 : xavier-ct : ok=46 changed=20 unreachable=0 failed=0 skipped=14 rescued=0 ignored=0
+apply 1     : xavier-ct : ok=52 changed=24 unreachable=0 failed=0 skipped=8  rescued=0 ignored=0
+apply 2     : xavier-ct : ok=48 changed=0  unreachable=0 failed=0 skipped=10 rescued=0 ignored=0
+check run 2 : xavier-ct : ok=46 changed=0  unreachable=0 failed=0 skipped=12 rescued=0 ignored=0
+```
+
+- **Check mode vs apply:** the test compares the set of tasks reported `changed` by check run 1 (20 tasks) with those changed by apply 1 (24). Every task that check mode predicted changed in apply (assertion held, no false prediction).
+  Four tasks changed in apply without being predicted: `Generate locales` (handler), `Apply the label blocks`, `Image and DTB` and `Kernel modules` staging, because those depend on files that check mode has not created yet
+  (the tasks are deliberately skipped or treated as would-change in check mode). Check mode therefore under-reports on a bare system; after an apply it reports no drift (check run 2: changed=0).
+- Also asserted: the overlay written by Ansible is byte-identical (content and mode, plus the enable symlink) to `stage_mainline_e1.sh config --root` (6 files + symlink); the extlinux fixture gets the L1/L2 labels with `DEFAULT primary`
+  and `TIMEOUT` untouched; the real mainline artifacts are staged with the Image sha256 equal to MANIFEST (`1f1a257d...`).
+- **Bugs the test found and that were fixed** (each was a failure of an earlier run): harness missing the playbook and `xavier_os_dir`; check mode failed on the dangling EMC-unit symlink (`force: true`); the label dry run failed
+  in check mode before the kernel is staged (now would-change); the `[xavier-os]` repo `grep` returned rc 1 in check mode (`failed_when: rc > 1`, fatal for rc 1 only when the run would install); `/etc/hostname` and `/etc/hosts` are docker
+  bind mounts (`unsafe_writes` only when `xavier_in_container`); UID 1000 is taken in the builder image (the test uses 1500); the by-partuuid device check (`--no-device-check` only in the container);
+  and **`apply_extlinux_label.sh add` was not idempotent for a block that is not the last one** (it re-appended the block, so `mainline-l1` moved behind `mainline-l2` on every run); it now replaces an existing managed block where it stands
+  (scratch test: l1+l2 add, both dry-runs "no change", changing then restoring `--extra-args` gives back the identical file).
+- **Audit of the roles for read-only probes in check mode:** every `command`/`shell` task has `changed_when`, `failed_when` and/or `check_mode: false`, or is skipped in check mode: `pacman -Q` (base, cuda; `check_mode: false`), `sshd -T`, the repo `grep`
+  (fixed), the `ld.so` `grep -r` (rc 0 = fail, rc 1 = pass; rc 2 is not treated as failure), the label dry run, the network renderer, the Omarchy preview, validate (skipped in check mode), the label apply and the Omarchy install
+  (skipped in check mode). Not changed: the `locale-gen` handler (`changed_when: true`).
+- Not demonstrated: everything listed under "does not cover" in section 9 (G12).
+
 
 ## 7. Monthly bump procedure (kernel and ALARM)
 
@@ -148,9 +172,12 @@ The rebuilt rootfs was not compared with the reference tarball `64f23df5...` (bu
 - **The board was not touched** (busy with the Omarchy install). No `make validate`, no `ansible-playbook` against `xavier`, no `make flash-plan` execution on hardware, no `image-key`, no `nvme`.
 - **No kernel was rebuilt.** Kernel rows in `artifacts.lock` are the hashes of existing artifacts (MANIFEST.md, `kernel/out/SHA256SUMS`). The stage-2 5.10.216 bit-identity is the recipe README's
   record, not re-measured here; the mainline kernels were never built twice (G8).
-- **`make packages` was not run to completion for all 21 packages**, and the package A/B comparison covers three packages only (`cuda-compat-12-2`, `mise-bin`, `omarchy-jetson-platform`), not the
-  whole set; `l4t` started building and was stopped to free the CPUs. The new SOURCE_DATE_EPOCH hashes of the other packages are therefore not recorded; their rows are the `reference` hashes.
-- **Builds with a different builder image or on another day** were not tried (G3, G4): same-day, same-image reproducibility is what was measured.
-- **Ansible against real services** (sshd, NetworkManager, GPU, Omarchy install, hostname) is outside the container test (G12).
-- **The Omarchy dependency closure** is not locked (G6).
-- **The Mac as builder**: the lock tools need bash >= 4, GNU tar/coreutils and docker with aarch64 binfmt; only build-host (Fedora, x86_64) was used. `make` was not installed on build-host and was added with `dnf install make` (2 MiB).
+- **Builder image and day were not varied.** All A/B comparisons use one builder image on one day (2026-11-12); a rebuild with another image or a later day is G3/G4 and was not measured.
+- **Full hashes of the SOURCE_DATE_EPOCH-built packages are not in `artifacts.lock`** (the work directories of `make repro-check` are removed after the comparison; this report keeps 16-hex prefixes). The `reference` rows
+  hold the 2026-11-11 hashes. `make packages && make lock-artifacts CLASS=bit` records them.
+- **The rebuilt rootfs was not compared with the reference tarball `64f23df5...`** (built 2026-11-11 from the live mirror, without an epoch); only its package set was (section 5).
+- **The container test does not cover** (G12): systemd units and `systemctl`, the running hostname, `nv-update-verifier`, the GPU/CUDA install (`xavier_cuda_install_missing: false`: the role only reports), the Omarchy install,
+  `xavier-validate`, the real by-partuuid device check, and check-mode prediction of locale generation and kernel staging (section 6).
+- **Ansible was not run against `xavier`.**
+- **The Omarchy dependency closure is not locked** (G6).
+- **Environment:** the lock tools need bash >= 4, GNU tar/coreutils and docker with aarch64 binfmt; only build-host (Fedora, x86_64) was used. `make` was not installed on build-host and was added with `dnf install make` (2 MiB).
