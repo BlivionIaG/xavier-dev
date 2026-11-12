@@ -1,0 +1,16 @@
+{
+  "_comment": "Entry 'arch-usb' (extlinux menu 1): the USB key (Kingston DataTraveler, PARTUUID 9d816ae7..) as rescue rootfs on the stock kernel. Same kernel and power mode as primary; root is the key. Sources: post-phase-c-20261111.txt, report 07, report 17.",
+  "kernel.release": "5.10.216-tegra",
+  "kernel.cmdline_expect": "root=PARTUUID=a0000000-0000-4000-8000-000000000011 rw rootwait rootfstype=ext4 console=ttyTCU0,115200n8 net.ifnames=0",
+  "kernel.cmdline_forbid": "efi=noruntime modprobe.blacklist=tegra_drm,host1x",
+  "dt.model": "Jetson-AGX",
+  "boot.root_partuuid": "a0000000-0000-4000-8000-000000000011",
+  "boot.root_dev": "sda1",
+  "net.addr_assign_type": "0 3",
+  "power.nvpmodel_mode": "MODE_15W_DESKTOP",
+  "power.nvpmodel_id": 7,
+  "emc.rate_hz": "1331200000",
+  "cpu.online": "0-3",
+  "gpu.max_hz": 675750000,
+  "services.extra": "nvpmodel.service nvfancontrol.service nvpower.service"
+}

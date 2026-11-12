@@ -1,0 +1,91 @@
+# shellcheck shell=bash
+# 90-services.sh - SVC group: failed units, system state, kernel/journal error budgets with allowlists/journal.allow, required units, core dumps.
+
+# failed_units VAR: failed system units minus the profile's allowed ones (baseline services.failed_allowed)
+_failed_units() {
+  local o allowed u out=
+  XV_ERR=0 xrun o systemctl --failed --no-legend --plain || { (($? == 127)) && return 127; }
+  allowed=$(bl services.failed_allowed) || allowed=
+  while read -r u _; do
+    [[ -n $u ]] || continue
+    word_in "$u" "$allowed" || out+="$u "
+  done <<<"$o"
+  printf -v "$1" '%s' "$out"
+}
+
+chk_SVC_01() {
+  local f
+  _failed_units f || { na "systemctl not available"; return 0; }
+  [[ -z $f ]] && ok "no failed units (allowed on this entry: $(bl services.failed_allowed || echo none))" || bad "failed units: $f"
+}
+
+chk_SVC_02() {
+  local s f
+  XV_ERR=0 xrun s systemctl is-system-running
+  (($? == 127)) && { na "systemctl not available"; return 0; }
+  _failed_units f || f=
+  case $s in
+    running) ok "system is running" ;;
+    degraded) [[ -z $f ]] && ok "system degraded only by allowlisted units" || bad "system is degraded; unexplained failed units: $f" ;;
+    *) bad "system state '$s'" ;;
+  esac
+}
+
+# _budget NAME TEXT MAXUNKNOWN: filter TEXT through the journal allowlist; record ok/bad
+_budget() {
+  local unk n max=$3
+  unk=$(printf '%s\n' "$2" | grep -v '^[[:space:]]*$' | grep -v '^-- ' | allow_filter "$ALLOW_DIR/journal.allow")
+  n=$(printf '%s\n' "$unk" | grep -c . || true)
+  if ((n <= max)); then ok "$1: $n unknown line(s) (budget $max), allowlisted known messages ignored"
+  else bad "$1: $n unknown line(s) (budget $max): $(printf '%s\n' "$unk" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
+}
+
+chk_SVC_03() {
+  local d
+  need_root || return 0
+  XV_ERR=0 xcache d dmesg -l err,crit,alert,emerg || { na "dmesg unreadable"; return 0; }
+  _budget "kernel err" "$d" 0
+}
+
+chk_SVC_04() {
+  local j
+  need_root || return 0
+  XV_ERR=0 xcache j journalctl -b -p err --no-pager -q || { na "journalctl unreadable"; return 0; }
+  _budget "journal err" "$j" "$(bl journal.max_unknown_err || echo 0)"
+}
+
+chk_SVC_05() {
+  local j
+  need_root || return 0
+  XV_ERR=0 xcache j journalctl -b -p warning --no-pager -q || { na "journalctl unreadable"; return 0; }
+  _budget "journal warning" "$j" "$(bl journal.max_unknown_warn || echo 0)"
+}
+
+chk_SVC_06() {
+  local u alt a o ok_alt units
+  units="$(bl services.base) $(bl services.extra || true)"
+  for u in $units; do
+    ok_alt=0
+    local IFS='|'
+    for a in $u; do
+      IFS=$' \t\n'
+      XV_ERR=0 xrun o systemctl is-active "$a"
+      (($? == 127)) && { na "systemctl not available"; return 0; }
+      [[ $o == active ]] && { ok_alt=1; alt=$a; break; }
+      IFS='|'
+    done
+    IFS=$' \t\n'
+    ((ok_alt)) && ok "$alt active" || bad "none of [$u] is active"
+  done
+}
+
+chk_SVC_07() {
+  local o
+  XV_ERR=0 xrun o coredumpctl list -b --no-pager
+  case $? in
+    127) na "coredumpctl not installed" ;;
+    1) ok "no core dumps this boot" ;;
+    0) [[ $o == *"No coredumps found"* ]] && ok "no core dumps this boot" || bad "core dumps this boot: $(printf '%s\n' "$o" | tail -2 | tr '\n' ' ')" ;;
+    *) bad "coredumpctl failed: $o" ;;
+  esac
+}

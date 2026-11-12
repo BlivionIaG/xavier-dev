@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# xavier-validate - validate the base system the Omarchy desktop depends on, per boot entry (report 19).
+# Purpose: run the checklist of catalogue.tsv for one profile, print PASS/FAIL/WARN/SKIP per check, optionally write JSON.
+# Why: "validate all the base things we need and make the install reproducible" (user, 2026-11-12). One tool answers
+#   "is this boot entry healthy?" the same way after every kernel, package or rootfs change, on the board or on a fixture tree.
+# Usage:
+#   xavier-validate [--profile primary|mainline-l1|mainline-l2|mainline-l3|rescue|auto] [--json FILE] [--only ID|GROUP[,..]]
+#                   [--skip ID[,..]] [--list [--md] [--profile P|all]] [--bench MODEL.gguf] [--no-gpu] [--strict] [--quiet]
+#                   [--root DIR]    (DIR = fixture tree, same as XAVIER_VALIDATE_ROOT; commands are answered from DIR/cmds/)
+#   Run as root on the board (sudo): without root the checks that need it are SKIPped, never failed.
+# Exit codes: 0 no blocker failed (WARN/SKIP do not count; with --strict a WARN counts) | 1 at least one FAIL | 2 usage or internal
+#   error (bad option, unknown ID, missing catalogue, a check that crashed or recorded nothing).
+# Read-only by design: it never writes outside $TMPDIR/--json; the GPU checks compile a test program under /var/tmp.
+# No MAXN/nvpmodel changes, no UEFI writes (the retry-counter state is read through the service result, `nvbootctrl verify` is not run).
+# Owner: BaseValidation.
+set -uo pipefail
+
+XV_VERSION=0.1.0
+XV_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PROFILE_ARG=auto JSON_OUT='' ONLY='' SKIP='' LIST=0 MD=0 STRICT=0 QUIET=0 XV_GPU=1 XV_BENCH_MODEL=''
+usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+die() { echo "xavier-validate: $*" >&2; exit 2; }
+
+while (($#)); do
+  case $1 in
+    --profile) PROFILE_ARG=${2:?--profile needs a value}; shift ;;
+    --json) JSON_OUT=${2:?--json needs a file}; shift ;;
+    --only) ONLY="$ONLY,${2:?--only needs an ID}"; shift ;;
+    --skip) SKIP="$SKIP,${2:?--skip needs an ID}"; shift ;;
+    --list) LIST=1 ;;
+    --md) MD=1 ;;
+    --bench) XV_BENCH_MODEL=${2:?--bench needs a model file}; shift ;;
+    --no-gpu) XV_GPU=0 ;;
+    --strict) STRICT=1 ;;
+    --quiet) QUIET=1 ;;
+    --root) export XAVIER_VALIDATE_ROOT=${2:?--root needs a directory}; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+  shift
+done
+export XV_GPU XV_BENCH_MODEL XV_DIR
+
+CATALOGUE=${XAVIER_VALIDATE_CATALOGUE:-$XV_DIR/catalogue.tsv}
+[[ -r $CATALOGUE ]] || die "no catalogue at $CATALOGUE"
+XV_WORK=$(mktemp -d "${TMPDIR:-/tmp}/xavier-validate.XXXXXX") || die "cannot create a work directory"
+export XV_WORK
+trap 'rm -rf "$XV_WORK"' EXIT
+
+PROFILE=none
+# shellcheck source=lib.sh
+source "$XV_DIR/lib.sh"
+
+# ---- profile ----------------------------------------------------------------------------------------------------------------
+detect_profile() {
+  local kv cmd
+  kv=$(rv /proc/sys/kernel/osrelease) || return 1
+  cmd=$(rv /proc/cmdline) || cmd=
+  case $kv in
+    5.10.*) [[ $cmd == *root=PARTUUID=a0000000-0000-4000-8000-000000000011* ]] && echo rescue || echo primary ;;
+    6.*-gpu | 7.*-gpu) echo mainline-l3 ;;
+    6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
+    *) return 1 ;;
+  esac
+}
+if ((LIST)) && [[ $PROFILE_ARG == auto ]]; then PROFILE_ARG=all; fi
+if [[ $PROFILE_ARG == auto ]]; then
+  PROFILE=$(detect_profile) || die "cannot derive the profile from the kernel release ($(rv /proc/sys/kernel/osrelease)); pass --profile"
+  PROFILE_SRC=auto
+else
+  PROFILE=$PROFILE_ARG PROFILE_SRC=given
+  [[ $PROFILE == all ]] || word_in "$PROFILE" "$XV_ALL_PROFILES" || die "unknown profile '$PROFILE' (one of: $XV_ALL_PROFILES auto)"
+fi
+export PROFILE
+
+# ---- catalogue --------------------------------------------------------------------------------------------------------------
+declare -a C_ID C_GROUP C_PROF C_SEV C_KIND C_DESC C_HOW C_PASS
+while IFS=$'\t' read -r id group profs sev kind desc how pass; do
+  [[ -z $id || $id == \#* || $id == id ]] && continue
+  [[ $sev == blocker || $sev == warn ]] || die "catalogue: $id has severity '$sev'"
+  [[ $kind == file || $kind == cmd || $kind == bench || $kind == planned ]] || die "catalogue: $id has kind '$kind'"
+  C_ID+=("$id") C_GROUP+=("$group") C_PROF+=("$profs") C_SEV+=("$sev") C_KIND+=("$kind") C_DESC+=("$desc") C_HOW+=("$how") C_PASS+=("$pass")
+done <"$CATALOGUE"
+((${#C_ID[@]})) || die "empty catalogue"
+
+applies() { [[ $PROFILE == all ]] || prof_match "${C_PROF[$1]}" "$PROFILE"; }
+
+if ((LIST)); then
+  if ((MD)); then
+    echo "| ID | Profiles | Sev | Kind | What | How to test | Pass criterion |"
+    echo "|---|---|---|---|---|---|---|"
+  fi
+  for i in "${!C_ID[@]}"; do
+    applies "$i" || continue
+    if ((MD)); then
+      printf '| %s | %s | %s | %s | %s | %s | %s |\n' "${C_ID[i]}" "${C_PROF[i]}" "${C_SEV[i]}" "${C_KIND[i]}" "${C_DESC[i]//|/\\|}" "\`${C_HOW[i]//|/\\|}\`" "${C_PASS[i]//|/\\|}"
+    else
+      printf '%-9s %-12s %-7s %-7s %s\n' "${C_ID[i]}" "${C_PROF[i]}" "${C_SEV[i]}" "${C_KIND[i]}" "${C_DESC[i]}"
+    fi
+  done
+  exit 0
+fi
+
+# ---- checks -----------------------------------------------------------------------------------------------------------------
+for f in "$XV_DIR"/checks.d/[0-9][0-9]-*.sh; do
+  # shellcheck source=/dev/null
+  source "$f"
+done
+
+sel() { # sel ID GROUP LIST: is it selected by a comma list of IDs/groups?
+  local t; local IFS=,
+  for t in $3; do [[ -z $t ]] && continue; [[ $t == "$1" || $t == "$2" ]] && return 0; done
+  return 1
+}
+if [[ -n $ONLY ]]; then # every --only token must name a catalogue ID or group
+  for t in ${ONLY//,/ }; do
+    found=0
+    for i in "${!C_ID[@]}"; do [[ ${C_ID[i]} == "$t" || ${C_GROUP[i]} == "$t" ]] && found=1; done
+    ((found)) || die "--only: '$t' is neither a check ID nor a group"
+  done
+fi
+
+host=$(rv /etc/hostname) || host=$(hostname 2>/dev/null || echo unknown)
+kernel=$(rv /proc/sys/kernel/osrelease) || kernel=unknown
+boot_id=$(rv /proc/sys/kernel/random/boot_id) || boot_id=unknown
+date_utc=$(date -u +%FT%TZ)
+n_pass=0 n_fail=0 n_warn=0 n_skip=0 n_err=0
+declare -a J_RES
+((QUIET)) || echo "== xavier-validate $XV_VERSION profile=$PROFILE ($PROFILE_SRC) host=$host kernel=$kernel root=${R:-/} $date_utc"
+if ((!FIXTURE && EUID != 0)); then echo "note: not root: checks that need root are SKIPped (use sudo)"; fi
+
+for i in "${!C_ID[@]}"; do
+  id=${C_ID[i]}
+  applies "$i" || continue
+  [[ -z $ONLY ]] || sel "$id" "${C_GROUP[i]}" "$ONLY" || continue
+  ! sel "$id" "${C_GROUP[i]}" "$SKIP" || continue
+  status='' detail='' notes=''
+  fn=chk_${id//-/_}
+  if [[ ${C_KIND[i]} == planned ]]; then
+    status=SKIP detail="planned: ${C_PASS[i]}"
+  elif ! declare -F "$fn" >/dev/null; then
+    status=ERROR detail="no implementation $fn in checks.d"
+  else
+    _REC=$XV_WORK/rec.$id
+    : >"$_REC"
+    export _REC
+    rm -f "$XV_WORK/done.$id"
+    ( set +e; "$fn"; : >"$XV_WORK/done.$id" ) >/dev/null 2>"$XV_WORK/err.$id"
+    rc=$?
+    bads=$(awk -F'\t' '$1=="bad"{printf "%s%s", s, $2; s="; "}' "$_REC")
+    warns=$(awk -F'\t' '$1=="warn"{printf "%s%s", s, $2; s="; "}' "$_REC")
+    oks=$(awk -F'\t' '$1=="ok"{printf "%s%s", s, $2; s="; "}' "$_REC")
+    nas=$(awk -F'\t' '$1=="na"{printf "%s%s", s, $2; s="; "}' "$_REC")
+    notes=$(awk -F'\t' '$1=="info"{print $2}' "$_REC")
+    if [[ ! -e $XV_WORK/done.$id ]]; then # the subshell never reached its end: exit/abort inside the check (a plain non-zero return is fine)
+      status=ERROR detail="check aborted (rc $rc): $(tr '\n' ' ' <"$XV_WORK/err.$id" | cut -c1-200)"
+    elif [[ -n $bads ]]; then
+      if [[ ${C_SEV[i]} == blocker ]]; then status=FAIL; else status=WARN; fi
+      detail=$bads${warns:+; $warns}
+    elif [[ -n $warns ]]; then status=WARN detail=$warns
+    elif [[ -n $oks ]]; then status=PASS detail=$oks${nas:+; (also: $nas)}
+    elif [[ -n $nas ]]; then status=SKIP detail=$nas
+    else status=ERROR detail="check recorded no result"
+    fi
+  fi
+  case $status in
+    PASS) n_pass=$((n_pass + 1)) ;;
+    FAIL) n_fail=$((n_fail + 1)) ;;
+    WARN) n_warn=$((n_warn + 1)) ;;
+    SKIP) n_skip=$((n_skip + 1)) ;;
+    ERROR) n_err=$((n_err + 1)) ;;
+  esac
+  if ((!QUIET)) || [[ $status != PASS ]]; then printf '%-5s %-9s %s\n' "$status" "$id" "$detail"; fi
+  nj=
+  while IFS= read -r l; do [[ -z $l ]] || nj+="${nj:+,}\"$(json_esc "$l")\""; done <<<"$notes"
+  J_RES+=("{\"id\":\"$id\",\"group\":\"${C_GROUP[i]}\",\"severity\":\"${C_SEV[i]}\",\"kind\":\"${C_KIND[i]}\",\"status\":\"$status\",\"detail\":\"$(json_esc "$detail")\",\"notes\":[$nj]}")
+done
+
+echo "== summary: $n_pass pass, $n_fail fail, $n_warn warn, $n_skip skip, $n_err error  (profile $PROFILE)"
+
+if [[ -n $JSON_OUT ]]; then
+  mkdir -p "$(dirname "$JSON_OUT")" || die "cannot create the directory of $JSON_OUT"
+  {
+    printf '{"schema":1,"tool":"xavier-validate","version":"%s","profile":"%s","profile_source":"%s","host":"%s","kernel":"%s","boot_id":"%s","date_utc":"%s","fixture":%s,' \
+      "$XV_VERSION" "$PROFILE" "$PROFILE_SRC" "$(json_esc "$host")" "$(json_esc "$kernel")" "$(json_esc "$boot_id")" "$date_utc" "$( ((FIXTURE)) && echo true || echo false)"
+    printf '"summary":{"pass":%d,"fail":%d,"warn":%d,"skip":%d,"error":%d},"results":[' "$n_pass" "$n_fail" "$n_warn" "$n_skip" "$n_err"
+    for i in "${!J_RES[@]}"; do ((i == 0)) || printf ','; printf '\n%s' "${J_RES[i]}"; done
+    printf '\n]}\n'
+  } >"$JSON_OUT" || die "cannot write $JSON_OUT"
+fi
+
+((n_err == 0)) || exit 2
+((n_fail == 0)) || exit 1
+((STRICT && n_warn > 0)) && exit 1
+exit 0

@@ -1,0 +1,20 @@
+# journal.allow - known harmless kernel/journal messages, used by SVC-03 (dmesg err), SVC-04 (journal err) and SVC-05 (journal warning).
+# Columns (TAB): profiles  max-count  ERE  reason.   max-count = how many lines per boot may match this rule (more are reported).
+# profiles: comma list of primary mainline-l1 mainline-l2 mainline-l3 rescue or the aliases all stock ml ml2 nvme (see catalogue.tsv).
+# ERE: awk extended regex, no {n} intervals (mawk), matched against the whole log line. Every entry cites the report that classified it.
+# To accept a new message: add a row WITH its reason and the first report/snapshot that saw it; never widen an existing regex.
+all	1	tegra-mc .*eqosw: write @0x[0-9a-f]+: EMEM address decode error	UEFI leaves the EQOS DMA engine running; one early fault per boot, harmless (report 14 7.5, post-e2 snapshot)
+all	1	mmc0: running CQE recovery	eMMC command-queue recovery once at probe (report 14 7.5)
+all	1	zram_generator.*algorithm "zstd" not recognised	zram falls back to its default algorithm; kernel gap tracked in KERN-09 (report 14 7.7 item 4)
+all	2	Direct firmware load for regulatory.db failed	wireless-regdb not installed, no WiFi use (report 14 7.5)
+ml	1	check access for rdinit=/init failed: -2, ignoring	normal line of a kernel booted without initramfs (report 14 7.3)
+all	2	bpf-restrict-fs: .*(Failed to link|BPF LSM)	BPF LSM not in lsm= ; cosmetic (report 14 7.5, post-phase-c snapshot)
+all	8	nv-update-verifier.service:3: Invalid URL, ignoring	known cosmetic Documentation= bug of the l4t package unit, printed per daemon-reload (report 07 section 3)
+mainline-l1	1	platform 31c0000.i2c: deferred probe pending	host1x/display blacklisted on L1; disappears with L2 (report 14 7.5)
+mainline-l1,mainline-l2	2	systemd-modules-load.*Failed to find module '(nvgpu|nvmap)'	no GPU driver on L1/L2 by design; absent on L3+ (report 14 7.3)
+all	4	systemd-networkd.*Found matching .network file, based on potentially unpredictable interface name	net.ifnames=0 keeps eth0; networkd only warns (post-e2 snapshot)
+all	4	systemd-resolved.*Using degraded feature set UDP instead of UDP\+EDNS0 for DNS server	the LAN router's DNS lacks EDNS0 (post-e2 snapshot)
+all	2	dbus-broker-launch.*org.freedesktop.home1.*could not be found	systemd-homed is not installed (post-e2 snapshot)
+stock	2	systemd-journald.service: unit configures an IP firewall, but the local system does not support BPF/cgroup firewalling	5.10 without cgroup BPF (AGENTS.md 0.0.1 known quirks, post-phase-c snapshot)
+stock	1	Reported kernel version 5.10.216-tegra is older than systemd's required baseline	systemd 262 on the stock 5.10 kernel (AGENTS.md 0.0.1 known quirks)
+ml	2	(hwmon: temp1_input not attached to any thermal zone|tegra186-emc .*sync_state\(\) pending)	DT/driver notes of mainline (report 14 7.5)

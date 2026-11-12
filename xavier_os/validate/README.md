@@ -1,0 +1,66 @@
+# xavier-validate - base-system validation for the Xavier (Arch Linux ARM)
+
+Read-only checklist of everything the Omarchy desktop depends on: boot chain, UEFI/bootloader slots, kernel, identity, network, NVMe, power/thermal,
+GPU/CUDA, display, audio, USB, services, packages, security posture, Omarchy itself. Plain bash (>= 4), coreutils, awk (mawk ok), grep; no jq/python on
+the board. Full documentation, checklist and run log: [`docs/research/omarchy-port/19-base-validation.md`](../../docs/research/omarchy-port/19-base-validation.md).
+
+## Run
+
+```sh
+sudo xavier_os/validate/xavier-validate                    # profile auto-detected from the running kernel + cmdline
+sudo xavier_os/validate/xavier-validate --profile primary --json /tmp/v.json
+xavier_os/validate/xavier-validate --list --profile all    # the catalogue (id, severity, kind, description)
+xavier_os/validate/run_on_board.sh --profile primary       # from the workstation: copies to /tmp on `ssh xavier`, runs under sudo, fetches JSON+txt
+```
+
+Flags: `--profile primary|mainline-l1|mainline-l2|mainline-l3|rescue|auto`, `--json FILE`, `--only ID[,ID|GROUP]`, `--skip ID|GROUP`, `--list [--md]`,
+`--bench MODEL.gguf` (adds GPU-06 llama-bench; binary from `$LLAMA_BENCH`), `--no-gpu`, `--strict` (WARN also exits 1), `--quiet` (only non-PASS lines),
+`--root DIR` (= `XAVIER_VALIDATE_ROOT`, fixture tree).
+Exit codes: `0` no FAIL, `1` at least one FAIL (or a WARN with `--strict`), `2` a check crashed or bad usage. Statuses: PASS, FAIL (blocker deviation),
+WARN (known/accepted or non-blocking deviation), SKIP (not applicable, tool missing, needs root), ERROR (the check itself broke).
+
+Profiles: `primary` (stock 5.10.216 + CUDA 12.2), `rescue` (USB key rootfs, reads the NVMe boot tree from `$XAVIER_APP_ROOT`, default
+`/mnt/xavier-nvme-app`), `mainline-l1` (boot only), `mainline-l2` (display/audio/USB), `mainline-l3` (E3, OOT nvgpu; GPU-2x checks are `planned`).
+
+## Layout
+
+| path | what |
+| --- | --- |
+| `xavier-validate` | runner: profile detection, check loop, text + JSON output, exit codes |
+| `lib.sh` | helpers: `ok/bad/warn/na/info/settle/eq`, `rf/rv`, `xrun/xcache` (command access, fixture-aware), `bl/blr` (baselines), `allow_filter` |
+| `catalogue.tsv` | the checklist: id, group, profiles, severity, kind, description, how, pass condition (TAB separated; `planned` rows are never executed) |
+| `checks.d/NN-<group>.sh` | one `chk_<GROUP>_<NN>` function per catalogue row |
+| `baselines/{common,<profile>}.json` | expected values (flat JSON, one key per line, `_comment` cites the source snapshot/report) |
+| `allowlists/` | known-benign journal/dmesg patterns (with max counts), expected listeners, expected world-writable `/dev` nodes |
+| `data/cuda_sanity.cu` | device + vector-add + cuBLAS SGEMM used by GPU-03/04/05 (built by the suite with `cuda-12.2-env nvcc -arch=sm_72`, cached in `/var/tmp`) |
+| `systemd/` | `xavier-validate.service` + `.timer` (per-boot JSON, **disabled by default, not installed anywhere**) |
+| `run_on_board.sh` | host-side wrapper (scp to /tmp, `sudo -n`, fetch result, clean up) |
+| `tests/` | fixture tests: `fixtures.sh` (golden trees + one mutation per check), `run_tests.sh`, `container_test.sh` |
+
+## Fixture mode and tests
+
+`XAVIER_VALIDATE_ROOT=DIR` prefixes every file read (`DIR/proc/...`, `DIR/sys/...`, `DIR/etc/...`) and answers commands from
+`DIR/cmds/<key>.out` (+ optional `<key>.rc`; no file = tool unavailable = rc 127 = SKIP), `key` = the command line with every non-alphanumeric run
+turned into `_`. `XAVIER_VALIDATE_BASELINE_OVERRIDE=FILE` overrides baseline keys (the tests use it for the sha256 of the tiny fixture boot files),
+`XAVIER_LOCK_DIR` points PKG-03 at a package lock directory, `XAVIER_VALIDATE_BASELINES` / `XAVIER_VALIDATE_ALLOWLISTS` relocate those directories.
+
+```sh
+xavier_os/validate/tests/run_tests.sh                       # static (bash -n, shellcheck), golden trees x 5 profiles, one mutation per check
+xavier_os/validate/tests/container_test.sh                  # the same in ubuntu:22.04 and archlinux containers (run it on build-host, nice -n 19)
+```
+
+## Adding or changing a check
+
+1. Add the row to `catalogue.tsv` (unique id `GROUP-NN`, profiles, severity, kind, description, how, pass condition).
+2. Add `chk_GROUP_NN()` to `checks.d/NN-<group>.sh`: record with `ok`/`bad`/`warn`/`na` (a `bad` is FAIL for a blocker row and WARN for a warn row; `warn`
+   is always WARN); read the system only through `rf/rv/have_path/xrun/xcache` and expected values only through `bl/blr` so fixtures and baselines apply.
+3. Add the matching golden data to `tests/fixtures.sh` (`g_<group>`) and a `mutate` case that breaks exactly that check. `run_tests.sh` fails when a
+   catalogue ID has no function, a function has no row, a golden tree is not all-PASS, or a mutation is not detected.
+4. A new baseline value goes into `baselines/*.json` with its source in the `_comment`; a known-benign log line goes into `allowlists/journal.allow`
+   with a reason and a max count.
+
+## Per-boot timer
+
+`systemd/xavier-validate.{service,timer}` run the suite 3 min after boot (`--profile auto --no-gpu`) and write `/var/log/xavier-validate/<boot-id>.{json,txt}`.
+Install/undo commands are in the service file header. It is not installed on the board; Ansible (the canonical deployment path) can install it from
+this directory when the base is declared stable.
