@@ -87,6 +87,17 @@ sed -i "s/^#DisableSandboxFilesystem/DisableSandboxFilesystem/;s/^#DisableSandbo
 if [[ -s /repo/xavier-os.db.tar.zst ]] && ! grep -q "^\[xavier-os\]" /etc/pacman.conf; then
   printf "\n[xavier-os]\nSigLevel = Optional TrustAll\nServer = file:///repo\n" >> /etc/pacman.conf
 fi
+# pinned snapshot (ALARM_SNAPSHOT, lock/alarm-snapshot.sh): makedepends come from the mirrored files, not from today'"'"'s rolling mirror (a moved [core]
+# db against the image'"'"'s older libraries makes `pacman -S` refuse, e.g. openssl 4.x vs libcrypto.so=3 on 2026-11-12)
+if [[ -d /snap ]]; then
+  cat > /tmp/snap.awk <<"AWK"
+/^\[/ { sec = substr($0, 2, length($0) - 2); skip = (sec == "alarm" || sec == "aur") }
+skip { next }
+/^Include = \/etc\/pacman.d\/mirrorlist/ { print "Server = file:///snap/aarch64/" sec; next }
+{ print }
+AWK
+  awk -f /tmp/snap.awk /etc/pacman.conf > /tmp/pacman-snap.conf && cp /tmp/pacman-snap.conf /etc/pacman.conf
+fi
 pacman -Sy --noconfirm >/dev/null
 # ALARM makepkg.conf defaults to .pkg.tar.xz: far too slow for ~3 GB of CUDA under qemu-user; zstd -3.
 sed -i "s/^#\?PKGEXT=.*/PKGEXT=\x27.pkg.tar.zst\x27/; s/^#\?COMPRESSZST=.*/COMPRESSZST=(zstd -c -T0 -3 -)/" /etc/makepkg.conf
@@ -113,7 +124,7 @@ cmd_build() {
     echo "=== building $d"
     # reuse the freshly-built repo so later packages can `pacman -S` earlier ones (makedepends only; runtime
     # deps are not resolved because split packages depend on each other: makepkg --nodeps)
-    drun -e JOBS="$JOBS" -e ONLY="${ONLY:-}" ${SOURCE_DATE_EPOCH:+-e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"} -v "$pkgroot:/pkgsrc:ro" -v "$DL:/srcdest" -v "$REPO:/repo" \
+    drun -e JOBS="$JOBS" -e ONLY="${ONLY:-}" ${SOURCE_DATE_EPOCH:+-e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"} ${ALARM_SNAPSHOT:+-v "$(readlink -f "$ALARM_SNAPSHOT"):/snap:ro"} -v "$pkgroot:/pkgsrc:ro" -v "$DL:/srcdest" -v "$REPO:/repo" \
       "$BUILDER:latest" bash -c "$inner_build" _ "$d"
     [[ ${NOREPO:-0} = 1 ]] || cmd_repo
   done
