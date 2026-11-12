@@ -56,7 +56,8 @@ PROFILE ?= boot
 $(if $(filter-out boot gpu,$(PROFILE)),$(error PROFILE must be boot or gpu, got $(PROFILE)))
 KREL    := $(KVER)-xavier1$(if $(filter gpu,$(PROFILE)),-gpu)
 # PKGBUILD directories below packages/, in build order (l4t first: later ones may pacman -S earlier results as makedepends)
-PKGS    ?= l4t cuda/cuda-compat-12-2 cuda/cuda-toolkit-12-2 cuda/gcc12 omarchy/mise-bin omarchy/omarchy-jetson-platform omarchy/omarchy-lite omarchy-desktop
+PKGS    ?= l4t cuda/cuda-compat-12-2 cuda/cuda-toolkit-12-2 cuda/gcc12 omarchy/mise-bin omarchy/omarchy-jetson-platform omarchy/omarchy-lite omarchy-desktop \
+           l4t-r36/l4t-r36 l4t-r36/xavier-userland-select l4t-r36/cuda-compat-12-6 l4t-r36/cuda-compat-12-9
 DRY_RUN ?= 0
 SNAPSHOT ?= 1
 ROOTFS  ?=

@@ -1,6 +1,6 @@
 # Omarchy desktop lock (lock_omarchy_desktop.sh): installed packages, then the sha256 of the files the install scripts placed.
-# kernel running at lock time: 5.10.216-tegra
-# omarchy-desktop: 0.1.0-4, hyprland: 0.57.2-1, packages: 911
+# kernel running at lock time: 6.18.63-xavier1-gpu
+# omarchy-desktop: 0.1.0-4, hyprland: 0.57.2-1, packages: 912
 # columns: name version repo
 abseil-cpp 20260817.0-2 extra
 acl 2.4.0-1 core
@@ -276,21 +276,22 @@ keyutils 1.6.3-4 core
 kmod 34.3-1 core:db-differs
 krb5 1.22.2-1 core:db-differs
 l-smash 2.14.5-4 extra
-l4t-3d-core 35.6.5-1 xavier-os
-l4t-core 35.6.5-1 xavier-os
-l4t-cuda 35.6.5-1 xavier-os
-l4t-firmware 35.6.5-1 xavier-os
-l4t-init 35.6.5-1 xavier-os
-l4t-jetson-cuda-runtime 35.6.5-1 xavier-os
+l4t-3d-core 35.6.5-2 xavier-os
+l4t-core 35.6.5-2 xavier-os
+l4t-cuda 35.6.5-2 xavier-os
+l4t-firmware 35.6.5-2 xavier-os
+l4t-init 35.6.5-2 xavier-os
+l4t-jetson-cuda-runtime 35.6.5-2 xavier-os
 l4t-nvfancontrol 35.6.5-2 xavier-os
-l4t-nvpmodel 35.6.5-1 xavier-os
-l4t-r36-3d-core 36.5.2-1 foreign
-l4t-r36-core 36.5.2-1 foreign
-l4t-r36-cuda 36.5.2-1 foreign
-l4t-r36-jetson-cuda-runtime 36.5.2-1 foreign
-l4t-tools 35.6.5-1 xavier-os
+l4t-nvpmodel 35.6.5-2 xavier-os
+l4t-r36-3d-core 36.5.2-1 xavier-os
+l4t-r36-core 36.5.2-1 xavier-os
+l4t-r36-cuda 36.5.2-1 xavier-os
+l4t-r36-jetson-cuda-runtime 36.5.2-1 xavier-os
+l4t-tools 35.6.5-2 xavier-os
 lame 4.0-1 extra
 layer-shell-qt 6.8.2-1 extra
+lazydocker 0.25.2-1 extra
 lazygit 0.66.3-1 extra
 lcms2 2.20-1 extra
 ldb 2:4.25.1-1 extra
@@ -861,7 +862,7 @@ wpa_supplicant 2:2.12-1 core:db-differs
 wtype 0.4-2 extra
 x264 3:0.165.r3222.b35605a-2 extra
 x265 4.3-1 extra
-xavier-userland-select 1.1.0-1 foreign
+xavier-userland-select 1.1.0-1 xavier-os
 xcb-imdkit 1.0.9-1 extra
 xcb-proto 1.17.0-4 extra
 xcb-util 0.4.1-2 extra

@@ -7,7 +7,8 @@
 #           --rootfs-tar FILE  rootfs tarball                          (default $XB/rootfs-xavier-board.tar.zst; skipped when absent)
 #           --class C          determinism class for the package rows (default pinned: set bit only after `make repro-check WHAT=packages` says so)
 #           --tar-class C      class for the rootfs tarball           (default content)
-#           --write            replace the block between "# BEGIN generated:packages" and "# END generated:packages" in artifacts.lock (default: print)
+#           --write            merge the rows (by id) into the block between "# BEGIN generated:packages" and "# END generated:packages" in artifacts.lock; other rows stay (default: print)
+#                              `--rootfs-tar none` leaves the rootfs row alone
 # Output: TSV rows in the artifacts.lock column order (id kind sha256 size file determinism built_with where note), sorted by file name.
 # Idempotent; reads the repo, writes only artifacts.lock (atomically) with --write. Owner: ReproPipeline.
 set -euo pipefail
@@ -45,9 +46,12 @@ if ((!write)); then cat "$rows"; exit 0; fi
 
 lock=$here/artifacts.lock
 grep -q '^# BEGIN generated:packages$' "$lock" && grep -q '^# END generated:packages$' "$lock" || { echo "gen-artifacts: markers missing in $lock" >&2; exit 1; }
-awk -v rows="$rows" '
-  /^# BEGIN generated:packages$/ { print; while ((getline l < rows) > 0) print l; skip = 1; next }
-  /^# END generated:packages$/ { skip = 0 }
-  !skip { print }' "$lock" >"$rows.new"
+# merge by id: rows of the block whose id is regenerated are replaced, every other row (e.g. the `reference` rows of the 2026-11-11 reference rootfs) stays
+awk -F'\t' -v rows="$rows" '
+  BEGIN { while ((getline l < rows) > 0) { split(l, a, "\t"); isnew[a[1]] = 1; nr[++n] = l } }
+  /^# BEGIN generated:packages$/ { print; inb = 1; next }
+  /^# END generated:packages$/ { for (i = 1; i <= n; i++) print nr[i]; inb = 0 }
+  inb { if (!($1 in isnew)) print; next }
+  { print }' "$lock" >"$rows.new"
 mv "$rows.new" "$lock"
-echo "gen-artifacts: $(grep -c . "$rows") rows written to $lock"
+echo "gen-artifacts: $(grep -c . "$rows") rows merged into $lock"

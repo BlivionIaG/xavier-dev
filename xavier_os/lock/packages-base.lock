@@ -18,6 +18,9 @@
 #  3. Package files older than the mirror's newest build vanish from the mirror: `make alarm-snapshot` reports every file that is already gone (MISSING)
 #     instead of substituting another version. State of that check: docs/research/omarchy-port/20-reproducibility.md section 3.
 #  4. l4t-3d-core-gl is built by xavier_os/packages/l4t but is not part of l4t-jetson-cuda-runtime, so it is not in this rootfs (and not in this file).
+#  5. 2026-11-13: the nine l4t-* xavier-os rows were moved from the tarball's 35.6.5-1 to the rebuilt 35.6.5-2 (pkgrel bump for l4t-nvfancontrol's ConditionKernelVersion; content of
+#     the other eight packages is identical to -1, checked with lock/pkg-content-diff.sh) and the -2 packages are installed on the board. The reference tarball
+#     64f23df5... itself still contains the -1 files: a rootfs rebuilt now from the pipeline's repo carries -2. The other 11 xavier-os rows keep the tarball's hashes.
 name	version	repo	filename	sha256	csize	reason	installed_size
 acl	2.4.0-1	core	acl-2.4.0-1-aarch64.pkg.tar.xz	8d400d781a3fd765f0f7c98183492850f830da3d3efb05518b5927b446387350	143708	dep	497040
 archlinux-keyring	20260909-1	core	archlinux-keyring-20260909-1-any.pkg.tar.xz	8b4e6726172daa055000e4aead30a0a0e9f72352d5b3c54a61f4c3db25d12465	1280008	dep	1817333
@@ -110,15 +113,15 @@ kbd	2.10.0-1	core	kbd-2.10.0-1-aarch64.pkg.tar.xz	05072eacf9417bc06c1369f91de465
 keyutils	1.6.3-4	core	keyutils-1.6.3-4-aarch64.pkg.tar.xz	7ee05c67895771b838dc035219290095e79866c61ce63bd726b002df7dfbfdd5	102664	dep	342481
 kmod	34.3-1	core	kmod-34.3-1-aarch64.pkg.tar.xz	118ed6799e4c09ea39fb3de386bdc077f9151ed058b2bb47c3b929960a751650	116844	dep	408867
 krb5	1.22.2-1	core	krb5-1.22.2-1-aarch64.pkg.tar.xz	8b4e743a45590b49ea98a16b3ce339a663908bf67eb3a3965374aabac3c69511	1257028	dep	6924090
-l4t-3d-core	35.6.5-1	xavier-os	l4t-3d-core-35.6.5-1-aarch64.pkg.tar.zst	941692358df93bcaeb5620f893b02a1bc66460af6cff8324c51fc517286f688c	33173530	dep	80076556
-l4t-core	35.6.5-1	xavier-os	l4t-core-35.6.5-1-aarch64.pkg.tar.zst	ec6002a49a8ab247dd145ef330bcb0b10a41aed03b7a9f4efd2f1f97074751e2	6018099	dep	17243310
-l4t-cuda	35.6.5-1	xavier-os	l4t-cuda-35.6.5-1-aarch64.pkg.tar.zst	f17504319811b35888894e4b4d663dda82e5f9c850985a240046b6c0aba36eb4	3654070	dep	23337273
-l4t-firmware	35.6.5-1	xavier-os	l4t-firmware-35.6.5-1-aarch64.pkg.tar.zst	5e52df234b2cd4417e741abab147ad19d6e600b093993b7612b15d4fb5202dd2	1686898	dep	5365988
-l4t-init	35.6.5-1	xavier-os	l4t-init-35.6.5-1-aarch64.pkg.tar.zst	96f3404711d5449986d65cab9eec13fcbe3873b6189dbcf27813c5635eb6c002	23158	dep	60998
-l4t-jetson-cuda-runtime	35.6.5-1	xavier-os	l4t-jetson-cuda-runtime-35.6.5-1-aarch64.pkg.tar.zst	96f97cc23059208460fd8665cd1a88d5b2173c70732d2f0e083ca6402f3d9903	3013	explicit	
-l4t-nvfancontrol	35.6.5-1	xavier-os	l4t-nvfancontrol-35.6.5-1-aarch64.pkg.tar.zst	47d2fbb53ebbb6592200602a653c25ca9bc3d3db7c3ea52cb780948efc6cc9d4	27926	dep	56885
-l4t-nvpmodel	35.6.5-1	xavier-os	l4t-nvpmodel-35.6.5-1-aarch64.pkg.tar.zst	5e1df68de8afb96e5e94dfae0501a148099048ec45d9200675647c45f87a2e02	38113	dep	167620
-l4t-tools	35.6.5-1	xavier-os	l4t-tools-35.6.5-1-aarch64.pkg.tar.zst	7608a222a25873ae3a7ba831c5f7467150276cc6dd0fdcfea2eea74d24482624	355869	dep	736678
+l4t-3d-core	35.6.5-2	xavier-os	l4t-3d-core-35.6.5-2-aarch64.pkg.tar.zst	aab87b55733f725f1f54ddb40b152a8b0b62914078bee14d4e9f10358591dfd6	33173520	dep	80076556
+l4t-core	35.6.5-2	xavier-os	l4t-core-35.6.5-2-aarch64.pkg.tar.zst	0c5650d81e68ed09057a901c99b900eb679f8ac08692d2f6dfa9820b84c84505	6018027	dep	17243310
+l4t-cuda	35.6.5-2	xavier-os	l4t-cuda-35.6.5-2-aarch64.pkg.tar.zst	35167293f87ec6ae910cdae3cfbab7474ae0bbdc910dc933031ea71c87efc5ad	3654075	dep	23337273
+l4t-firmware	35.6.5-2	xavier-os	l4t-firmware-35.6.5-2-aarch64.pkg.tar.zst	fab856cbd0a57a726899b6457096694256ac8165ad3ae5672033ec542668e370	1686888	dep	5365988
+l4t-init	35.6.5-2	xavier-os	l4t-init-35.6.5-2-aarch64.pkg.tar.zst	a16b01a2ea94ae4969b23ae1c5ecf700ed70c86dbe23d3dd3f354f896a3b5e2f	23170	dep	60998
+l4t-jetson-cuda-runtime	35.6.5-2	xavier-os	l4t-jetson-cuda-runtime-35.6.5-2-aarch64.pkg.tar.zst	d059c0815992b640c8baaece47f9fc3f2c29754813d80806c700a5e0e5d4b942	3016	explicit	
+l4t-nvfancontrol	35.6.5-2	xavier-os	l4t-nvfancontrol-35.6.5-2-aarch64.pkg.tar.zst	987a37ee82183838b8f3e4ef6d3d794f93d20f927e74303336b0fe520fd281f4	28512	dep	57968
+l4t-nvpmodel	35.6.5-2	xavier-os	l4t-nvpmodel-35.6.5-2-aarch64.pkg.tar.zst	d7dec4a9b165106fe6aaf44faa32f4250131c74819f57bed1839a31c81f178c3	38118	dep	167620
+l4t-tools	35.6.5-2	xavier-os	l4t-tools-35.6.5-2-aarch64.pkg.tar.zst	bb3b30390fde3692ba906ba3bb27c377a1ab14b9ed832087eed79c7ac764d99a	355857	dep	736678
 leancrypto	1.9.1-1	core	leancrypto-1.9.1-1-aarch64.pkg.tar.xz	dff917183d2a2149c6a698ca3bbf6f645accdcf632b404159ff85d4e4a711fbb	1391096	dep	6731185
 less	1:710-1	core	less-1:710-1-aarch64.pkg.tar.xz	8e1d4cbecf6d2ae734cfc1c5495367c0a9245f92dfd2bc03d4d0ab14f8b26ff2	157172	explicit	464650
 libarchive	3.8.11-1	core	libarchive-3.8.11-1-aarch64.pkg.tar.xz	7670d34047f1b4c12abffa191791c5da8549bb9ee130bf83686e51b98412eb60	518832	dep	1486133
