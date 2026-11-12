@@ -8,6 +8,8 @@
 #   3. mutations: for each (profile, ID) with a mutation: copy golden, break one thing, require FAIL or WARN from `--only ID`
 #   4. runner behaviour: --list, exit codes 0/1/2, --strict, --only errors, JSON validity+counts, auto profile detection, --skip
 #   5. coverage: writes <out>/coverage.tsv (ID, golden-pass profiles, mutation-detected profiles) and lists IDs without a mutation (board-only)
+#   6. tier 2 (functional): golden trees of tests/fixtures_func.sh for primary + mainline-l4 (every test PASS, manual/reboot rows SKIP), one mutation per
+#      test, catalogue/function consistency, runner mechanics (watchdog timeout, deferred cleanups after a kill, flaky downgrade, --deep gate, --dry-run, --cleanup)
 # Usage: tests/run_tests.sh [--profiles "primary rescue ..."] [--only-id ID] [--out DIR] [--keep] [--no-static]
 # Exit: 0 all green, 1 any failed assertion. Owner: BaseValidation.
 set -uo pipefail
@@ -32,6 +34,8 @@ done
 mkdir -p "$OUT"
 # shellcheck source=fixtures.sh
 source "$HERE/fixtures.sh"
+# shellcheck source=fixtures_func.sh
+source "$HERE/fixtures_func.sh"
 
 n_ok=0 n_bad=0
 t_ok() { n_ok=$((n_ok + 1)); }
@@ -53,12 +57,12 @@ detail_of() { awk -v id="$2" '$2 == id { $1 = ""; $2 = ""; print; exit }' <<<"$1
 # ---- 1. static ----------------------------------------------------------------------------------------------------------------
 if ((STATIC)); then
   echo "== static"
-  for f in "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/run_on_board.sh" "$HERE"/*.sh; do
+  for f in "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/functional/lib-func.sh" "$VAL"/functional/tests.d/*.sh "$VAL/run_on_board.sh" "$HERE"/*.sh; do
     [[ -f $f ]] || continue
     bash -n "$f" 2>"$OUT/bashn.err"; assert "bash -n $f: $(cat "$OUT/bashn.err")" $?
   done
   if command -v shellcheck >/dev/null; then
-    shellcheck -x -s bash "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/run_on_board.sh" "$HERE"/*.sh >"$OUT/shellcheck.out" 2>&1
+    shellcheck -x -s bash "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/functional/lib-func.sh" "$VAL"/functional/tests.d/*.sh "$VAL/run_on_board.sh" "$HERE"/*.sh >"$OUT/shellcheck.out" 2>&1
     rc=$?; assert "shellcheck clean (see $OUT/shellcheck.out)" $rc
     ((rc == 0)) || head -40 "$OUT/shellcheck.out"
   else
@@ -200,6 +204,10 @@ if [[ -d $gp ]]; then
   m=$OUT/mut-noomarchy; rm -rf "$m"; cp -a "$gp" "$m"; cp "$gp.override.json" "$m.override.json"; rm -f "$m/etc/omarchy-edition"
   run_val primary "$m" --only OMA; rc=0; [[ $(grep -c '^SKIP *OMA-' <<<"$RUN_OUT") == 15 && $RUN_RC == 0 ]] || rc=1; assert "no Omarchy installed: all 15 OMA checks of primary SKIP, exit 0 ($(grep -c '^SKIP' <<<"$RUN_OUT") skipped)" $rc
 fi
+# ---- 6. tier 2: functional tests (tests/functional_section.sh) --------------------------------------------------------------------
+# shellcheck source=functional_section.sh
+source "$HERE/functional_section.sh"
+
 echo "== result: $n_ok assertions passed, $n_bad failed (artifacts: $OUT)"
 ((KEEP)) || { [[ $n_bad -ne 0 ]] || { rm -rf "$OUT"/golden-* "$OUT"/mut-* "$OUT"/val-copy; }; }
 rm -rf "$XV_WORK"

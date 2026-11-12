@@ -23,6 +23,25 @@ WARN (known/accepted or non-blocking deviation), SKIP (not applicable, tool miss
 Profiles: `primary` (stock 5.10.216 + CUDA 12.2), `rescue` (USB key rootfs, reads the NVMe boot tree from `$XAVIER_APP_ROOT`, default
 `/mnt/xavier-nvme-app`), `mainline-l1` (boot only), `mainline-l2` (display/audio/USB), `mainline-l3` (E3, OOT nvgpu; GPU-2x checks are `planned`).
 
+## Tier 2: functional tests (replay)
+
+Tier 1 above reads state. Tier 2 **does things** on the board and judges the result (modesets with a screenshot, DPMS, the desktop sweep with real uinput keys,
+Docker run/build/compose, LAN/NVMe throughput, an audio stream on the TV sink, thermal under load, CUDA sanity + the extended CUDA suite). Every test has a
+timeout and idempotent cleanup. Feature -> test ids -> command, runtimes and the manual items: [`docs/status/REPLAY.md`](../../docs/status/REPLAY.md).
+
+```sh
+xavier_os/validate/run_on_board.sh --tier functional --profile mainline-l4 [--only GROUP|ID,..] [--deep] [--with-modesets] [--with-reboots N] [--dry-run]
+make -C xavier_os validate-functional | validate-cuda | validate-all      # same, from the Makefile (validate/validate.mk)
+sudo xavier-validate --tier functional --cleanup                           # on the board: restore the display, remove leftover containers and temp files
+```
+
+Catalogue `functional/catalogue.tsv` = tier 1's 8 columns + `timeout_s` + `flags` (`deep` needs `--deep`, `modeset` needs `--with-modesets`, `gpu` honours `--no-gpu`,
+`flaky` turns a FAIL into a WARN, `desktop` needs the Hyprland session). Kinds: `func` (read/measure), `mut` (changes state, cleans up), `reboot` (host-driven, `--with-reboots`),
+`manual` (printed as SKIP with the instruction), `planned`. Test functions `ft_<GROUP>_<NN>` live in `functional/tests.d/`, helpers in `functional/lib-func.sh`; every live
+command is a small wrapper function called through `xrun`, so a fixture tree answers it by key. Thresholds: `baselines/*.json` (keys `func.*`, `display.*`, `storage.*`, `net.*`, `thermal.*`).
+Each test runs in a watchdog (TERM, then KILL after 5 s, then its `defer`red cleanups); FAIL on timeout. Per-run artifacts (screenshots, sweep TSVs, raw tool output, CmaFree per test)
+stay on the board in `/var/tmp/xavier-functional/<UTC>/`; only the summary JSON/TXT are committed (`docs/research/benchmarks/validation/<UTC>-<kernel>-<profile>-functional.*`).
+
 ## Layout
 
 | path | what |
@@ -35,8 +54,10 @@ Profiles: `primary` (stock 5.10.216 + CUDA 12.2), `rescue` (USB key rootfs, read
 | `allowlists/` | known-benign journal/dmesg patterns (with max counts), expected listeners, expected world-writable `/dev` nodes |
 | `data/cuda_sanity.cu` | device + vector-add + cuBLAS SGEMM used by GPU-03/04/05 (built by the suite with `cuda-12.2-env nvcc -arch=sm_72`, cached in `/var/tmp`) |
 | `systemd/` | `xavier-validate.service` + `.timer` (per-boot JSON, **disabled by default, not installed anywhere**) |
-| `run_on_board.sh` | host-side wrapper (scp to /tmp, `sudo -n`, fetch result, clean up) |
-| `tests/` | fixture tests: `fixtures.sh` (golden trees + one mutation per check), `run_tests.sh`, `container_test.sh` |
+| `run_on_board.sh` | host-side wrapper (scp to /tmp, `sudo -n`, fetch result, clean up); `--tier functional` adds the LAN server, helper scripts, artifacts and the guarded `--with-reboots` replay |
+| `functional/` | tier 2: `catalogue.tsv`, `lib-func.sh`, `tests.d/NN-<group>.sh` |
+| `validate.mk` | the `make validate*` targets (included by `xavier_os/Makefile`) |
+| `tests/` | fixture tests: `fixtures.sh` (tier 1 golden trees + one mutation per check), `fixtures_func.sh` + `functional_section.sh` (tier 2: the same plus runner mechanics), `run_tests.sh`, `container_test.sh` |
 
 ## Fixture mode and tests
 
@@ -46,7 +67,7 @@ turned into `_`. `XAVIER_VALIDATE_BASELINE_OVERRIDE=FILE` overrides baseline key
 `XAVIER_LOCK_DIR` points PKG-03 at a package lock directory, `XAVIER_VALIDATE_BASELINES` / `XAVIER_VALIDATE_ALLOWLISTS` relocate those directories.
 
 ```sh
-xavier_os/validate/tests/run_tests.sh                       # static (bash -n, shellcheck), golden trees x 5 profiles, one mutation per check
+xavier_os/validate/tests/run_tests.sh                       # static (bash -n, shellcheck), golden trees x 6 profiles, one mutation per check (tier 1 and tier 2)
 xavier_os/validate/tests/container_test.sh                  # the same in ubuntu:22.04 and archlinux containers (run it on build-host, nice -n 19)
 ```
 
@@ -59,6 +80,10 @@ xavier_os/validate/tests/container_test.sh                  # the same in ubuntu
    catalogue ID has no function, a function has no row, a golden tree is not all-PASS, or a mutation is not detected.
 4. A new baseline value goes into `baselines/*.json` with its source in the `_comment`; a known-benign log line goes into `allowlists/journal.allow`
    with a reason and a max count.
+
+Adding a functional test: row in `functional/catalogue.tsv`, `ft_<GROUP>_<NN>()` in `functional/tests.d/`, every live command in a wrapper function called with
+`xrun VAR wrapper args`, its golden answer in `tests/fixtures_func.sh:g_func` and a one-answer failing case in `mutate_func`. `run_tests.sh` fails when a row has no function, a
+function has no row, a golden tree is not all-PASS or a test has no detected mutation.
 
 ## Per-boot timer
 

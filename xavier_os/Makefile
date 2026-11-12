@@ -12,7 +12,7 @@
 #           make rootfs                  rootfs tree + deterministic tarball -> $(ROOTFS_TAR)
 #           make kernel-stock | kernel-stage2 | kernel-mainline KVER=6.18.63 PROFILE=boot|gpu
 #           make image-key | nvme | flash-plan     print the exact on-host/on-board commands (nothing is executed)
-#           make validate                run xavier_os/validate/xavier-validate on the board ($(BOARD)) if present
+#           make validate | validate-functional | validate-cuda | validate-all | validate-test   replay the board validation (validate/validate.mk, docs/status/REPLAY.md)
 #           make verify-lock [ROOTFS=tree]   lock files consistent with PKGBUILDs/recipes/caches/rootfs
 #           make repro-check WHAT=packages|rootfs [PKGS=...]   build twice, compare (see report 20)
 #           make remote TARGET=<target>  rsync this tree to the builder and run the target there (for the macOS editing host)
@@ -200,11 +200,7 @@ export NVME_PLAN
 nvme: ## print the Ubuntu-exit/NVMe migration commands (ADR 0011; run ON THE BOARD from the key; DESTRUCTIVE to APP)
 	@printf '%s\n' "$$NVME_PLAN"
 
-validate: ## run xavier-validate on the board (read-only; copies validate/ to /tmp on the board). DRY_RUN=1 prints
-	@[[ -x $(HERE)/validate/xavier-validate ]] || { echo "validate: $(HERE)/validate/xavier-validate not present" >&2; exit 1; }
-	@if [[ "$(DRY_RUN)" = 1 ]]; then echo "would: rsync validate/ -> $(BOARD):/tmp/xavier-validate/ ; ssh $(BOARD) sudo /tmp/xavier-validate/xavier-validate --profile auto"; exit 0; fi
-	rsync -a --delete $(HERE)/validate/ $(BOARD):/tmp/xavier-validate/
-	ssh $(BOARD) 'sudo /tmp/xavier-validate/xavier-validate --profile auto'
+include $(HERE)/validate/validate.mk
 
 # ---- lock files ----------------------------------------------------------------------------------------------------------------------------
 verify-lock: ## lock files vs PKGBUILDs, recipes, caches (and ROOTFS=<tree>)

@@ -58,10 +58,10 @@ rf() { [[ -r $R$1 ]] || return 1; cat -- "$R$1" 2>/dev/null; }       # print a f
 rv() { local v; v=$(rf "$1" 2>/dev/null | tr -d '\0') || return 1; v=${v%%$'\n'*}; printf '%s' "$v"; }   # first line of a file, NULs dropped
 sha_of() { sha256sum -- "$1" 2>/dev/null | cut -d' ' -f1; }
 
-# xkey ARGS...: file name stem a fixture uses to answer this command (non-alphanumerics -> _, fixture root stripped)
+# xkey ARGS...: file name stem a fixture uses to answer this command (non-alphanumerics -> _, fixture root and the per-run work directory stripped)
 xkey() {
   local s="$*"
-  [[ -z $R ]] || s=${s//"$R"/}
+  [[ -z $R ]] || { s=${s//"$R"/}; [[ -z ${XV_WORK:-} ]] || s=${s//"$XV_WORK"/}; }
   s=$(printf '%s' "$s" | tr -c 'A-Za-z0-9' '_' | tr -s '_')
   s=${s#_}; s=${s%_}
   printf '%s' "${s:0:160}"
