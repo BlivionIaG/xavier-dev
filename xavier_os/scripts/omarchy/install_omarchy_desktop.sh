@@ -14,6 +14,8 @@
 #                    xavier_os/packages/omarchy-desktop/test/run-validation.sh on build-host); an optional SHA256SUMS there is checked.
 #                    Omit it when the packages already are in /var/lib/xavier-repo (a re-run).
 #   --user NAME      the owner of the desktop session and of the user layer (default user)
+#   --monitor-mode M the TV mode written to the user's hypr/monitors.lua (default 1920x1080@60: 4K@60 on the CPU renderer keeps all 8 cores
+#                    busy, report 18); `preferred` keeps Omarchy's own line (3840x2160@60 on the LG TV)
 #   --autostart l2   enable SDDM with autologin for --user, ONLY on mainline "xavier" kernels (the L2 menu entry): the unit has
 #                    ConditionKernelVersion=*xavier*, so the stock-kernel `primary` entry never starts it. off (default) = SDDM not enabled
 #   --sync no        skip `pacman -Syu` when the databases are present (the second run of an idempotence check)
@@ -31,6 +33,7 @@
 #                                             kernel's /usr/lib/modules tree)
 #   $HOME of --user                           /etc/skel seeded no-clobber, omarchy-provision-user --first-install (theme, Hyprland
 #                                             config, Jetson toggles); an empty ~/.bashrc is replaced by Omarchy's
+#                                             and a marked block at the end of ~/.config/hypr/monitors.lua (--monitor-mode)
 #   /var/lib/xavier-omarchy/, /var/log/xavier-omarchy-install.log     state and log
 # NOT done (on purpose): no NetworkManager/ufw/docker/cups/avahi/oomd/power-profiles-daemon enabling (networkd owns eth0 and the
 #   DHCP lease by MAC; ufw could lock ssh out), none of upstream's install/config/* system scripts (sshd, firewall, docker, snapper),
@@ -49,6 +52,7 @@ TARGET_USER=user
 AUTOSTART=off
 SYNC=yes
 USER_LAYER=1
+MONITOR_MODE=1920x1080@60
 ALLOW_ANY_ROOT=0
 MIN_FREE_GIB=14
 LOCAL_REPO=/var/lib/xavier-repo
@@ -70,6 +74,7 @@ while (($#)); do
     --pkg-dir) PKG_DIR=${2:?--pkg-dir needs a directory}; shift 2 ;;
     --user) TARGET_USER=${2:?--user needs a name}; shift 2 ;;
     --autostart) AUTOSTART=${2:?--autostart needs off|l2}; shift 2 ;;
+    --monitor-mode) MONITOR_MODE=${2:?--monitor-mode needs WxH@Hz or preferred}; shift 2 ;;
     --sync) SYNC=${2:?--sync needs yes|no}; shift 2 ;;
     --no-user-layer) USER_LAYER=0; shift ;;
     --allow-any-root) ALLOW_ANY_ROOT=1; shift ;;
@@ -86,6 +91,7 @@ warn() { say "WARNING: $*" >&2; }
 die() { say "ERROR: $*" >&2; exit 1; }
 act() { if ((DRY)); then say "DRY-RUN: $*"; else "$@"; fi; }
 CHANGED=0       # set when a file or a service state changed (drives daemon-reload)
+REPO_UPDATED=0  # set when repo-add changed the local repository (forces `pacman -Sy` even with --sync no)
 PLACED=()       # every file this run owns (written or kept), for files.manifest
 
 ((EUID == 0)) || die "run as root (sudo)"
@@ -258,14 +264,14 @@ local_repo() {
     (cd "$LOCAL_REPO" && { sha256sum -- *.pkg.tar.*; sha256sum -- xavier-os.db.tar.zst xavier-os.files.tar.zst; } >SHA256SUMS)
     chmod 644 "$LOCAL_REPO"/*
     say "repo-add done: xavier-os.db now lists $(tar -tf "$LOCAL_REPO/xavier-os.db.tar.zst" | grep -c '/$') packages"
-    CHANGED=1
+    CHANGED=1; REPO_UPDATED=1    # pacman reads its own copy of the db: it needs -Sy to see the new packages
   fi
 }
 
 # ---- 4. databases and keyring --------------------------------------------------------------------------------------------------
 sync_and_keyring() {
   say "== databases, keyring"
-  if [[ $SYNC == yes || ! -e /var/lib/pacman/sync/omarchy.db || ! -e /var/lib/pacman/sync/xavier-os.db ]]; then
+  if [[ $SYNC == yes ]] || ((REPO_UPDATED)) || [[ ! -e /var/lib/pacman/sync/omarchy.db || ! -e /var/lib/pacman/sync/xavier-os.db ]]; then
     act pm -Sy
   else
     say "--sync no: databases kept"
@@ -399,6 +405,18 @@ user_layer() {
       PATH=/usr/share/omarchy/bin:/usr/local/sbin:/usr/local/bin:/usr/bin OMARCHY_PATH=/usr/share/omarchy \
       OMARCHY_SETUP_CONTEXT=provision-owner XDG_RUNTIME_DIR="/run/user/$uid" \
       omarchy-provision-user --first-install
+  fi
+  # TV mode: measured (report 18), 3840x2160@60 on llvmpipe keeps all 8 cores busy (Hyprland ~590 % + Quickshell ~170 %), 1920x1080@60
+  # idles at ~2 %. A marked block at the END of the user's monitors.lua (the last hl.monitor for an output wins); `preferred` removes it.
+  local mon=$home/.config/hypr/monitors.lua tmp
+  if [[ -f $mon ]]; then
+    tmp=$(mktemp)
+    awk '/^-- BEGIN xavier-omarchy monitor/{skip=1} !skip{print} /^-- END xavier-omarchy monitor/{skip=0}' "$mon" >"$tmp"
+    if [[ $MONITOR_MODE != preferred ]]; then
+      printf -- '-- BEGIN xavier-omarchy monitor (install_omarchy_desktop.sh --monitor-mode; report 18: 4K on the CPU renderer pegs every core)\nhl.monitor({ output = "", mode = "%s", position = "auto", scale = 1 })\n-- END xavier-omarchy monitor\n' "$MONITOR_MODE" >>"$tmp"
+    fi
+    if cmp -s "$tmp" "$mon"; then say "keep   $mon (monitor mode $MONITOR_MODE)"; else cat "$tmp" >"$mon"; say "wrote  monitor mode $MONITOR_MODE into $mon"; fi
+    rm -f "$tmp"
   fi
 }
 
