@@ -8,9 +8,12 @@ K=/kernel-mainline
 . "$K/versions.env"
 : "${KVER:?}"; LV=${XAVIER_LOCALVERSION}; JOBS=${JOBS:-6}
 KMM=${KVER%.*}                       # 7.3 / 6.18: selects patches/linux/$KMM and patches/oot/$KMM
-KREL=$KVER$LV
 PROFILE=${PROFILE:-boot}; TAG=$KVER-$PROFILE${VARIANT:+-$VARIANT}
-S=/work/tree/linux-$TAG; B=/work/tree/build-$TAG; O=/work/tree/oot-$TAG; OUT=/work/out/$TAG
+# The gpu profile has a different config (ARM64_PMEM, no in-tree host1x/tegra-drm) and therefore different module CRCs: its release
+# string must differ from boot's, or both would share /usr/lib/modules/<KREL> on one rootfs (E1/E2 boot kernel vs E3 gpu kernel).
+[ "$PROFILE" != gpu ] || LV=$LV-gpu
+KREL=$KVER$LV
+S=/work/tree/linux-$TAG; B=/work/tree/build-$TAG; O=${OOT_DIR:-/work/tree/oot-$TAG}; OUT=/work/out/$TAG
 USB_BUILTIN_FW=${USB_BUILTIN_FW:-1}
 case $PROFILE in
   boot) PROFILE_FRAGS="00-boot 10-tegra194 20-systemd-arch 40-hardening 32-mainline-display" ;;
@@ -138,6 +141,8 @@ oot_prep() {
 }
 
 oot_make() {
+  # OOT_COMPUTE_ONLY=1: only the compute-stack modules (patches/oot/7.3/0005 gates nvidia-oot; nvdisplay builds just nvidia.ko)
+  local compute_args=(); [ "${OOT_COMPUTE_ONLY:-0}" != 1 ] || compute_args=(NV_OOT_COMPUTE_ONLY=y "NV_EXCLUDE_KERNEL_MODULES=nvidia-modeset nvidia-drm")
   # CONFIG_MEDIA_SUPPORT= (empty on the command line): the kernel has MEDIA_SUPPORT=m, so nvidia-oot would build host/{vi,isp,nvcsi}
   # whose providers (drivers/media/platform/tegra) the headless patch removes -> unresolved camera symbols in modpost.
   # OOT_MAKE_EXTRA: extra make words for triage on a modules_prepare-only tree, e.g.
@@ -145,7 +150,7 @@ oot_make() {
   # shellcheck disable=SC2086
   make -C "$O" "$@" ${OOT_MAKE_EXTRA:-} ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
     KERNEL_PATH="$B" KERNEL_HEADERS="$B" KERNEL_OUTPUT="$B" KERNEL_SRC="$S" KBUILD_OUTPUT="$B" \
-    CONFIG_TEGRA_HOST1X=y CONFIG_TEGRA_OOT_MODULE=m NV_OOT_BPMP_SKIP_BUILD=y NV_OOT_HEADLESS=y CONFIG_MEDIA_SUPPORT= \
+    CONFIG_TEGRA_HOST1X=y CONFIG_TEGRA_OOT_MODULE=m NV_OOT_BPMP_SKIP_BUILD=y NV_OOT_HEADLESS=y CONFIG_MEDIA_SUPPORT= "${compute_args[@]}" \
     IGNORE_PREEMPT_RT_PRESENCE=1 IGNORE_CC_MISMATCH=1 \
     CC="${CROSS_COMPILE}gcc -std=gnu17" CXX="${CROSS_COMPILE}g++" HOSTCC=gcc LD="${CROSS_COMPILE}ld.bfd"
 }
@@ -179,16 +184,24 @@ ootpackage() {
   local ko; while IFS= read -r ko; do install -D -m644 "$ko" "$ct/${ko#"$st"/}"; done < <(oot_compute_set "$st")
   find "$ct" -name '*.ko' | sort > "$OUT/oot-modules-compute.list"
   local tarflags=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP")
+  # merged tree (kernel modules + compute OOT set): depmod it so the OOT tarball carries modules.dep/alias/symbols/softdep that cover
+  # BOTH sets; extract the kernel modules tarball first and the OOT tarball over it, no depmod needed on the board.
+  local m=/work/tree/abi-$TAG; rm -rf "$m"; mkdir -p "$m"
+  zstd -dc "$OUT/xavier-mainline-$PROFILE-modules-$KREL.tar.zst" | tar -C "$m" -xf -
+  tar -C "$ct" -cf - lib | tar -C "$m" -xf -
+  cat "$B/Module.symvers" $(find "$O" -name Module.symvers) > "$m/all.symvers"
+  # ABI check the way the kernel does it at load time: depmod -e -E <all Module.symvers> (CRC + unknown symbols)
+  local rc=0; depmod -b "$m" -e -E "$m/all.symvers" "$KREL" > "$OUT/oot-depmod.txt" 2>&1 || rc=$?
+  echo "depmod -e -E (kernel + compute OOT set): rc=$rc, $(grep -c . "$OUT/oot-depmod.txt") messages (must be 0)" | tee "$OUT/oot-modinfo.txt"
+  depmod -b "$m" "$KREL"
+  local md=$m/lib/modules/$KREL f
+  for f in modules.dep modules.dep.bin modules.alias modules.alias.bin modules.symbols modules.symbols.bin modules.softdep modules.devname; do
+    [ -e "$md/$f" ] && { install -D -m644 "$md/$f" "$ct/lib/modules/$KREL/$f"; }
+  done
   tar "${tarflags[@]}" -C "$ct" -cf - lib | zstd -19 -T0 -q -f -o "$OUT/xavier-mainline-$PROFILE-oot-modules-$KREL.tar.zst"
   tar "${tarflags[@]}" -C "$st" -cf - lib | zstd -19 -T0 -q -f -o "$OUT/xavier-mainline-$PROFILE-oot-modules-all-$KREL.tar.zst"
   (cd "$OUT" && sha256sum xavier-mainline-"$PROFILE"-oot-modules-*"$KREL".tar.zst > SHA256SUMS.oot)
-  "$K/check-modules.sh" "$B" "$st/lib/modules/$KREL" "$KREL" | tee "$OUT/oot-modinfo.txt"
-  # ABI check the way the kernel does it at load time: merged kernel+OOT tree, depmod -e -E <all Module.symvers> (CRC + unknown symbols)
-  local m=/work/tree/abi-$TAG; rm -rf "$m"; mkdir -p "$m"
-  zstd -dc "$OUT/xavier-mainline-$PROFILE-modules-$KREL.tar.zst" | tar -C "$m" -xf -
-  zstd -dc "$OUT/xavier-mainline-$PROFILE-oot-modules-$KREL.tar.zst" | tar -C "$m" -xf -
-  cat "$B/Module.symvers" $(find "$O" -name Module.symvers) > "$m/all.symvers"
-  depmod -b "$m" -e -E "$m/all.symvers" "$KREL" > "$OUT/oot-depmod.txt" 2>&1 && echo "depmod -e -E (kernel + compute OOT set): rc=0, $(grep -c . "$OUT/oot-depmod.txt") messages" | tee -a "$OUT/oot-modinfo.txt"
+  "$K/check-modules.sh" "$B" "$st/lib/modules/$KREL" "$KREL" | tee -a "$OUT/oot-modinfo.txt"
   rm -rf "$m"
 }
 
