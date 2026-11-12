@@ -8,10 +8,15 @@
 #   --dry-run            print every action, change nothing
 #   --user NAME          owner of the user layer (default user)
 #   --purge-user-layer   MOVE (never delete) what the user layer added to $HOME into ~/omarchy-removed-<timestamp>/ (pre-home.txt diff)
-# Cannot be undone: package UPGRADES the transaction made to packages that existed before (listed at the end as "changed"; Arch keeps no
-#   old versions: the USB rescue key's root still has the pre-install versions); system users and groups sysusers created are removed
-#   only when they are new (pre-passwd.txt/pre-group.txt) and have no running process; files you created under $HOME beyond the
-#   user layer stay.
+# Cannot be undone (measured by test_remove_container.sh, evidence in docs/research/omarchy-port/25-evidence/remove-test/):
+#   - package UPGRADES the transaction made to packages that existed before (listed at the end as "changed"; Arch keeps no old versions:
+#     the USB rescue key's root still has the pre-install versions) and the files those upgrades rewrote (openssl.cnf, ld.so.cache, ...);
+#   - system users and groups sysusers created are removed only when they are new (pre-passwd.txt/pre-group.txt) and have no running process;
+#   - what package hooks generated under /usr (icon-theme/mime caches and the empty directories around them, man pages of upgraded packages);
+#   - /etc/*- backup files (passwd-, group-, shadow-, gshadow-) that shadow-utils rewrote;
+#   - files you created under $HOME beyond the user layer stay; without --purge-user-layer the whole user layer (~/.local, ~/.config) stays.
+# Undone by inference, not by a record: fstrim.timer (install log: its "Created symlink" line is newer than the last finished removal);
+#   NetworkManager-wait-online mask, fontconfig/nvme-cli files (only when the package was added by the install).
 # Never touches /boot, UEFI, partitions, nvpmodel, jetson_clocks.
 # Owner: OmarchyInstall.
 set -euo pipefail
@@ -75,6 +80,13 @@ for u in polkit.service rtkit-daemon.service avahi-daemon.service cups.service c
   if systemctl is-active --quiet "$u" 2>/dev/null; then act systemctl stop "$u"; fi
 done
 if [[ $(systemctl is-enabled linux-modules-cleanup.service 2>/dev/null || true) == masked ]]; then act systemctl unmask linux-modules-cleanup.service; fi
+# fstrim.timer: the install enables it only when it was not enabled before, and `systemctl enable` logs "Created symlink ..." into the
+# install log. So it is disabled again only when that line is newer than the last finished removal (an unrelated, later enabling by the
+# admin is not touched, and a timer that was enabled before the install never produced the line).
+if [[ -f $LOG ]] && [[ $(systemctl is-enabled fstrim.timer 2>/dev/null || true) == enabled ]] &&
+   awk '/Created symlink.*timers\.target\.wants\/fstrim\.timer/ {n = 1} /remove_omarchy_desktop\.sh: == done \(dry-run=0\)/ {n = 0} END {exit !n}' "$LOG"; then
+  act systemctl disable fstrim.timer
+fi
 
 # ---- 2. user layer (before the package that owns /etc/skel goes) -------------------------------------------------------------------
 if ((PURGE_USER)); then
@@ -125,15 +137,21 @@ done
 if ((!DRY)); then rmdir /etc/chromium/policies/managed /etc/chromium/policies /etc/opt/chrome/policies /etc/opt/edge/policies /etc/brave/policies 2>/dev/null || true; fi
 if grep -q '^# Omarchy: give SSH commands' /etc/security/pam_env.conf 2>/dev/null; then
   if ((DRY)); then say "DRY-RUN: would drop the Omarchy PATH block from /etc/security/pam_env.conf"; else
-    awk '/^# Omarchy: give SSH commands/{skip=2} skip>0{skip--; next} {print}' /etc/security/pam_env.conf >/tmp/.xo-pamenv.$$ && cat /tmp/.xo-pamenv.$$ >/etc/security/pam_env.conf; rm -f /tmp/.xo-pamenv.$$
+    awk '{l[NR]=$0} /^# Omarchy: give SSH commands/ {c=NR} END {for (i=1; i<=NR; i++) if (!(c && (i==c || i==c+1 || (i==c-1 && l[i]=="")))) print l[i]}' /etc/security/pam_env.conf >/tmp/.xo-pamenv.$$ && cat /tmp/.xo-pamenv.$$ >/etc/security/pam_env.conf; rm -f /tmp/.xo-pamenv.$$
   fi
 fi
 
 # ---- 4. Omarchy keys (needs the keyring package's file, so before the packages go) ---------------------------------------------------
 say "== 4. Omarchy keys"
 if [[ -f /usr/share/pacman/keyrings/omarchy.gpg ]]; then
-  fprs=$(gpg --show-keys --with-colons /usr/share/pacman/keyrings/omarchy.gpg 2>/dev/null | awk -F: '$1=="fpr"{print $10}' | sort -u)
-  for fpr in $fprs; do act pacman-key --delete "$fpr" || warn "could not delete key $fpr"; done
+  # the PRIMARY fingerprints only (a subkey's fingerprint is not found by pacman-key --delete); a throw-away GNUPGHOME so that even
+  # --dry-run leaves no ~/.gnupg behind
+  gh=$(mktemp -d)
+  fprs=$(gpg --homedir "$gh" --show-keys --with-colons /usr/share/pacman/keyrings/omarchy.gpg 2>/dev/null | awk -F: '$1=="pub"{p=1; next} $1=="fpr"&&p{print $10; p=0}' | sort -u)
+  rm -rf "$gh"
+  for fpr in $fprs; do
+    if pacman-key --list-keys "$fpr" >/dev/null 2>&1; then act pacman-key --delete "$fpr" || warn "could not delete key $fpr"; else say "key $fpr already absent"; fi
+  done
 else
   say "keyring file absent: no keys to delete"
 fi
@@ -150,6 +168,27 @@ if ((${#added[@]})); then
   act pm -Rn "${added[@]}"
 fi
 
+# ---- 5b. what the removed packages' scriptlets and hooks created outside their file lists ----------------------------------------------
+say "== 5b. leftovers of the removed packages' scriptlets"
+in_added() { printf '%s\n' "${added[@]}" | grep -qx "$1"; }
+if ((!DRY)); then
+  # omarchy-desktop's scriptlet masks NetworkManager-wait-online (networkmanager came with it; networkd owns the network here)
+  if in_added networkmanager && [[ $(readlink /etc/systemd/system/NetworkManager-wait-online.service 2>/dev/null || true) == /dev/null ]]; then
+    systemctl unmask NetworkManager-wait-online.service
+  fi
+  # fontconfig's scriptlet links its default snippets into /etc/fonts/conf.d; nvme-cli's generates the host NQN/ID
+  if in_added fontconfig && [[ -d /etc/fonts/conf.d ]]; then
+    find /etc/fonts/conf.d -type l -lname '/usr/share/fontconfig/conf.default/*' -exec sh -c 'for l; do [ -e "$l" ] || rm -f "$l"; done' _ {} +
+  fi
+  if in_added nvme-cli; then rm -f /etc/nvme/hostid /etc/nvme/hostnqn; fi
+  # directories those packages leave empty and no installed package owns
+  for d in /etc/fonts/conf.d /etc/fonts /etc/nvme /etc/chromium /etc/audisp/plugins.d /etc/audisp /etc/audit/plugins.d /etc/audit/rules.d /etc/systemd/system-preset; do
+    if [[ -d $d ]] && ! pacman -Qo "$d" >/dev/null 2>&1; then rmdir "$d" 2>/dev/null || true; fi
+  done
+else
+  say "DRY-RUN: would unmask NetworkManager-wait-online, drop dangling /etc/fonts/conf.d links, nvme host files and empty unowned directories"
+fi
+
 # ---- 6. files the scriptlet replaced -----------------------------------------------------------------------------------------------
 say "== 6. /etc files the omarchy-desktop scriptlet replaced"
 if [[ -d $STATE_DIR/pre-etc ]]; then
@@ -162,6 +201,20 @@ if [[ -d $STATE_DIR/pre-etc ]]; then
 else
   warn "no pre-etc snapshot: /etc/os-release, nsswitch.conf, faillock.conf, skel/.bashrc keep Omarchy's content; reinstall filesystem, pam, bash to refresh them"
 fi
+
+# ---- 6b. tpm2-tss .pacnew profiles the install merged ------------------------------------------------------------------------------
+# The install replaced a known-stale /etc/tpm2-tss/fapi-profiles/X.json by its X.json.pacnew and kept the old copy in pacnew-old/:
+# put it back as it was (old X.json, merged content as X.json.pacnew). Only when no X.json.pacnew exists (nothing to overwrite).
+say "== 6b. tpm2-tss profiles merged from .pacnew"
+for f in "$STATE_DIR"/pacnew-old/*.json; do
+  [[ -e $f ]] || continue
+  rel=/etc/tpm2-tss/fapi-profiles/${f##*/}
+  if [[ ! -e $rel ]] || [[ -e $rel.pacnew ]]; then warn "$rel missing or already has a .pacnew: old copy left in $STATE_DIR/pacnew-old/"; continue; fi
+  act mv -f "$rel" "$rel.pacnew"
+  act cp -a "$f" "$rel"
+  act rm -f "$f"
+  say "restored $rel (stale default) and re-created $rel.pacnew"
+done
 
 # ---- 7. repository configuration and the local repo -------------------------------------------------------------------------------------
 say "== 7. pacman.conf and the local repo"
@@ -184,6 +237,7 @@ if [[ -e $LOCAL_REPO/xavier-os.db.tar.zst ]]; then
   else
     (cd "$LOCAL_REPO" && { repo-remove -q xavier-os.db.tar.zst omarchy-desktop omarchy-jetson-platform || true; })
     rm -f "$LOCAL_REPO"/omarchy-desktop-*.pkg.tar.* "$LOCAL_REPO"/omarchy-jetson-platform-*.pkg.tar.*
+    rm -f "$LOCAL_REPO"/xavier-os.db.tar.zst.old "$LOCAL_REPO"/xavier-os.files.tar.zst.old   # repo-add/-remove backups
     (cd "$LOCAL_REPO" && { sha256sum -- *.pkg.tar.*; sha256sum -- xavier-os.db.tar.zst xavier-os.files.tar.zst; } >SHA256SUMS)
     chmod 644 "$LOCAL_REPO"/*
   fi
@@ -202,6 +256,7 @@ if [[ -e $STATE_DIR/pre-passwd.txt && -e $STATE_DIR/pre-group.txt ]]; then
   done < <(comm -13 "$STATE_DIR/pre-passwd.txt" /tmp/.xo-pw.$$)
   while IFS=: read -r name gid; do
     ((gid < 1000)) || { say "keep   group $name (gid $gid >= 1000)"; continue; }
+    if ((!DRY)) && ! getent group "$name" >/dev/null; then say "group $name went with its user"; continue; fi   # userdel removes the same-named primary group
     act groupdel "$name" || warn "groupdel $name failed"
   done < <(comm -13 "$STATE_DIR/pre-group.txt" /tmp/.xo-gr.$$)
   rm -f /tmp/.xo-pw.$$ /tmp/.xo-gr.$$
