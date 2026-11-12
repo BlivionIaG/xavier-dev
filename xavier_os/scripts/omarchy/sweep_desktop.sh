@@ -189,10 +189,11 @@ if want K; then
   chord $M $C 25; sleep 3; if [[ -n $(layers | tr ' ' '\n' | grep -vE 'omarchy-(background|bar|dock|notifications)') ]]; then pass K23 "Super+Ctrl+P (power panel)"; else na K23 "Super+Ctrl+P: no power panel without a battery or power-profiles-daemon"; fi
   chord $ESC; sleep 1
   menu_probe K24 "Super+Ctrl+N (network panel)" omarchy-keyboard-panel $M $C 49
+  cp -a "$HOME/.config/hypr/monitors.lua" /tmp/sweep-monitors.lua   # the scaler PERSISTS an output-specific rule into this file: put it back afterwards (it overrode the 1080p block, report 25 section 11)
   sc0=$(hyprctl monitors -j | jq -r '.[0].scale'); chord $M 53; sleep 4; sc1=$(hyprctl monitors -j | jq -r '.[0].scale'); chord $M $A 53; sleep 4
   [[ $sc0 != "$sc1" ]] && pass K25 "Super+/ cycles the scale ($sc0 -> $sc1, back with Super+Alt+/)" || fail K25 "Super+/ left the scale at $sc0"
   # the scaler re-applies the CURRENT mode: on a TV without EDID the custom 1920x1080@60 falls back to 1024x768, restore the configured one
-  hyprctl eval 'hl.monitor({ output = "", mode = "1920x1080@60", position = "auto", scale = 1 })' >/dev/null 2>&1; sleep 3
+  cp -a /tmp/sweep-monitors.lua "$HOME/.config/hypr/monitors.lua"; rm -f /tmp/sweep-monitors.lua; hyprctl reload >/dev/null 2>&1; sleep 4
 fi
 
 # ---- A: applications -----------------------------------------------------------------------------------------------------------------

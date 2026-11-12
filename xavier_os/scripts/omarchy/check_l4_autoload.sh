@@ -50,12 +50,14 @@ miss=
 for m in host1x host1x_fence host1x_nvhost nvmap nvgpu tegra_wmark tegra_drm; do grep -q "^$m " /proc/modules || miss+="$m "; done
 [[ -z $miss ]] && pass AL05 "host1x host1x_fence host1x_nvhost nvmap nvgpu tegra_wmark tegra_drm are loaded ($(wc -l </proc/modules) modules)" || fail AL05 "not loaded: $miss"
 miss=
-for n in /dev/dri/card0 /dev/dri/renderD128 /dev/nvhost-ctrl /dev/nvmap /dev/host1x-fence /dev/nvgpu/igpu0/ctrl; do [[ -c $n ]] || miss+="$n "; done
-[[ -z $miss ]] && pass AL06 "DRM (card0, renderD128) and GPU nodes (nvhost-ctrl, nvmap, host1x-fence, nvgpu/igpu0/ctrl) exist" || fail AL06 "missing nodes: $miss"
+# the tegra card is card0 with the TV off and card1 with the TV on at power-up (UEFI's GOP framebuffer becomes simpledrm card0 first, measured 2026-11-12)
+for n in /dev/dri/renderD128 /dev/nvhost-ctrl /dev/nvmap /dev/host1x-fence /dev/nvgpu/igpu0/ctrl; do [[ -c $n ]] || miss+="$n "; done
+dcard=$(ls /dev/dri/card* 2>/dev/null | head -1); [[ -c $dcard ]] || miss+="/dev/dri/card* "
+[[ -z $miss ]] && pass AL06 "DRM (${dcard##*/}, renderD128) and GPU nodes (nvhost-ctrl, nvmap, host1x-fence, nvgpu/igpu0/ctrl) exist" || fail AL06 "missing nodes: $miss"
 
 # ---- AL07: no race between the loader and the display manager -----------------------------------------------------------------------
 sd_start=$(sp sddm.service ActiveEnterTimestampMonotonic); sd_n=$(sp sddm.service NRestarts); sd_state=$(sp sddm.service ActiveState)
-drm_t=$(dmesg 2>/dev/null | awk '/Initialized tegra .* for drm on minor 0/ { match($0, /[0-9]+\.[0-9]+/); print substr($0, RSTART, RLENGTH); exit }')
+drm_t=$(dmesg 2>/dev/null | awk '/Initialized tegra .* for drm on minor [0-9]/ { match($0, /[0-9]+\.[0-9]+/); print substr($0, RSTART, RLENGTH); exit }')
 if [[ -n $sd_start && $sd_start != 0 && -n $loader_end && $loader_end != 0 ]]; then
   if awk -v s="$sd_start" -v e="$loader_end" 'BEGIN{exit !(s >= e)}'; then
     pass AL07 "sddm.service started at $(us2s "$sd_start") s, after the loader finished ($(us2s "$loader_end") s); DRM device initialised at ${drm_t:-?} s; sddm NRestarts=$sd_n"
@@ -69,11 +71,11 @@ if [[ -n $hp ]]; then
   hs=$(ps -o lstart= -p "$hp" | tr -s ' ')
   pass AL09 "Hyprland pid $hp (started $hs, up $(ps -o etimes= -p "$hp" | tr -d ' ') s; the machine has been up since $(uptime -s))"
 else fail AL09 "no Hyprland process"; fi
-card=$(ls -d /sys/class/drm/card0-HDMI-A-1 2>/dev/null)
+card=$(ls -d /sys/class/drm/card*-HDMI-A-1 2>/dev/null | head -1)
 if [[ -n $card ]]; then
   edid=$(wc -c <"$card/edid" 2>/dev/null || echo 0)
   info AL10 "HDMI-A-1 status=$(cat "$card/status") enabled=$(cat "$card/enabled") edid=${edid} bytes modes=$(wc -l <"$card/modes") first=$(head -1 "$card/modes")"
-else fail AL10 "no card0-HDMI-A-1 connector"; fi
+else fail AL10 "no card*-HDMI-A-1 connector"; fi
 
 # ---- AL11-AL13: failures, core dumps, the fan ------------------------------------------------------------------------------------------
 failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')

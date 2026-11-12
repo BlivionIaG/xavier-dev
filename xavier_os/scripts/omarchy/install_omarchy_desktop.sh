@@ -500,13 +500,15 @@ user_layer() {
       omarchy-provision-user --first-install
   fi
   # TV mode: measured (report 18), 3840x2160@60 on llvmpipe keeps all 8 cores busy (Hyprland ~590 % + Quickshell ~170 %), 1920x1080@60
-  # idles at ~2 %. A marked block at the END of the user's monitors.lua (the last hl.monitor for an output wins); `preferred` removes it.
+  # idles at ~2 %. A marked block at the END of the user's monitors.lua (the last hl.monitor for an output wins; `preferred` removes it).
+  # It names HDMI-A-1 as well as the wildcard: Omarchy's scaler (Super+/) persists an output-specific 'mode = "preferred"' rule, which beats a
+  # wildcard rule and silently put the TV back on its 4K preferred mode (board, 2026-11-12, report 25 section 11).
   local mon=$home/.config/hypr/monitors.lua tmp
   if [[ -f $mon ]]; then
     tmp=$(mktemp)
     awk '/^-- BEGIN xavier-omarchy monitor/{skip=1} !skip{print} /^-- END xavier-omarchy monitor/{skip=0}' "$mon" >"$tmp"
     if [[ $MONITOR_MODE != preferred ]]; then
-      printf -- '-- BEGIN xavier-omarchy monitor (install_omarchy_desktop.sh --monitor-mode; report 18: 4K on the CPU renderer pegs every core)\nhl.monitor({ output = "", mode = "%s", position = "auto", scale = 1 })\n-- END xavier-omarchy monitor\n' "$MONITOR_MODE" >>"$tmp"
+      printf -- '-- BEGIN xavier-omarchy monitor (install_omarchy_desktop.sh --monitor-mode; report 18: 4K on the CPU renderer pegs every core)\nhl.monitor({ output = "", mode = "%s", position = "auto", scale = 1 })\nhl.monitor({ output = "HDMI-A-1", mode = "%s", position = "auto", scale = 1 })\n-- END xavier-omarchy monitor\n' "$MONITOR_MODE" "$MONITOR_MODE" >>"$tmp"
     fi
     if cmp -s "$tmp" "$mon"; then say "keep   $mon (monitor mode $MONITOR_MODE)"; else cat "$tmp" >"$mon"; say "wrote  monitor mode $MONITOR_MODE into $mon"; fi
     rm -f "$tmp"

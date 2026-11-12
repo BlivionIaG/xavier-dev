@@ -121,15 +121,26 @@ chk_OMA_08() {
 
 # OMA-09: the install script's managed 1080p block in ~/.config/hypr/monitors.lua (4K on the CPU renderer pegs every core, report 18)
 chk_OMA_09() {
-  local f want
+  local f want eff
   _oma_installed || return 0
   f=/home/$(bl identity.user)/.config/hypr/monitors.lua
   have_path "$f" || { bad "$f missing"; return 0; }
   want=$(blr omarchy.monitor_mode) || return 0
-  if awk -v m="mode = \"$want\"" '/^-- BEGIN xavier-omarchy monitor/{b=1} b && /hl\.monitor\(/ && index($0, m) {k=1} /^-- END xavier-omarchy monitor/{ if (b && k) f=1; b=0 } END{exit !f}' "$R$f"; then
-    ok "monitors.lua has the managed xavier-omarchy block with mode $want"
+  # the effective rule counts: Omarchy's Super+/ scaler persists 'hl.monitor({ output = "HDMI-A-1", mode = "preferred" ... })', and a rule naming the output beats a wildcard one
+  # (this silently undid the 1080p block on the board, 2026-11-12), so the block must also name the connector and be the last word
+  eff=$(awk -v want="$want" '
+    /^-- BEGIN xavier-omarchy monitor/ { b = 1; next }
+    /^-- END xavier-omarchy monitor/ { if (b && k) blk = 1; b = 0; next }
+    /^[ \t]*--/ { next }
+    /hl\.monitor\(/ { out = ""; mode = ""
+      if (match($0, /output = "[^"]*"/)) out = substr($0, RSTART + 10, RLENGTH - 11)
+      if (match($0, /mode = "[^"]*"/)) mode = substr($0, RSTART + 8, RLENGTH - 9)
+      last[out] = mode; if (b && mode == want) k = 1 }
+    END { e = ("HDMI-A-1" in last) ? last["HDMI-A-1"] : last[""]; print (blk ? "block" : "noblock") " " e }' "$R$f")
+  if [[ $eff == "block $want" ]]; then
+    ok "monitors.lua has the managed xavier-omarchy block and the effective HDMI-A-1 mode is $want"
   else
-    bad "no managed '-- BEGIN xavier-omarchy monitor' block with mode $want in $f (4K@60 on llvmpipe uses ~96% of all cores; --monitor-mode preferred removes the block on purpose)"
+    bad "monitors.lua: '$eff' (block/noblock, effective mode of HDMI-A-1) != block $want in $f (4K@60 on llvmpipe uses ~96% of all cores; --monitor-mode preferred removes the block on purpose; a later or output-specific hl.monitor rule such as the Super+/ scaler's overrides the block)"
   fi
 }
 

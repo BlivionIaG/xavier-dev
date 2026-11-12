@@ -283,8 +283,43 @@ No install-script defect was found; the install script still records no pre-inst
 
 ## 10. Still to do
 
-1. DEFAULT=L4 needs the retry-counter evidence of RetryCounter (9.5); the `set-default` change stays with Main.
-2. A boot with the TV on: EDID, modes, 4K, HDMI audio (AU02, DISP-06), then drop `video=HDMI-A-1:e` and `kernel.cmdline_expect` together.
+1. (9.5 is superseded by ADR 0013: L4 is DEFAULT since the counter was measured, report 26 section 10.)
+2. TV on, EDID, modes, 1080p/4K, HDMI audio: **done, section 11**. Left for a person: listen to the HDMI test tone (11.2).
 3. Rebuild all l4t packages at -2 into the repo, `make lock-artifacts`, and refresh `packages-base.lock` (PKG-03).
 4. Rerun the sweep groups OM and FM after the script fixes (OM02, OM09, FM02), and `--with-logout` once.
 5. Kernel: netfilter MASQUERADE (Docker), zram zstd.
+
+## 11. TV on (LG TV SSCR2): EDID boot, HDMI audio, 4K, the label (DesktopFinish, 2026-11-12, L4 = DEFAULT)
+
+Boots used: **1** (guarded `l4_cycle.sh`, DEFAULT label, no key, counter 3 before and after, serial log `desktopfinish-tv-boot1`; evidence `25-evidence/tv-boot1/`). No `/dev/mem` access of mine.
+
+### 11.1 Why Hyprland was at 1024x768 with the TV on, and the fix
+
+* The TV was plugged in while the session ran: the forced connector had been probed with the TV off (`edid` 0 bytes, 5 default modes), so Hyprland's mode list was the stale default one. Writing `detect` to `/sys/class/drm/card0-HDMI-A-1/status` re-reads the EDID (256 bytes, `LG TV SSCR2`, 3840x2160 first, 51 modes). That sysfs write is the documented way to pick up a TV plugged in after boot.
+* The 1080p block of the install script **was in `monitors.lua`** (OMA-09 passed) but **did not take effect**: my own sweep item K25 (Super+/ scaler) makes Omarchy's `omarchy-hyprland-monitor-scaling` persist `hl.monitor({ output = "HDMI-A-1", mode = "preferred", scale = 1 })` into the file at 18:44, and a rule naming the output beats the block's wildcard rule (`output = ""`). Hyprland therefore used the TV's preferred 4K mode once an EDID existed (and 1024x768 while it had none).
+* Fixes: the managed block now names `HDMI-A-1` as well as the wildcard (`install_omarchy_desktop.sh`, idempotent: the block is stripped and rewritten); OMA-09 now evaluates the **effective** rule (last rule for HDMI-A-1, else last wildcard) and fails when it differs from the managed mode (the old check only looked for the block); sweep K25 snapshots `monitors.lua` and restores it. Re-applied on the board and `hyprctl reload`: 1920x1080@60, idle CPU 3 %.
+* Note: a user who scales with Super+/ now gets a scale that does not persist across reload (the block wins); the mode stays 1080p60.
+
+### 11.2 Boot with the TV on, label unchanged (`video=HDMI-A-1:e` kept)
+
+| Fact | Measured |
+|---|---|
+| connector | `connected`, `enabled`, **EDID 256 bytes at boot** (the force does not stop the probe), 51 modes, first 3840x2160 |
+| Hyprland | 1920x1080@60 (managed block), scale 1, DPMS on; screenshot (`grim`) 1920x1080, **212 665 unique colours**, `25-evidence/tv-boot-1080p.png` |
+| CPU at idle | 1080p60: **4 %** of 8 cores |
+| DRM card index | **card1** (UEFI's GOP framebuffer becomes `simpledrm` card0 first, then `tegra` takes minor 1); card0 when the TV is off. Nothing broke (Hyprland, SDDM); `check_l4_autoload.sh` assumed card0 and is fixed (globs) |
+| ELD | `/proc/asound/card0/eld#5.0`: **eld_valid 1**, `LG TV SSCR2`, HDMI, CEA-861D; the other three pins 0 (after a late plug without a modeset the ELD stayed 0, also after `detect` and a DPMS cycle) |
+| PipeWire | five sinks: `Built-in Audio HDMI / DisplayPort 3 Output [LG TV SSCR2]` (`alsa_output.platform-3510000.hda.HiFi__HDMI3__sink`), three unnamed HDMI sinks, the stereo fallback (still the default sink, volume 0.40) |
+| test tone | `pw-play --target ...HDMI3__sink` (440 Hz, 5 s, volume 0.3) exit 0, ALSA stream `pcm8p` **RUNNING**; `aplay -D plughw:0,3/7/8/9` each ran in real time (3.2 s for a 3 s file) |
+| validation | `run_on_board.sh --profile mainline-l4` (`*mainline-l4-tv-boot.*`): **109 pass, 0 fail, 12 warn, 1 skip**; BOOT-02 PASS (DEFAULT L4), DISP-03/04/06 PASS, **AUD-02 PASS** (valid ELD), OMA-09 PASS |
+| autoload | `l4_cycle.sh` flagged AL06/AL10 only because of the card0 assumption; `l4-tv-autoload.tsv` 0 FAIL after the fix |
+
+**Needs a person:** whether the tone is *audible* cannot be measured (no loopback). Everything measurable says yes (valid ELD, TV sink, stream running). Listen with `pw-play --target alsa_output.platform-3510000.hda.HiFi__HDMI3__sink /tmp/tv-tone.wav` (or pick the LG sink in the Omarchy audio panel, Super+Ctrl+A); the **default sink is still the unnamed stereo fallback**, so desktop sound does not go to the TV until the user selects it.
+
+### 11.3 4K
+
+3840x2160@60 and @30 applied through `monitors.lua` + `hyprctl reload` (temporary, restored): both reported as the active mode, **idle CPU 3 %**, screenshot 3840x2160 with 44 168 unique colours. Report 10's 96 % of all cores was measured under animation/wallpaper load; the idle desktop does not show it. Interactive load at 4K was **not** measured, so 1080p60 stays the managed default (a person can try `--monitor-mode 3840x2160@30`).
+
+### 11.4 Label decision: **keep `video=HDMI-A-1:e`, label untouched**
+
+With the force kept, the EDID was read at boot with the TV present (256 bytes, native modes) and the desktop also exists with the TV off (earlier boots: 1024x768, edid 0). Dropping the force would lose the TV-off desktop and gives no gain. No label change, so `kernel.cmdline_expect` and fixtures are unchanged. Hotplug: not tested (no physical replug asked). The only known gap is a TV plugged in **after** boot: run `echo detect | sudo tee /sys/class/drm/card*-HDMI-A-1/status`, then `hyprctl reload` (and the ELD may stay invalid until a modeset). A udev/systemd trigger was not added: the forced connector produces no hotplug event, so there is nothing robust to hook.
