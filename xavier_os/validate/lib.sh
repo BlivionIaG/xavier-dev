@@ -182,11 +182,13 @@ cmdline() { rv /proc/cmdline; }
 cmdline_has() { [[ " $(cmdline) " == *" $1 "* ]]; }
 cmdline_val() { local t; for t in $(cmdline); do [[ $t == "$1="* ]] && { printf '%s' "${t#*=}"; return 0; }; done; return 1; }
 # root_info: sets ROOT_SRC ROOT_FSTYPE ROOT_OPTS from mountinfo (last entry mounted on /)
+# A mainline kernel without initramfs mounts root=PARTUUID=... as the pseudo source "/dev/root" (measured on L4): its major:minor names the real device.
 root_info() {
-  local l
-  l=$(rf /proc/self/mountinfo | awk '$5=="/" { for (i = 1; i <= NF; i++) if ($i == "-") { print $6 "\t" $(i+1) "\t" $(i+2) } }' | tail -n1)
+  local l mm real
+  l=$(rf /proc/self/mountinfo | awk '$5=="/" { for (i = 1; i <= NF; i++) if ($i == "-") { print $6 "\t" $(i+1) "\t" $(i+2) "\t" $3 } }' | tail -n1)
   # shellcheck disable=SC2034  # ROOT_* are read by the checks
-  IFS=$'\t' read -r ROOT_OPTS ROOT_FSTYPE ROOT_SRC <<<"$l"
+  IFS=$'\t' read -r ROOT_OPTS ROOT_FSTYPE ROOT_SRC mm <<<"$l"
+  if [[ ${ROOT_SRC:-} == /dev/root && -L $R/sys/dev/block/$mm ]]; then real=$(readlink "$R/sys/dev/block/$mm"); ROOT_SRC=/dev/${real##*/}; fi   # the link text ends in the device name
 }
 # partuuid_of_dev NAME (e.g. nvme0n1p1): PARTUUID whose /dev/disk/by-partuuid link points at it
 partuuid_of_dev() {

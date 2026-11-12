@@ -43,9 +43,10 @@ chk_UEFI_04() {
   ((n == 0)) && ok "efivars empty, as expected under efi=noruntime" || bad "efivars has $n entries under efi=noruntime"
   xrun o nvbootctrl dump-slots-info
   rc=$?
+  # nvbootctrl prints "read variable BootChainFwCurrent failed" and still exits 0 (measured on L4, 2026-11-12): the output decides, not the exit code
   if ((rc == 127)); then na "nvbootctrl not available"
-  elif ((rc != 0)); then ok "nvbootctrl dump-slots-info exits $rc (expected non-zero without runtime services)"
-  else bad "nvbootctrl dump-slots-info exits 0: runtime services unexpectedly reachable"; fi
+  elif ((rc != 0)) || grep -Eq 'read variable [A-Za-z]+ failed' <<<"$o"; then ok "nvbootctrl dump-slots-info reads no slot state (exit $rc, no EFI variables under efi=noruntime, report 14 7.3)"
+  else bad "nvbootctrl dump-slots-info reads slot state: runtime services unexpectedly reachable"; fi
 }
 
 chk_UEFI_05() {

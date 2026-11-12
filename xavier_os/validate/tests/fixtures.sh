@@ -120,7 +120,10 @@ PARTUUID=$APP"
   fi
   for k in 5.10.216-tegra 6.18.63-xavier1; do fx_w "/usr/lib/modules/$k/modules.dep" "x"; done
   [[ $P != mainline-l3 && $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier1-gpu/modules.dep x
-  fx_w /proc/self/mountinfo "29 1 259:1 / / rw,noatime shared:1 - ext4 /dev/$ROOTDEV rw
+  local rsrc=/dev/$ROOTDEV
+  # mainline without initramfs shows the pseudo source /dev/root; the real device is named by /sys/dev/block/<major:minor> (measured on L4)
+  if _ml; then rsrc=/dev/root; fx_ln "../../devices/platform/bus@0/14100000.pcie/pci0004:00/0004:00:00.0/0004:01:00.0/nvme/nvme0/nvme0n1/$ROOTDEV" /sys/dev/block/259:1; fi
+  fx_w /proc/self/mountinfo "29 1 259:1 / / rw,noatime shared:1 - ext4 $rsrc rw
 35 29 0:30 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:5 - cgroup2 cgroup2 rw"
   fx_cmd "dumpe2fs -h /dev/nvme0n1p1" "Filesystem UUID:          $FSU
 Filesystem features:      has_journal ext_attr resize_inode dir_index orphan_file filetype needs_recovery extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum
@@ -151,14 +154,16 @@ slot: 1,             status: normal" 0
     fx_cmd "nvbootctrl dump-slots-info" "Error: open fail errno = 2 reason = No such file or directory
 Current version: 0.0.2
 Error: read variable BootChainFwCurrent failed!
-Error: invalid current bootloader slot: return(-22)" 1
+Error: invalid current bootloader slot: return(-22)" 0   # exit 0 with the error text (measured on L4, 2026-11-12)
   fi
 }
 
 # ---- KERN --------------------------------------------------------------------------------------------------------------------
 g_kern() {
   local m
-  fx_w /proc/sys/kernel/osrelease "$KREL"; fx_w /proc/sys/kernel/tainted 0; fx_w /proc/cmdline "$CMDLINE"
+  fx_w /proc/sys/kernel/osrelease "$KREL"; fx_w /proc/cmdline "$CMDLINE"
+  # the -gpu kernels load out-of-tree modules (nvgpu, nvmap, host1x, tegra-drm): taint bit 12 (O) is expected there, measured 4096 on L4
+  if [[ $P == mainline-l3 || $P == mainline-l4 ]]; then fx_w /proc/sys/kernel/tainted 4096; else fx_w /proc/sys/kernel/tainted 0; fi
   fx_w /proc/sys/kernel/random/boot_id "a0000000-0000-4000-8000-000000000018"
   fx_w /proc/sys/kernel/hostname xavier-board
   fx_w /sys/fs/cgroup/cgroup.controllers "cpuset cpu io memory hugetlb pids rdma misc"
@@ -541,7 +546,7 @@ slot: 0,             status: unbootable" 0 ;;
     UEFI-05) fx_cmd "systemctl is-enabled nv-update-verifier.service" disabled 1 ;;
     UEFI-06) fx_cmd "systemctl show -p NRestarts nv-update-verifier.service" "NRestarts=3" ;;
     KERN-01) fx_w /proc/sys/kernel/osrelease "5.15.0-generic" ;;
-    KERN-02) fx_w /proc/sys/kernel/tainted 4096 ;;
+    KERN-02) fx_w /proc/sys/kernel/tainted 4224 ;;   # 4096 (O) is allowed on L3/L4; 128 (D: the kernel died, an oops) never
     KERN-03) fx_cmd "dmesg" "[   10.0] Call trace:
 [   10.1] Unable to handle kernel NULL pointer dereference" ;;
     KERN-04) fx_edit /proc/cmdline "net.ifnames=0" "net.ifnames=1" ;;

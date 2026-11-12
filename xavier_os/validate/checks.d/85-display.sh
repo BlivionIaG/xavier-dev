@@ -57,7 +57,10 @@ chk_DISP_06() {
     e=$d/edid
     sz=$(wc -c <"$e" 2>/dev/null || echo 0)
     hdr=$(od -An -v -tx1 -N8 "$e" 2>/dev/null | tr -d ' \n')
-    ((sz >= 128)) && [[ $hdr == 00ffffffffffff00 ]] && ok "${d##*/} EDID $sz bytes" || bad "${d##*/} EDID invalid (size $sz, header '$hdr')"
+    if ((sz >= 128)) && [[ $hdr == 00ffffffffffff00 ]]; then ok "${d##*/} EDID $sz bytes"
+    elif ((sz == 0)) && cmdline_has "video=${d##*/card[0-9]-}:e"; then   # the L4 label forces the connector on while no TV is attached: "connected" is the force, not a monitor
+      warn "${d##*/} EDID empty: the connector is forced on by video=${d##*/card[0-9]-}:e and no monitor answers DDC (TV off or unplugged): the kernel offers its default modes (report 25 section 9)"
+    else bad "${d##*/} EDID invalid (size $sz, header '$hdr')"; fi
   done
   ((any)) || na "no connected HDMI connector"
 }
