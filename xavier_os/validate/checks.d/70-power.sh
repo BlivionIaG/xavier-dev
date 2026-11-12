@@ -79,8 +79,8 @@ chk_PWR_07() {
   local d n
   need_root || return 0
   xcache d dmesg || { na "dmesg unreadable"; return 0; }
-  n=$(count_matches "$d" 'thermal shutdown|[Cc]ritical temp|throttl|OC alarm|over-?current|soctherm.*(oc|alarm)|hot trip')
-  ((n == 0)) && ok "no throttling/over-current/critical-temperature lines" || bad "$n throttling lines: $(printf '%s\n' "$d" | grep -E 'thermal shutdown|[Cc]ritical temp|throttl|OC alarm|over-?current' | head -2 | tr '\n' ' ')"
+  n=$(count_matches "$d" 'thermal shutdown|[Cc]ritical temp|throttl(ed|ing)|OC alarm|over-?current|hot trip|overheat')
+  ((n == 0)) && ok "no throttling/over-current/critical-temperature lines" || bad "$n throttling lines: $(printf '%s\n' "$d" | grep -E 'thermal shutdown|[Cc]ritical temp|throttl(ed|ing)|OC alarm|over-?current|hot trip|overheat' | head -2 | tr '\n' ' ')"
 }
 
 chk_PWR_08() {

@@ -10,10 +10,13 @@ CUDA_ENV() {
 
 # cuda_sanity: build (once per boot, cached under /var/tmp) and run data/cuda_sanity.cu; prints DEVICE/VECADD/SGEMM lines
 cuda_sanity() {
-  local exe
+  local exe out cc=()
   exe=/var/tmp/xavier-validate-cuda_sanity-$(sha_of "$DATA_DIR/cuda_sanity.cu" | cut -c1-12)
   if [[ ! -x $exe ]]; then
-    CUDA_ENV nvcc -arch=sm_72 -O2 -o "$exe.tmp" "$DATA_DIR/cuda_sanity.cu" -lcublas 2>&1 || { echo "BUILD FAILED"; return 125; }
+    # CUDA 12.2 refuses gcc > 12 (Arch ships gcc 16): the packaged gcc12 is the host compiler (as in phase_a_tests.sh and llama.cpp)
+    command -v g++-12 >/dev/null 2>&1 && cc=(-ccbin g++-12)
+    out=$(CUDA_ENV nvcc "${cc[@]}" -arch=sm_72 -O2 -o "$exe.tmp" "$DATA_DIR/cuda_sanity.cu" -lcublas 2>&1) ||
+      { echo "BUILD FAILED: $(printf '%s' "$out" | grep -m1 -E 'error' | cut -c1-220)"; return 125; }
     mv -f "$exe.tmp" "$exe"
   fi
   CUDA_ENV "$exe"

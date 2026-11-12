@@ -31,22 +31,31 @@ chk_PKG_02() {
   esac
 }
 
-chk_PKG_03() {
-  local l lock f d lockdirs miss='' extra='' vmis='' n
-  _pkg_list l || return 0
-  lockdirs=${XAVIER_LOCK_DIR:-"$XV_DIR/../lock $(bl packages.lock_dir_candidates)"}
-  lock=
-  for d in $lockdirs; do
-    for f in "$R$d"/*.lock "$R$d"/*.txt; do [[ -f $f ]] && lock=$f && break 2; done
+# _find_lock GLOB: first lock file named GLOB in $XAVIER_LOCK_DIR, else the copy shipped with the suite (run_on_board.sh puts it in $XV_DIR/lock),
+# else the repo checkout ($XV_DIR/../lock) or baseline packages.lock_dir_candidates
+_find_lock() {
+  local d f dirs=${XAVIER_LOCK_DIR:-"$XV_DIR/lock $XV_DIR/../lock $(bl packages.lock_dir_candidates)"}
+  for d in $dirs; do
+    for f in "$R$d"/$1; do [[ -f $f ]] && { printf '%s' "$f"; return 0; }; done
   done
-  [[ -n $lock ]] || { na "no lock file (looked in $lockdirs; xavier_os/lock/packages-base.lock is written by mkpkglock.py)"; return 0; }
+  return 1
+}
+
+# PKG-03: the reference rootfs lock (packages-base.lock: name TAB version ...) must be installed at those versions. Anything else installed
+# is fine once Omarchy is on top (OMA-15 locks that set); on a base-only system it is drift.
+chk_PKG_03() {
+  local l lock miss='' extra='' vmis='' n
+  _pkg_list l || return 0
+  lock=$(_find_lock 'packages*.lock') || { na "no packages*.lock file (xavier_os/lock/packages-base.lock is written by mkpkglock.py; run_on_board.sh ships it)"; return 0; }
   # lock rows: name TAB version ...; a header row "name version" and # comments are skipped
   miss=$(awk 'NR==FNR{ if ($1!="name" && $1 !~ /^#/ && NF>=2) want[$1]=$2; next } { have[$1]=$2 } END{ for (p in want) if (!(p in have)) printf "%s ", p }' "$lock" <(printf '%s\n' "$l"))
   vmis=$(awk 'NR==FNR{ if ($1!="name" && $1 !~ /^#/ && NF>=2) want[$1]=$2; next } { if (($1 in want) && want[$1]!=$2) printf "%s(%s!=%s) ", $1, $2, want[$1] }' "$lock" <(printf '%s\n' "$l"))
   extra=$(awk 'NR==FNR{ if ($1!="name" && $1 !~ /^#/ && NF>=2) want[$1]=1; next } { if (!($1 in want)) printf "%s ", $1 }' "$lock" <(printf '%s\n' "$l"))
   n=$(printf '%s\n' "$l" | grep -c . || true)
-  if [[ -z $miss && -z $vmis && -z $extra ]]; then ok "$n packages match ${lock##*/}"
-  else bad "differs from ${lock##*/}: missing [${miss}] version mismatch [${vmis}] not in lock [${extra:0:200}]"; fi
+  if [[ -n $miss || -n $vmis ]]; then bad "differs from ${lock##*/}: missing [${miss:0:300}] version mismatch [${vmis:0:300}]"
+  elif [[ -z $extra ]]; then ok "$n packages match ${lock##*/}"
+  elif have_path /etc/omarchy-edition; then ok "all ${lock##*/} packages installed at the locked versions ($n installed: Omarchy adds the rest, see OMA-15)"
+  else bad "packages not in ${lock##*/}: ${extra:0:300}"; fi
 }
 
 chk_PKG_04() {

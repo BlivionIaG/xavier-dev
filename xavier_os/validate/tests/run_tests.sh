@@ -43,7 +43,7 @@ assert() { # assert DESCRIPTION CONDITION-RC
 run_val() { # run_val PROFILE DIR [args...] ; output in $RUN_OUT, exit code in $RUN_RC (no subshell: the rc must survive)
   local p=$1 d=$2; shift 2
   XAVIER_VALIDATE_ROOT=$d XAVIER_VALIDATE_BASELINE_OVERRIDE=$d.override.json XAVIER_LOCK_DIR=/lock \
-    "$VAL/xavier-validate" --profile "$p" "$@" >"$OUT/run.out" 2>"$OUT/stderr.last"
+    "$VAL/xavier-validate" --profile "$p" --deep "$@" >"$OUT/run.out" 2>"$OUT/stderr.last"
   RUN_RC=$?
   RUN_OUT=$(<"$OUT/run.out")
 }
@@ -186,6 +186,8 @@ done
 printf '{\n  "identity.hostname": "other-host"\n}\n' >"$OUT/ov.json"
 bo=$(XAVIER_VALIDATE_ROOT=$g XAVIER_VALIDATE_BASELINE_OVERRIDE=$OUT/ov.json "$VAL/xavier-validate" --profile "$p" --only IDENT-01); echo "$bo" | grep -q '^FAIL'; assert "baseline override changes the expectation (IDENT-01 FAIL)" $?
 
+# OMA-03 (Hyprland --verify-config) is opt-in: without --deep it must SKIP, never run the binary
+od=$(XAVIER_VALIDATE_ROOT=$g XAVIER_VALIDATE_BASELINE_OVERRIDE=$g.override.json XAVIER_LOCK_DIR=/lock "$VAL/xavier-validate" --profile "$p" --only OMA-03); rc=0; [[ $(st_of "$od" OMA-03) == SKIP ]] || rc=1; assert "OMA-03 without --deep is SKIP: $(detail_of "$od" OMA-03)" $rc
 # GPU-06 (llama-bench) is opt-in: with --bench the fixture answers; a slow result must FAIL; without Omarchy every OMA check is SKIP
 gp=$OUT/golden-primary
 if [[ -d $gp ]]; then
@@ -196,7 +198,7 @@ if [[ -d $gp ]]; then
   run_val primary "$m" --only GPU-06 --bench /m.gguf; rc=0; [[ $(st_of "$RUN_OUT" GPU-06) == FAIL ]] || rc=1; assert "GPU-06 FAIL on a 34% slower pp512: $(detail_of "$RUN_OUT" GPU-06)" $rc
   run_val primary "$gp" --only GPU --no-gpu; rc=0; [[ $(grep -c '^SKIP *GPU-0[3-6]' <<<"$RUN_OUT") == 4 ]] || rc=1; assert "--no-gpu SKIPs GPU-03..06" $rc
   m=$OUT/mut-noomarchy; rm -rf "$m"; cp -a "$gp" "$m"; cp "$gp.override.json" "$m.override.json"; rm -f "$m/etc/omarchy-edition"
-  run_val primary "$m" --only OMA; rc=0; [[ $(grep -c '^SKIP *OMA-' <<<"$RUN_OUT") == 8 && $RUN_RC == 0 ]] || rc=1; assert "no Omarchy installed: all 8 OMA checks SKIP, exit 0 ($(grep -c '^SKIP' <<<"$RUN_OUT") skipped)" $rc
+  run_val primary "$m" --only OMA; rc=0; [[ $(grep -c '^SKIP *OMA-' <<<"$RUN_OUT") == 15 && $RUN_RC == 0 ]] || rc=1; assert "no Omarchy installed: all 15 OMA checks of primary SKIP, exit 0 ($(grep -c '^SKIP' <<<"$RUN_OUT") skipped)" $rc
 fi
 echo "== result: $n_ok assertions passed, $n_bad failed (artifacts: $OUT)"
 ((KEEP)) || { [[ $n_bad -ne 0 ]] || { rm -rf "$OUT"/golden-* "$OUT"/mut-* "$OUT"/val-copy; }; }

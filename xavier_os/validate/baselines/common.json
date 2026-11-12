@@ -6,7 +6,7 @@
   "identity.hostkey_fp": "<SSH_HOSTKEY_FP_2>",
   "identity.machine_id": "8663a81ec46f4bc1ab57796e06dbe9a3",
   "identity.clock_floor_epoch": 1767225600,
-  "identity.os_id": "archarm",
+  "identity.os_id": "archarm arch",
   "boot.default": "primary",
   "boot.labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2",
   "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3",
@@ -71,5 +71,7 @@
   "omarchy.edition": "desktop",
   "omarchy.packages": "omarchy-desktop omarchy-jetson-platform hyprland uwsm sddm quickshell wayvnc",
   "omarchy.units_enabled": "sddm.service sshd.service systemd-resolved.service systemd-timesyncd.service",
-  "omarchy.toggles": "no-animations window-opaque"
+  "omarchy.toggles": "hypr/no-animations.lua hypr/window-opaque.lua screensaver-off",
+  "omarchy.monitor_mode": "1920x1080@60",
+  "omarchy.min_quickshell": "0.3.2.r7"
 }

@@ -8,7 +8,7 @@
 #      mutate ID PROFILE DIR      breaks DIR for check ID; returns 3 when no mutation exists for that ID/profile combination
 # Owner: BaseValidation.
 
-# shellcheck disable=SC2034  # the profile variables (KREL, ROOTDEV, ...) and XV_* are globals shared between the g_* functions and lib.sh
+# shellcheck disable=SC2034,SC2016  # SC2034: profile variables (KREL, ROOTDEV, ...) are globals shared by the g_* functions; SC2016: fixture text holds literal $ signs
 FX_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 FX_VALIDATE=$(cd "$FX_HERE/.." && pwd)
 unset XAVIER_VALIDATE_ROOT XAVIER_VALIDATE_BASELINE_OVERRIDE
@@ -187,9 +187,13 @@ graphical.target reached after 11.4s in userspace."
 # ---- IDENT / NET -------------------------------------------------------------------------------------------------------------
 g_ident() {
   fx_w /etc/hostname xavier-board
-  fx_w /etc/os-release 'NAME="Arch Linux ARM"
+  if [[ $P == rescue ]]; then fx_w /etc/os-release 'NAME="Arch Linux ARM"
 ID=archarm
 ID_LIKE=arch'
+  else fx_w /etc/os-release 'NAME="Omarchy"
+ID=omarchy
+ID_LIKE=arch
+BUILD_ID="4.5.0"'; fi
   fx_w /etc/passwd "root:x:0:0::/root:/bin/bash
 user:x:1000:1000::/home/user:/bin/bash"
   fx_w /home/user/.ssh/authorized_keys "ssh-ed25519 AAAA test"
@@ -353,7 +357,7 @@ Nov 12 10:00:04 xavier-board kernel: faux_driver regulatory: Direct firmware loa
     for a in $u; do IFS=$' \t\n'; fx_cmd "systemctl is-active $a" active; IFS='|'; done
     IFS=$' \t\n'
   done
-  fx_cmd "coredumpctl list -b --no-pager" "No coredumps found." 1
+  fx_cmd "coredumpctl list --no-pager" "No coredumps found." 1
 }
 g_pkg() {
   local p inst=() list
@@ -417,16 +421,56 @@ passwordauthentication no"
   fx_wn /dev/nvmap ""; fx_chmod 660 /dev/nvmap
 }
 g_oma() {
-  local u
+  local u f
   fx_w /etc/omarchy-edition desktop
-  fx_cmd "omarchy-version" "4.5.0"
+  fx_cmd "omarchy-version" "0.1.0-3"
   for u in $(bl omarchy.units_enabled); do fx_cmd "systemctl is-enabled $u" enabled; done
   fx_w /usr/bin/omarchy-remote-vnc "#!/bin/sh"; chmod +x "$D/usr/bin/omarchy-remote-vnc"
   fx_w /usr/lib/systemd/user/omarchy-remote-vnc.service "[Unit]"
-  fx_cmd "_runas_user Hyprland --verify-config" "config ok"
+  fx_cmd "_runas_user env HYPRLAND_INSTANCE_SIGNATURE=xavier-validate Hyprland --verify-config" "DEBUG ]: [Config::initConfigManager] [cfg] Regular config at /home/user/.config/hypr/hyprland.lua
+ERR ]: [IPC::Socket2::CUnixImpl::CUnixImpl] [Socket2::UnixImpl] Couldn't bind the Hyprland Socket 2. (3) IPC will not work." 139
   fx_cmd "_runas_user systemctl --user --failed --no-legend --plain" ""
   mkdir -p "$D/run/user/1000"
-  fx_w /home/user/.local/state/omarchy/toggles/no-animations ""; fx_w /home/user/.local/state/omarchy/toggles/window-opaque ""
+  local t=/home/user/.local/state/omarchy/toggles
+  fx_w $t/hypr/no-animations.lua "hl.config({ animations = { enabled = false } })"; fx_w $t/hypr/window-opaque.lua "o.window({ tag = \"transparent-window\" }, { opacity = \"1 1\" })"
+  fx_w $t/screensaver-off ""
+  fx_w /home/user/.config/hypr/monitors.lua '-- hl.monitor({ output = "DP-2", mode = "preferred", position = "auto", scale = 1, transform = 1 })
+-- BEGIN xavier-omarchy monitor (install_omarchy_desktop.sh --monitor-mode; report 18)
+hl.monitor({ output = "", mode = "1920x1080@60", position = "auto", scale = 1 })
+-- END xavier-omarchy monitor'
+  fx_w /etc/xdg/uwsm/env.d/50-xavier-jetson 'case "$(uname -r)" in
+  *xavier*) export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast ;;
+esac'
+  fx_w /etc/sddm.conf.d/20-xavier-greeter.conf '[General]
+GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast'
+  fx_w /etc/sddm.conf.d/20-xavier-autologin.conf '[Autologin]
+User=user
+Session=omarchy'
+  fx_w /etc/systemd/system/sddm.service.d/10-xavier-mainline.conf '[Unit]
+ConditionKernelVersion=*xavier*'
+  fx_w /etc/systemd/system-preset/00-xavier-omarchy.preset "disable NetworkManager.service
+disable linux-modules-cleanup.service"
+  fx_w /usr/share/omarchy/default/hypr/jetson-session.lua 'if platform() == "aarch64-jetson" then
+  hl.on("hyprland.start", function()
+    hl.env("LIBGL_ALWAYS_SOFTWARE", "1")
+  end)
+end'
+  fx_cmd "/usr/share/omarchy/bin/omarchy-hw-platform" "aarch64-jetson"
+  fx_cmd "pacman -Qi quickshell" "Name            : quickshell
+Version         : 0.3.2.r7.g2b4501a-1
+Packager        : Omarchy <pkgs [at] omarchy.org>"
+  fx_cmd "systemctl is-enabled linux-modules-cleanup.service" masked 1
+  if _ml2; then fx_cmd "systemctl is-active sddm.service" active; fx_cmd "pgrep -x Hyprland" 1234
+  else fx_cmd "systemctl is-active sddm.service" inactive 3; fx_cmd "pgrep -x Hyprland" "" 1; fi
+  # the Omarchy lock: the whole installed set, then the sha256 of the config files the install placed
+  {
+    echo "# fixture omarchy lock"
+    awk '{printf "%s %s extra\n", $1, $2}' "$D/cmds/$(xkey pacman -Q).out"
+    echo "# sha256 of the config files the install scripts placed"
+    for f in /etc/pacman.conf /etc/sddm.conf.d/20-xavier-greeter.conf /etc/systemd/system-preset/00-xavier-omarchy.preset /etc/systemd/system/sddm.service.d/10-xavier-mainline.conf /etc/xdg/uwsm/env.d/50-xavier-jetson; do
+      printf '%s  %s\n' "$(sha_of "$D$f")" "$f"
+    done
+  } >"$D/lock/omarchy-desktop-pkglist.txt"
 }
 
 mk_golden() { # mk_golden PROFILE DIR
@@ -588,8 +632,8 @@ H: Handlers=kbd event0" ;;
     SVC-04) fx_cmd "journalctl -b -p err --no-pager -q" "Nov 12 10:00:00 xavier-board foo[1]: a brand new error nobody has seen" ;;
     SVC-05) fx_cmd "journalctl -b -p warning --no-pager -q" "Nov 12 10:00:00 xavier-board bar[1]: an unknown warning" ;;
     SVC-06) fx_cmd "systemctl is-active systemd-timesyncd.service" inactive 3 ;;
-    SVC-07) fx_cmd "coredumpctl list -b --no-pager" "TIME PID UID GID SIG COREFILE EXE
-Wed 2026-11-12 10:00:00 CET 1234 1000 1000 SIGSEGV present /usr/bin/foo" 0 ;;
+    SVC-07) fx_cmd "coredumpctl list --no-pager" "TIME                           PID  UID  GID SIG     COREFILE EXE             SIZE
+Wed 2026-11-12 10:00:00 CET   1234 1000 1000 SIGSEGV present  /usr/bin/foo    1.1M" 0 ;;
     PKG-01) fx_cmd "pacman -Qkk $(_pkg_inst)" "l4t-core: 1200 total files, 3 altered files
 warning: l4t-core: /usr/lib/aarch64-linux-gnu/tegra/libnvrm_gpu.so (Size mismatch)" ;;
     PKG-02) fx_cmd "pacman -Dk" "error: missing dependency" 1 ;;
@@ -615,14 +659,27 @@ passwordauthentication yes" ;;
     SEC-11) fx_w /etc/sudoers.d/10-user "user ALL=(ALL) NOPASSWD: ALL" ;;
     OMA-01) fx_w /etc/omarchy-edition server ;;
     OMA-02) fx_cmd "pacman -Q" "$(awk '$1=="hyprland"{print "hyprland 0.56.2-1"; next} {print}' "$D/cmds/$(xkey pacman -Q).out")" ;;
-    OMA-03) fx_cmd "_runas_user Hyprland --verify-config" "config error: line 3" 1 ;;
+    OMA-03) fx_cmd "_runas_user env HYPRLAND_INSTANCE_SIGNATURE=xavier-validate Hyprland --verify-config" "DEBUG ]: [Config::initConfigManager] [cfg] Regular config at /home/user/.config/hypr/hyprland.lua
+ERR ]: [Config::Lua::Bindings::Internal::reportError] Lua error (unknown): /usr/share/omarchy/default/hypr/startup-cursor.lua:79: hl.env: second argument (value) must be a string" 139 ;;
     OMA-04) fx_cmd "systemctl is-enabled sddm.service" disabled 1 ;;
     OMA-05) fx_rm /usr/bin/omarchy-remote-vnc ;;
     OMA-06) fx_cmd "_runas_user systemctl --user --failed --no-legend --plain" "wayvnc.service loaded failed failed wayvnc" ;;
-    OMA-07) fx_rm /home/user/.local/state/omarchy/toggles/window-opaque ;;
+    OMA-07) fx_rm /home/user/.local/state/omarchy/toggles/hypr/window-opaque.lua ;;
     OMA-08) fx_edit /etc/pacman.conf "[core]" "[omarchy]
 Server = x
 [core]" ;;
+    OMA-09) fx_w /home/user/.config/hypr/monitors.lua '-- hl.monitor({ output = "DP-2", mode = "preferred", position = "auto", scale = 1, transform = 1 })' ;;
+    OMA-10) fx_w /etc/xdg/uwsm/env.d/50-xavier-jetson 'export LIBGL_ALWAYS_SOFTWARE=1' ;;
+    OMA-11) fx_rm /etc/systemd/system/sddm.service.d/10-xavier-mainline.conf ;;
+    OMA-12) fx_rm /usr/share/omarchy/default/hypr/jetson-session.lua ;;
+    OMA-13) fx_cmd "pacman -Qi quickshell" "Name            : quickshell
+Version         : 0.3.2-1
+Packager        : Arch Linux ARM Build System <builder@archlinuxarm.org>" ;;
+    OMA-14) fx_cmd "systemctl is-enabled linux-modules-cleanup.service" enabled ;;
+    OMA-15) fx_w /etc/sddm.conf.d/20-xavier-greeter.conf '[General]
+GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+# drifted' ;;
+    OMA-16) _ml2 || return 3; fx_cmd "pgrep -x Hyprland" "" 1 ;;
     *) return 3 ;;
   esac
   return 0

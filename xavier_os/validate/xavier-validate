@@ -5,7 +5,7 @@
 #   "is this boot entry healthy?" the same way after every kernel, package or rootfs change, on the board or on a fixture tree.
 # Usage:
 #   xavier-validate [--profile primary|mainline-l1|mainline-l2|mainline-l3|rescue|auto] [--json FILE] [--only ID|GROUP[,..]]
-#                   [--skip ID[,..]] [--list [--md] [--profile P|all]] [--bench MODEL.gguf] [--no-gpu] [--strict] [--quiet]
+#                   [--skip ID[,..]] [--list [--md] [--profile P|all]] [--bench MODEL.gguf] [--no-gpu] [--deep] [--strict] [--quiet]
 #                   [--root DIR]    (DIR = fixture tree, same as XAVIER_VALIDATE_ROOT; commands are answered from DIR/cmds/)
 #   Run as root on the board (sudo): without root the checks that need it are SKIPped, never failed.
 # Exit codes: 0 no blocker failed (WARN/SKIP do not count; with --strict a WARN counts) | 1 at least one FAIL | 2 usage or internal
@@ -31,6 +31,7 @@ while (($#)); do
     --md) MD=1 ;;
     --bench) XV_BENCH_MODEL=${2:?--bench needs a model file}; shift ;;
     --no-gpu) XV_GPU=0 ;;
+    --deep) XV_DEEP=1 ;;
     --strict) STRICT=1 ;;
     --quiet) QUIET=1 ;;
     --root) export XAVIER_VALIDATE_ROOT=${2:?--root needs a directory}; shift ;;
@@ -39,7 +40,7 @@ while (($#)); do
   esac
   shift
 done
-export XV_GPU XV_BENCH_MODEL XV_DIR
+export XV_GPU XV_DEEP XV_BENCH_MODEL XV_DIR
 
 CATALOGUE=${XAVIER_VALIDATE_CATALOGUE:-$XV_DIR/catalogue.tsv}
 [[ -r $CATALOGUE ]] || die "no catalogue at $CATALOGUE"

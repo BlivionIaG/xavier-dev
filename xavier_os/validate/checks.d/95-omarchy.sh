@@ -37,16 +37,25 @@ chk_OMA_02() {
   [[ $(printf '%s\n%s\n' "$min" "$v" | sort -V | head -n1) == "$min" ]] && ok "hyprland $v >= $min" || bad "hyprland $v < $min (0.56.x does not classify the tegra DRM driver as software rendering)"
 }
 
+# OMA-03 runs `Hyprland --verify-config`. On Hyprland 0.57.2 aarch64 that binary loads the config and then SIGSEGVs (rc 139) while binding its IPC socket,
+# and every run leaves systemd-coredump lines in the journal (which SVC-04/05 would then report). So it is opt-in: `xavier-validate --deep`.
+# HYPRLAND_INSTANCE_SIGNATURE is set because Omarchy's startup-cursor.lua passes it to hl.env and errors out ("second argument must be a string") without it.
 chk_OMA_03() {
-  local o
+  local o rc
   _oma_installed || return 0
+  ((${XV_DEEP:-0})) || { na "opt-in (--deep): Hyprland --verify-config segfaults after loading the config on 0.57.2 aarch64 and leaves coredump lines in the journal"; return 0; }
   need_root || return 0
-  XV_TIMEOUT=60 xrun o _runas_user Hyprland --verify-config
-  case $? in
-    0) ok "Hyprland --verify-config ok" ;;
-    127) na "Hyprland not installed" ;;
-    *) bad "Hyprland --verify-config failed: $(printf '%s' "$o" | tail -3 | tr '\n' ' ')" ;;
-  esac
+  XV_TIMEOUT=60 xrun o _runas_user env HYPRLAND_INSTANCE_SIGNATURE=xavier-validate Hyprland --verify-config
+  rc=$?
+  if ((rc == 127)); then na "Hyprland not installed"; return 0; fi
+  if printf '%s\n' "$o" | grep -qE 'Lua error|[Cc]onfig error|ERR \]: \[Config'; then
+    bad "Hyprland --verify-config reports: $(printf '%s\n' "$o" | grep -E 'Lua error|[Cc]onfig error|ERR \]: \[Config' | head -2 | tr '\n' ' ')"
+  elif [[ $o == *"Regular config at"* ]]; then
+    ok "Hyprland loaded its config without Lua errors (rc $rc)"
+    ((rc == 0)) || info "Hyprland --verify-config exit status $rc after the config loaded (0.57.2 aarch64 crashes in IPC setup, rc 139 = SIGSEGV)"
+  else
+    bad "Hyprland --verify-config did not report loading a config (rc $rc): $(printf '%s' "$o" | tail -3 | tr '\n' ' ')"
+  fi
 }
 
 chk_OMA_04() {
@@ -106,4 +115,136 @@ chk_OMA_08() {
   [[ ${order%% *} == core || ${order%% *} == alarm ]] || bad "first repository is '${order%% *}', expected an Arch Linux ARM one (patch 0009)"
   ((pos_o == 0 || pos_o > pos_arm)) || bad "[omarchy] comes before an Arch Linux ARM repository (patch 0009: Omarchy last)"
   settle "repository order: $order"
+}
+
+# OMA-09: the install script's managed 1080p block in ~/.config/hypr/monitors.lua (4K on the CPU renderer pegs every core, report 18)
+chk_OMA_09() {
+  local f want
+  _oma_installed || return 0
+  f=/home/$(bl identity.user)/.config/hypr/monitors.lua
+  have_path "$f" || { bad "$f missing"; return 0; }
+  want=$(blr omarchy.monitor_mode) || return 0
+  if awk -v m="mode = \"$want\"" '/^-- BEGIN xavier-omarchy monitor/{b=1} b && /hl\.monitor\(/ && index($0, m) {k=1} /^-- END xavier-omarchy monitor/{ if (b && k) f=1; b=0 } END{exit !f}' "$R$f"; then
+    ok "monitors.lua has the managed xavier-omarchy block with mode $want"
+  else
+    bad "no managed '-- BEGIN xavier-omarchy monitor' block with mode $want in $f (4K@60 on llvmpipe uses ~96% of all cores; --monitor-mode preferred removes the block on purpose)"
+  fi
+}
+
+# OMA-10: Mesa must not pick the 'tegra' gallium driver (it has no GPU): kms_swrast for the session (uwsm env.d) and the SDDM greeter, on *xavier* kernels only
+chk_OMA_10() {
+  local f=/etc/xdg/uwsm/env.d/50-xavier-jetson g=/etc/sddm.conf.d/20-xavier-greeter.conf hits
+  _oma_installed || return 0
+  if have_path "$f" && grep -q 'MESA_LOADER_DRIVER_OVERRIDE=kms_swrast' "$R$f" && grep -q '\*xavier\*)' "$R$f"; then
+    ok "$f exports MESA_LOADER_DRIVER_OVERRIDE=kms_swrast on *xavier* kernels"
+  else
+    bad "$f missing or without MESA_LOADER_DRIVER_OVERRIDE=kms_swrast under a *xavier* case (Hyprland aborts with 'DRI2: failed to create screen')"
+  fi
+  if have_path "$g" && grep -q '^GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast' "$R$g"; then ok "$g sets the greeter's Mesa override"
+  else bad "$g missing or without GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast"; fi
+  # LIBGL_ALWAYS_SOFTWARE must NOT be a session-wide variable: Hyprland itself then finds no EGL device with a DRM node (patch 0011 adds it for its children only)
+  hits=$(grep -rlE '^[[:space:]]*(export[[:space:]]+)?LIBGL_ALWAYS_SOFTWARE=' "$R/etc/xdg/uwsm" "$R/etc/environment" "$R/etc/profile.d" "$R/etc/sddm.conf.d" "$R/home/$(bl identity.user)/.config/uwsm" 2>/dev/null | tr '\n' ' ')
+  [[ -z $hits ]] && ok "LIBGL_ALWAYS_SOFTWARE is not exported session-wide" || bad "LIBGL_ALWAYS_SOFTWARE exported in ${hits}(breaks Hyprland's own renderer, report 18 finding 5)"
+}
+
+# OMA-11: the display manager runs only on the mainline kernel (ConditionKernelVersion=*xavier*): inactive on stock by design, active on L2/L3 with autologin
+chk_OMA_11() {
+  local d=/etc/systemd/system/sddm.service.d/10-xavier-mainline.conf a=/etc/sddm.conf.d/20-xavier-autologin.conf o rc u
+  _oma_installed || return 0
+  u=$(bl identity.user)
+  if have_path "$d" && grep -q '^ConditionKernelVersion=\*xavier\*' "$R$d"; then ok "sddm.service has ConditionKernelVersion=*xavier* ($d)"
+  else bad "$d missing or without ConditionKernelVersion=*xavier* (SDDM would start on the stock kernel, which has no tegra-drm)"; fi
+  if have_path "$a" && grep -q "^User=$u" "$R$a" && grep -q '^Session=omarchy' "$R$a"; then ok "autologin $u into the omarchy session ($a)"
+  else bad "$a missing or not User=$u Session=omarchy (L2 autostart, report 18)"; fi
+  XV_ERR=0 xrun o systemctl is-active sddm.service
+  rc=$?
+  ((rc == 127)) && { na "systemctl not available"; return 0; }
+  case $PROFILE in
+    primary | rescue) [[ $o == inactive ]] && ok "sddm inactive on the stock kernel (headless server, by design)" || bad "sddm is '$o' on the stock kernel: the display manager must stay off here" ;;
+    mainline-l2 | mainline-l3) [[ $o == active ]] && ok "sddm active (autologin session)" || bad "sddm is '$o' on the mainline display entry" ;;
+    *) info "sddm is '$o' on $PROFILE (not judged: L1 blacklists tegra_drm, there is no display)" ;;
+  esac
+}
+
+# OMA-12: patch 0011 - LIBGL_ALWAYS_SOFTWARE=1 is added for what Hyprland starts (hyprland.start), only on aarch64-jetson
+chk_OMA_12() {
+  local f=/usr/share/omarchy/default/hypr/jetson-session.lua o
+  _oma_installed || return 0
+  if have_path "$f" && grep -q 'hl.on("hyprland.start"' "$R$f" && grep -q 'hl.env("LIBGL_ALWAYS_SOFTWARE", "1")' "$R$f" && grep -q '"aarch64-jetson"' "$R$f"; then
+    ok "$f sets LIBGL_ALWAYS_SOFTWARE=1 for Hyprland's children on aarch64-jetson (patch 0011)"
+  else
+    bad "$f missing or without the hyprland.start LIBGL_ALWAYS_SOFTWARE handler (omarchy-desktop older than 0.1.0-3: Quickshell crash-loops, report 18 finding 5)"
+  fi
+  XV_ERR=0 xrun o /usr/share/omarchy/bin/omarchy-hw-platform
+  case $? in
+    127) na "omarchy-hw-platform not available" ;;
+    *) [[ $o == aarch64-jetson ]] && ok "omarchy-hw-platform: aarch64-jetson" || bad "omarchy-hw-platform says '$o', expected aarch64-jetson (the Jetson defaults are not selected)" ;;
+  esac
+}
+
+# OMA-13: quickshell must come from the omarchy repo (Arch Linux ARM's 0.3.2-1 cannot satisfy omarchy-desktop's quickshell>=0.3.2.r7)
+chk_OMA_13() {
+  local o v min pk
+  _oma_installed || return 0
+  min=$(blr omarchy.min_quickshell) || return 0
+  XV_ERR=0 xrun o pacman -Qi quickshell
+  case $? in
+    127) na "pacman not available"; return 0 ;;
+    0) ;;
+    *) bad "quickshell is not installed"; return 0 ;;
+  esac
+  v=$(printf '%s\n' "$o" | awk -F': *' '$1 ~ /^Version/{print $2; exit}'); v=${v%%-*}
+  pk=$(printf '%s\n' "$o" | awk -F': *' '$1 ~ /^Packager/{print $2; exit}')
+  [[ $(printf '%s\n%s\n' "$min" "$v" | sort -V | head -n1) == "$min" ]] && ok "quickshell $v >= $min" || bad "quickshell $v < $min (the ALARM 0.3.2-1 build: pin omarchy/quickshell)"
+  [[ $pk == *[Oo]marchy* ]] && ok "quickshell packager '$pk'" || bad "quickshell packager '$pk' is not Omarchy's (wrong repository won the transaction)"
+}
+
+# OMA-14: linux-modules-cleanup.service deletes /usr/lib/modules/<kernel> trees the running kernel does not own, i.e. the OTHER kernel's modules
+chk_OMA_14() {
+  local o p=/etc/systemd/system-preset/00-xavier-omarchy.preset
+  _oma_installed || return 0
+  XV_ERR=0 xrun o systemctl is-enabled linux-modules-cleanup.service
+  case $? in
+    127) na "systemctl not available" ;;
+    *) case $o in
+      masked*) ok "linux-modules-cleanup.service masked" ;;
+      *"not-found"* | "") ok "linux-modules-cleanup.service is not installed (nothing to delete the other kernel's modules)" ;;
+      *) bad "linux-modules-cleanup.service is '$o': it will delete the other boot entries' /usr/lib/modules tree (mask it: report 18 finding 7)" ;;
+    esac ;;
+  esac
+  have_path "$p" && grep -q '^disable linux-modules-cleanup.service' "$R$p" && ok "preset keeps it off ($p)" || bad "$p missing or without 'disable linux-modules-cleanup.service' (a preset-all would enable it)"
+}
+
+# OMA-15: the Omarchy install is locked in xavier_os/lock/omarchy-desktop-pkglist.txt (name version repo, then sha256 of the files the install placed)
+chk_OMA_15() {
+  local l lock miss vmis extra n sums='' h p f
+  _oma_installed || return 0
+  _pkg_list l || return 0
+  lock=$(_find_lock 'omarchy-desktop-pkglist.txt') || { na "omarchy-desktop-pkglist.txt not found (xavier_os/lock; run_on_board.sh ships it)"; return 0; }
+  miss=$(awk 'NR==FNR{ if (NF==3 && $1 !~ /^#/) want[$1]=$2; next } { have[$1]=$2 } END{ for (p in want) if (!(p in have)) printf "%s ", p }' "$lock" <(printf '%s\n' "$l"))
+  vmis=$(awk 'NR==FNR{ if (NF==3 && $1 !~ /^#/) want[$1]=$2; next } { if (($1 in want) && want[$1]!=$2) printf "%s(%s!=%s) ", $1, $2, want[$1] }' "$lock" <(printf '%s\n' "$l"))
+  extra=$(awk 'NR==FNR{ if (NF==3 && $1 !~ /^#/) want[$1]=1; next } { if (!($1 in want)) printf "%s ", $1 }' "$lock" <(printf '%s\n' "$l"))
+  n=$(printf '%s\n' "$l" | grep -c . || true)
+  if [[ -z $miss && -z $vmis && -z $extra ]]; then ok "$n installed packages equal ${lock##*/}"
+  else bad "installed set differs from ${lock##*/}: missing [${miss:0:200}] version [${vmis:0:300}] not in lock [${extra:0:200}]"; fi
+  # config files the install scripts placed: digest must be the locked one (a drifting /etc/pacman.conf or sddm drop-in is a finding)
+  while read -r h p; do
+    [[ $h =~ ^[0-9a-f]{64}$ && $p == /* ]] || continue
+    f=$R$p
+    [[ -f $f ]] || { sums+="$p(missing) "; continue; }
+    [[ $(sha_of "$f") == "$h" ]] || sums+="$p "
+  done <"$lock"
+  [[ -z $sums ]] && ok "install-placed config files match their locked sha256" || bad "config files changed since the lock: $sums"
+}
+
+# OMA-16: on the mainline display entries the Omarchy session is actually up (autologin finished)
+chk_OMA_16() {
+  local o
+  _oma_installed || return 0
+  XV_ERR=0 xrun o pgrep -x Hyprland
+  case $? in
+    127) na "pgrep not available" ;;
+    0) ok "Hyprland is running (pid $(printf '%s' "$o" | head -n1))" ;;
+    *) bad "no Hyprland process (SDDM autologin has not produced a session yet; allow ~1 min after the kernel starts, or the session crashed: journalctl -b -u sddm)" ;;
+  esac
 }

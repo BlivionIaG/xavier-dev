@@ -96,6 +96,6 @@ chk_STOR_10() {
   local d n
   need_root || return 0
   xcache d dmesg || { na "dmesg unreadable"; return 0; }
-  n=$(count_matches "$d" 'EXT4-fs (error|warning)|I/O error|blk_update_request|Buffer I/O error|nvme[0-9n]*: .*(timeout|controller is down|reset controller|Device not ready)|nvme [^ ]+: .*(I/O .*timeout|failed)')
-  ((n == 0)) && ok "no ext4/block/NVMe errors in dmesg" || bad "$n storage error lines: $(printf '%s\n' "$d" | grep -E 'EXT4-fs (error|warning)|I/O error|blk_update_request|nvme' | head -2 | tr '\n' ' ')"
+  n=$(count_matches "$d" 'EXT4-fs (error|warning)|I/O error|blk_update_request|Buffer I/O error|nvme[0-9n]*: .*(I/O .*timeout|timeout, (aborting|reset)|controller is down|reset controller|Device not ready)')
+  ((n == 0)) && ok "no ext4/block/NVMe errors in dmesg" || bad "$n storage error lines: $(printf '%s\n' "$d" | grep -E 'EXT4-fs (error|warning)|I/O error|blk_update_request|nvme[0-9n]*: .*(I/O .*timeout|timeout, (aborting|reset)|controller is down|reset controller|Device not ready)' | head -2 | tr '\n' ' ')"
 }

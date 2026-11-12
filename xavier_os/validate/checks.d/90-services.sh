@@ -80,12 +80,23 @@ chk_SVC_06() {
 }
 
 chk_SVC_07() {
-  local o
-  XV_ERR=0 xrun o coredumpctl list -b --no-pager
-  case $? in
-    127) na "coredumpctl not installed" ;;
-    1) ok "no core dumps this boot" ;;
-    0) [[ $o == *"No coredumps found"* ]] && ok "no core dumps this boot" || bad "core dumps this boot: $(printf '%s\n' "$o" | tail -2 | tr '\n' ' ')" ;;
-    *) bad "coredumpctl failed: $o" ;;
+  local o rc up now bstr n
+  XV_ERR=0 xrun o coredumpctl list --no-pager
+  rc=$?
+  case $rc in
+    127) na "coredumpctl not installed"; return 0 ;;
+    1) ok "no core dumps (coredumpctl: none found)"; return 0 ;;
+    0) ;;
+    *) bad "coredumpctl failed (rc $rc): $o"; return 0 ;;
   esac
+  # coredumpctl has no -b here: the list is all-time, rows start with "Day YYYY-MM-DD HH:MM:SS TZ"; keep the rows of this boot (all rows in a fixture)
+  o=$(printf '%s\n' "$o" | awk '$2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/')
+  up=$(rv /proc/uptime) || up=
+  if ((!FIXTURE)) && [[ -n $up ]]; then
+    now=$(date +%s)
+    bstr=$(date -d "@$((now - ${up%%.*}))" '+%F %T' 2>/dev/null) || bstr=
+    [[ -z $bstr ]] || o=$(printf '%s\n' "$o" | awk -v b="$bstr" '($2 " " $3) >= b')
+  fi
+  n=$(printf '%s\n' "$o" | grep -c . || true)
+  ((n == 0)) && ok "no core dumps this boot" || bad "$n core dump(s) this boot: $(printf '%s\n' "$o" | tail -2 | awk '{print $2, $3, $(NF-1), $NF}' | tr '\n' ';')"
 }

@@ -54,12 +54,24 @@ if ((DRY)); then
   exit 0
 fi
 
-SSH=(ssh -o "BatchMode=yes" -o "ConnectTimeout=10" "$HOST")
+# extra ssh options (e.g. a private known_hosts after a re-flash): XV_SSH_OPTS="-o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new"
+SSHO=()
+# shellcheck disable=SC2206
+[[ -z ${XV_SSH_OPTS:-} ]] || SSHO=($XV_SSH_OPTS)
+SSH=(ssh -o "BatchMode=yes" -o "ConnectTimeout=10" "${SSHO[@]+"${SSHO[@]}"}" "$HOST")
 "${SSH[@]}" true 2>/dev/null || die "cannot ssh to $HOST non-interactively (BatchMode)"
 "${SSH[@]}" "sudo -n true" 2>/dev/null || die "sudo -n is not available for the login user on $HOST"
 trap '((KEEP)) || "${SSH[@]}" "rm -rf $RDIR" >/dev/null 2>&1 || true' EXIT
 "${SSH[@]}" "mkdir -p $RDIR" || die "mkdir on the board failed"
 COPYFILE_DISABLE=1 tar -C "$HERE" --exclude './tests' -cf - . | "${SSH[@]}" "tar -C $RDIR -xf -" || die "copy to the board failed"
+# the package locks (PKG-03, OMA-15) live in xavier_os/lock/, outside the suite directory: ship the *.lock and *.txt files next to it
+LOCKFILES='' lf=''
+for lf in "$REPO"/xavier_os/lock/*.lock "$REPO"/xavier_os/lock/*.txt; do [[ -f $lf ]] && LOCKFILES+="./${lf##*/} "; done
+if [[ -n $LOCKFILES ]]; then
+  "${SSH[@]}" "mkdir -p $RDIR/lock" || die "mkdir lock on the board failed"
+  # shellcheck disable=SC2086
+  (cd "$REPO/xavier_os/lock" && COPYFILE_DISABLE=1 tar -cf - $LOCKFILES) | "${SSH[@]}" "tar -C $RDIR/lock -xf -" || die "copy of the lock files failed"
+fi
 "${SSH[@]}" "chmod +x $RDIR/xavier-validate" || die "chmod failed"
 "${SSH[@]}" "$RCMD" || true
 rrc=$("${SSH[@]}" "cat $RDIR/rc" 2>/dev/null || echo 2)

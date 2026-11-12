@@ -14,7 +14,8 @@ xavier_os/validate/run_on_board.sh --profile primary       # from the workstatio
 ```
 
 Flags: `--profile primary|mainline-l1|mainline-l2|mainline-l3|rescue|auto`, `--json FILE`, `--only ID[,ID|GROUP]`, `--skip ID|GROUP`, `--list [--md]`,
-`--bench MODEL.gguf` (adds GPU-06 llama-bench; binary from `$LLAMA_BENCH`), `--no-gpu`, `--strict` (WARN also exits 1), `--quiet` (only non-PASS lines),
+`--bench MODEL.gguf` (adds GPU-06 llama-bench; binary from `$LLAMA_BENCH`), `--no-gpu`, `--deep` (opt-in checks that crash a daemon and so pollute the journal:
+OMA-03 `Hyprland --verify-config`, which SIGSEGVs after loading the config on 0.57.2 aarch64), `--strict` (WARN also exits 1), `--quiet` (only non-PASS lines),
 `--root DIR` (= `XAVIER_VALIDATE_ROOT`, fixture tree).
 Exit codes: `0` no FAIL, `1` at least one FAIL (or a WARN with `--strict`), `2` a check crashed or bad usage. Statuses: PASS, FAIL (blocker deviation),
 WARN (known/accepted or non-blocking deviation), SKIP (not applicable, tool missing, needs root), ERROR (the check itself broke).

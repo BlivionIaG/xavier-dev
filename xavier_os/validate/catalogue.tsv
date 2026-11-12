@@ -41,7 +41,7 @@ KERN-11	KERN	ml	warn	file	kernel lockdown state is recorded	/sys/kernel/security
 KERN-12	KERN	all	warn	cmd	boot time is sane	systemd-analyze	boot finished and kernel+userspace <= baseline boot.startup_max_s (90 s; measured 20-40 s)
 KERN-13	KERN	all	blocker	cmd	it is the AGX Xavier devkit on aarch64	/proc/device-tree/model, /proc/device-tree/compatible, uname -m	model == baseline dt.model, compatible has nvidia,tegra194, aarch64
 IDENT-01	IDENT	all	blocker	file	hostname	/etc/hostname, /proc/sys/kernel/hostname	== xavier-board
-IDENT-02	IDENT	all	blocker	file	it is Arch Linux ARM	/etc/os-release	ID=archarm (ID_LIKE=arch)
+IDENT-02	IDENT	all	blocker	file	it is an Arch Linux ARM system	/etc/os-release, /etc/debian_version	ID is archarm or arch, or ID_LIKE contains arch (Omarchy rewrites it to ID=omarchy ID_LIKE=arch); no /etc/debian_version
 IDENT-03	IDENT	all	blocker	file	login user and sudo	/etc/passwd, /home/user/.ssh/authorized_keys, /etc/sudoers.d	user uid 1000, authorized_keys non-empty, a sudoers.d file names user
 IDENT-04	IDENT	all	blocker	cmd	ssh host key is the original one	ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub	fingerprint <SSH_HOSTKEY_FP_2>
 IDENT-05	IDENT	all	blocker	file	machine-id is initialised and stable	/etc/machine-id	32 hex characters, == baseline identity.machine_id (a change is a WARN)
@@ -108,10 +108,10 @@ SVC-03	SVC	all	blocker	cmd	kernel error budget	dmesg -l err,crit,alert,emerg + a
 SVC-04	SVC	all	blocker	cmd	journal error budget	journalctl -b -p err + allowlists/journal.allow	no error line outside the allowlist
 SVC-05	SVC	all	warn	cmd	journal warning budget	journalctl -b -p warning + allowlists/journal.allow	no warning outside the allowlist (CQE recovery x1, zram zstd, regulatory.db, ...)
 SVC-06	SVC	all	blocker	cmd	required base units are active	systemctl is-active over baseline services.active	sshd, resolved, timesyncd, nv-update-verifier, serial-getty@ttyTCU0 and a network manager (alternatives with |)
-SVC-07	SVC	all	warn	cmd	no core dumps this boot	coredumpctl list -b	none
+SVC-07	SVC	all	warn	cmd	no core dumps this boot	coredumpctl list --no-pager (rows newer than the boot time)	none
 PKG-01	PKG	all	blocker	cmd	our packages verify clean	pacman -Qkk <installed packages of baseline packages.ours>	no altered or missing files outside /etc backup files
 PKG-02	PKG	all	blocker	cmd	pacman database is consistent	pacman -Dk	exit 0
-PKG-03	PKG	all	warn	file	installed list matches the lock file	pacman -Q vs xavier_os/lock/*.lock|*.txt (name version[TAB...])	same names and versions (SKIP when no lock file is found)
+PKG-03	PKG	all	warn	file	reference rootfs lock is installed	pacman -Q vs xavier_os/lock/*.lock (name TAB version ...)	every locked package is installed at the locked version; extra packages are drift on a base-only system and expected once Omarchy is installed (OMA-15 locks that set); SKIP without a lock file
 PKG-04	PKG	all	blocker	cmd	repository signing is configured and the keyring is populated	/etc/pacman.conf, pacman-key --list-keys	every non-local repo has SigLevel Required (or the default); only the local xavier-os repo may be Optional TrustAll; keyring has keys
 PKG-05	PKG	all	warn	file	no unexpected held or ignored packages	/etc/pacman.conf HoldPkg IgnorePkg IgnoreGroup	every entry is in baseline packages.ignore_expected
 PKG-06	PKG	all	warn	cmd	pending update count	pacman -Qu	count <= baseline packages.updates_max (count noted; partial upgrades are forbidden: update fully or not at all)
@@ -130,9 +130,17 @@ SEC-10	SEC	all	warn	file	other hardening sysctls	/proc/sys/{kernel/yama/ptrace_s
 SEC-11	SEC	all	warn	file	passwordless sudo is a recorded accepted risk	/etc/sudoers.d	NOPASSWD for user is reported as WARN (user grant 2026-08-05)
 OMA-01	OMA	all	blocker	cmd	Omarchy is installed with the expected edition	omarchy-version, /etc/omarchy-edition, pacman -Q omarchy-desktop	omarchy-version prints a version, edition desktop, package installed (SKIP when Omarchy is not installed)
 OMA-02	OMA	all	blocker	cmd	Hyprland >= 0.57.0	pacman -Q hyprland	version >= 0.57.0 (software rendering detection for tegra, hyprwm/Hyprland#16343)
-OMA-03	OMA	all	blocker	cmd	Hyprland configuration verifies	runuser -u user -- Hyprland --verify-config	exit 0 / config ok
+OMA-03	OMA	all	blocker	cmd	Hyprland configuration loads without Lua errors (opt-in, --deep)	runuser -u user -- env HYPRLAND_INSTANCE_SIGNATURE=x Hyprland --verify-config	opt-in because Hyprland 0.57.2/aarch64 SIGSEGVs after the load and leaves coredump journal lines; "Regular config at" printed and no Lua/config error line (SKIP without --deep)
 OMA-04	OMA	all	blocker	cmd	required packages and units	pacman -Q, systemctl is-enabled over baseline omarchy.packages / omarchy.units_enabled	every package installed, every unit enabled
 OMA-05	OMA	all	warn	file	remote-desktop path present	/usr/bin/omarchy-remote-vnc, /usr/lib/systemd/user/omarchy-remote-vnc.service, wayvnc	script executable, user unit present, wayvnc installed
 OMA-06	OMA	all	blocker	cmd	no failed user units	systemctl --user --failed (as user)	empty (SKIP when user has no running user manager)
-OMA-07	OMA	all	warn	file	Jetson software-rendering defaults applied	~user/.local/state/omarchy/toggles	no-animations and window-opaque toggles exist (patch 0007)
+OMA-07	OMA	all	warn	file	Jetson software-rendering defaults applied	~user/.local/state/omarchy/toggles/{hypr/no-animations.lua,hypr/window-opaque.lua,screensaver-off}	the three toggle files exist (patch 0007)
 OMA-08	OMA	all	warn	file	pacman repository order	/etc/pacman.conf	Arch Linux ARM repos first, xavier-os present, omarchy last (patch 0009)
+OMA-09	OMA	all	warn	file	managed 1080p monitor block	~user/.config/hypr/monitors.lua	a "-- BEGIN xavier-omarchy monitor" block with hl.monitor mode 1920x1080@60 (omarchy.monitor_mode); --monitor-mode preferred removes it on purpose (WARN)
+OMA-10	OMA	all	blocker	file	Mesa uses kms_swrast, LIBGL_ALWAYS_SOFTWARE is not session-wide	/etc/xdg/uwsm/env.d/50-xavier-jetson, /etc/sddm.conf.d/20-xavier-greeter.conf, uwsm/profile env files	MESA_LOADER_DRIVER_OVERRIDE=kms_swrast under a *xavier* case and in GreeterEnvironment; LIBGL_ALWAYS_SOFTWARE not exported in /etc/xdg/uwsm, /etc/environment, /etc/profile.d, sddm.conf.d, ~/.config/uwsm
+OMA-11	OMA	all	blocker	cmd	SDDM runs only on the mainline kernel, with autologin	/etc/systemd/system/sddm.service.d/10-xavier-mainline.conf, /etc/sddm.conf.d/20-xavier-autologin.conf, systemctl is-active sddm	ConditionKernelVersion=*xavier*, User=user Session=omarchy; sddm inactive on primary/rescue (by design), active on mainline-l2/l3, not judged on L1
+OMA-12	OMA	all	blocker	file	patch 0011: children of Hyprland get LIBGL_ALWAYS_SOFTWARE=1	/usr/share/omarchy/default/hypr/jetson-session.lua, /usr/share/omarchy/bin/omarchy-hw-platform	hl.on("hyprland.start") sets hl.env LIBGL_ALWAYS_SOFTWARE 1 on aarch64-jetson and omarchy-hw-platform prints aarch64-jetson
+OMA-13	OMA	all	blocker	cmd	quickshell comes from the omarchy repo	pacman -Qi quickshell	version >= omarchy.min_quickshell (0.3.2.r7) and Packager Omarchy (ALARM's 0.3.2-1 cannot satisfy omarchy-desktop)
+OMA-14	OMA	all	blocker	cmd	linux-modules-cleanup.service is masked	systemctl is-enabled linux-modules-cleanup.service, /etc/systemd/system-preset/00-xavier-omarchy.preset	masked (or not installed) and the preset says disable; the unit deletes the other kernel's /usr/lib/modules tree
+OMA-15	OMA	all	warn	file	installed set equals the Omarchy lock	pacman -Q vs xavier_os/lock/omarchy-desktop-pkglist.txt, sha256 of the files listed there	same names and versions (no missing, no extra, no version drift) and the locked config files have the locked sha256; SKIP without the lock file
+OMA-16	OMA	ml2	warn	cmd	Omarchy session is running	pgrep -x Hyprland	a Hyprland process exists (autologin finished; ~1 min after kernel start)

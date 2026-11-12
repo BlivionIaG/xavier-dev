@@ -12,10 +12,14 @@ chk_IDENT_01() {
 }
 
 chk_IDENT_02() {
-  local id
+  local id like ids
+  ids=$(blr identity.os_id) || return 0
   id=$(awk -F= '$1=="ID"{gsub(/"/,"",$2); print $2}' "$R/etc/os-release" 2>/dev/null)
-  eq "os-release ID" "$id" "$(blr identity.os_id)"
-  [[ -e $R/etc/debian_version ]] && bad "/etc/debian_version exists"
+  like=$(awk -F= '$1=="ID_LIKE"{gsub(/"/,"",$2); print $2}' "$R/etc/os-release" 2>/dev/null)
+  if word_in "$id" "$ids"; then ok "os-release ID=$id"
+  elif word_in arch "$like"; then ok "os-release ID=$id ID_LIKE=$like (an Arch derivative: Omarchy rewrites os-release, report 18 finding 10)"
+  else bad "os-release ID='$id' ID_LIKE='$like': not Arch (expected ID in [$ids] or ID_LIKE containing arch)"; fi
+  if [[ -e $R/etc/debian_version ]]; then bad "/etc/debian_version exists"; fi
 }
 
 chk_IDENT_03() {
