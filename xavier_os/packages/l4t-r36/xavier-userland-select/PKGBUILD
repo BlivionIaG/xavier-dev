@@ -1,0 +1,36 @@
+# Maintainer: xavier_os <local>
+#
+# Per-boot choice between the two L4T userlands that share this rootfs: R35.6.5 (`l4t-*`, /usr/lib/aarch64-linux-gnu/tegra; the stock
+# 5.10.216-tegra `primary` entry) and R36.5.2 (`l4t-r36-*`, .../nvidia; the mainline *-gpu kernel with out-of-tree nvgpu, E3).
+# Contains no NVIDIA binary. Nothing changes on a boot of a kernel that does not match R36_KERNEL_GLOB (default '*-gpu'): the primary entry
+# keeps its R35 userland, ld.so cache, profile and CUDA environment exactly as without this package. See ../README.md and report 21.
+pkgname=xavier-userland-select
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Selects the R35 or R36 L4T userland (ld.so.conf.d symlink by uname -r) at boot; xavier-cuda-env'
+arch=(aarch64)
+url='https://github.com/user/xavier'
+license=(Apache-2.0)
+depends=(glibc sh)
+backup=(etc/xavier/userland.conf)
+install=$pkgname.install
+source=(xavier-userland-select xavier-userland-select.service r36.conf userland.conf xavier-userland.sh xavier-cuda-env
+        xavier-userland-select.install)
+sha256sums=('77f638fae8c936e0ba81fde2632a7ae909e17a1cdc00f20d3ea78e45f510ed36'  # xavier-userland-select
+            'dfb832215343542b2fcb7e2c8be50153cd9bdb9f21a23af613ab092a6a1618da'  # service
+            '07dbe4998453371396be0f61368d9acd1d46ad82da79c72b4fa0c669468b310b'  # r36.conf
+            'c9a6243c5083f605f1702e2ff5f02927ea7a25fce6a635093ca387cf37c4b172'  # userland.conf
+            'de21a919a1293294404483be0032d83f54f8aeac43145a81fa82ba7e4423e3b7'  # profile.d
+            'd783d88056397e386f9273e678a4a8b4bda0c908270d7a9bdddebe0257fe0343'  # xavier-cuda-env
+            '6b4207588f2b326804d96077b3f91dc0d8fa7ffa4554bd8beabd271c3317df5b') # .install
+
+package() {
+  install -Dm755 "$srcdir/xavier-userland-select" "$pkgdir/usr/bin/xavier-userland-select"
+  install -Dm755 "$srcdir/xavier-cuda-env" "$pkgdir/usr/bin/xavier-cuda-env"
+  install -Dm644 "$srcdir/xavier-userland-select.service" "$pkgdir/usr/lib/systemd/system/xavier-userland-select.service"
+  install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
+  ln -s ../xavier-userland-select.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/xavier-userland-select.service"
+  install -Dm644 "$srcdir/r36.conf" "$pkgdir/usr/share/xavier/userland/r36.conf"
+  install -Dm644 "$srcdir/userland.conf" "$pkgdir/etc/xavier/userland.conf"
+  install -Dm644 "$srcdir/xavier-userland.sh" "$pkgdir/etc/profile.d/xavier-userland.sh"
+}

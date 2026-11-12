@@ -24,6 +24,11 @@
 #                (nothing new to stage on APP), cmdline = L1 without modprobe.blacklist=tegra_drm,host1x and with cma=256M.
 #                Coexists with L1 (menu digit 3 after arch-usb=1, L1=2). Fallback for a staged display bring-up:
 #                  --extra-args 'modprobe.blacklist=tegra_drm,host1x'  (then `modprobe host1x; modprobe tegra-drm` by hand)
+#   mainline-l3  label arch-mainline-L3, markers xavier-arch-mainline-L3 (report 21, rung E3): the GPU-driver kernel 6.18.63-xavier1-gpu (out-of-tree
+#                nvgpu/nvmap/host1x/nvidia; its own Image + padded DTB from stage_mainline_e3.sh), root = the NVMe Arch root (--partuuid), NO initrd,
+#                headless (no display driver in that kernel), cmdline = L1 minus the display blacklist plus a blacklist of the whole GPU stack (the
+#                modules are loaded by hand/xavier-gpu-load). Defaults: --kdir /boot/omarchy/mainline-6.18.63-gpu, --krel 6.18.63-xavier1-gpu.
+#                Coexists with L1/L2 (menu digit 4 after primary=0, arch-usb=1, L1=2, L2=3: read it from `status`).
 #   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid a0000000-0000-4000-8000-000000000011
 #
 # Options: --extlinux FILE   operate on FILE instead of /boot/extlinux/extlinux.conf (fixture tests, no root needed)
@@ -54,8 +59,16 @@ MAINLINE_APPEND_L1='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115
 #   the boot profile's default CMA is 32 MB and tegra-drm has no IOMMU for the display controllers (tegra194.dtsi of 6.18),
 #   so every scanout buffer is a contiguous dma_alloc_wc(): a 3840x2160 XRGB8888 fbdev (33 MB) would not fit.
 MAINLINE_APPEND_L2='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 cma=256M'
+# mainline-l3 (E3, report 21): headless GPU-compute rung. Differences from L1, each with its reason:
+#   modprobe.blacklist=<GPU stack>  udev (DT modalias: nvidia,gv11b / nvidia,carveouts-t19x / nvidia,tegra194-host1x / tegra194-nvrm) and
+#                                   systemd-modules-load would load nvgpu/nvmap/host1x/nvidia the moment the root is up; on the first
+#                                   boot they are loaded by hand over ssh, one at a time (explicit `modprobe NAME` ignores the blacklist).
+#                                   tegra_drm is not listed: the gpu kernel has CONFIG_TEGRA_HOST1X and CONFIG_DRM_TEGRA unset.
+#   no cma=                         CONFIG_CMA_SIZE_MBYTES=256 is built into that kernel (E2 needed cma=256M only for the 32 MB default).
+#   unchanged from L1               console=ttyTCU0 LAST, no initrd (xHCI firmware built in), efi=noruntime, loglevel=7, no panic=.
+MAINLINE_APPEND_L3='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv'
 MAINLINE_APPEND=$MAINLINE_APPEND_L1
-TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS=
+TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS= KDIR_SET=0 KREL_SET=0
 LABEL_NAME= MENU_LABEL= BEGIN_PREFIX= BEGIN= END_PREFIX=
 
 die() { echo "$PROG: $*" >&2; exit 1; }
@@ -90,12 +103,24 @@ set_target() {
       BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l2; undo with: apply_extlinux_label.sh --target mainline-l2 remove)"
       END_PREFIX='# END xavier-arch-mainline-L2'
       ;;
-    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2)" ;;
+    mainline-l3)
+      ((KDIR_SET)) || KDIR=/boot/omarchy/mainline-6.18.63-gpu
+      ((KREL_SET)) || KREL=6.18.63-xavier1-gpu
+      [[ $KDIR == /* && $KDIR != *[[:space:]]* ]] || die "--kdir must be an absolute path without blanks: '$KDIR'"
+      [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
+      LABEL_NAME=arch-mainline-L3
+      MENU_LABEL="Arch Linux ARM (NVMe, mainline $KREL, E3 GPU)"
+      MAINLINE_APPEND=$MAINLINE_APPEND_L3
+      BEGIN_PREFIX='# BEGIN xavier-arch-mainline-L3'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l3; undo with: apply_extlinux_label.sh --target mainline-l3 remove)"
+      END_PREFIX='# END xavier-arch-mainline-L3'
+      ;;
+    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3)" ;;
   esac
 }
 
 cmd=${1:-}
-[[ -n $cmd ]] || { sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $cmd ]] || { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
 PARTUUID= DRY=0 DEVCHECK=1 REMOVE=0 CUSTOM=0
 while (($#)); do
@@ -103,13 +128,13 @@ while (($#)); do
     --partuuid) (($# >= 2)) || die "--partuuid needs a value"; PARTUUID=${2,,}; shift 2 ;;
     --extlinux) (($# >= 2)) || die "--extlinux needs a file"; EXTLINUX=$2; CUSTOM=1; shift 2 ;;
     --target) (($# >= 2)) || die "--target needs a value"; TARGET=$2; shift 2 ;;
-    --kdir) (($# >= 2)) || die "--kdir needs a directory"; KDIR=${2%/}; shift 2 ;;
-    --krel) (($# >= 2)) || die "--krel needs a kernel release"; KREL=$2; shift 2 ;;
+    --kdir) (($# >= 2)) || die "--kdir needs a directory"; KDIR=${2%/}; KDIR_SET=1; shift 2 ;;
+    --krel) (($# >= 2)) || die "--krel needs a kernel release"; KREL=$2; KREL_SET=1; shift 2 ;;
     --extra-args) (($# >= 2)) || die "--extra-args needs a string"; EXTRA_ARGS=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --no-device-check) DEVCHECK=0; shift ;;
     --remove) REMOVE=1; shift ;;
-    -h | --help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -228,7 +253,7 @@ render_block_mainline() {
 render_block() {
   case $TARGET in
     usb) render_block_usb ;;
-    mainline-l1 | mainline-l2) render_block_mainline ;;
+    mainline-l1 | mainline-l2 | mainline-l3) render_block_mainline ;;
   esac
 }
 
@@ -295,13 +320,16 @@ verify_add() {
     [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL $LABEL_NAME APPEND carries the canary"; fail=1; }
     case $TARGET in
       usb) [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL $LABEL_NAME APPEND lacks \${cbootargs}"; fail=1; } ;;
-      mainline-l1 | mainline-l2)
+      mainline-l1 | mainline-l2 | mainline-l3)
         [[ ${lab_linux[found]} == "$KDIR/Image-$KREL" ]] || { echo "FAIL $LABEL_NAME LINUX is '${lab_linux[found]}'"; fail=1; }
         [[ ${lab_fdt[found]} == "$KDIR/tegra194-p2972-0000.dtb" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
         [[ -z ${lab_initrd[found]} ]] || { echo "FAIL $LABEL_NAME has an INITRD"; fail=1; }
         [[ ${lab_append[found]} == *"console=ttyTCU0,115200n8"* ]] || { echo "FAIL $LABEL_NAME APPEND lacks the serial console"; fail=1; }
         if [[ $TARGET == mainline-l2 && $EXTRA_ARGS != *tegra_drm* && ${lab_append[found]} == *tegra_drm* ]]; then
           echo "FAIL $LABEL_NAME APPEND blacklists tegra_drm (E2 is the display rung)"; fail=1
+        fi
+        if [[ $TARGET == mainline-l3 && ${lab_append[found]} != *modprobe.blacklist=*nvgpu* ]]; then
+          echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack (modprobe.blacklist=...nvgpu...)"; fail=1
         fi
         ;;
     esac
