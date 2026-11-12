@@ -66,7 +66,7 @@ MAINLINE_APPEND_L2='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115
 #                                   tegra_drm is not listed: the gpu kernel has CONFIG_TEGRA_HOST1X and CONFIG_DRM_TEGRA unset.
 #   no cma=                         CONFIG_CMA_SIZE_MBYTES=256 is built into that kernel (E2 needed cma=256M only for the 32 MB default).
 #   unchanged from L1               console=ttyTCU0 LAST, no initrd (xHCI firmware built in), efi=noruntime, loglevel=7, no panic=.
-MAINLINE_APPEND_L3='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv'
+MAINLINE_APPEND_L3='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv'
 MAINLINE_APPEND=$MAINLINE_APPEND_L1
 TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS= KDIR_SET=0 KREL_SET=0
 LABEL_NAME= MENU_LABEL= BEGIN_PREFIX= BEGIN= END_PREFIX=

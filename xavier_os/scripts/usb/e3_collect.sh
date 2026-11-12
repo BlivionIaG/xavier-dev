@@ -51,7 +51,7 @@ dm_lines() { dmesg 2>/dev/null | wc -l; }
 dm_since() { dmesg 2>/dev/null | tail -n +"$(($1 + 1))"; }
 emc_rate() { local r; r=$(cat "$DBG/bpmp/debug/clk/emc/rate" 2>/dev/null || true); [[ $r =~ ^[0-9]+$ ]] || r=$(awk '$1 == "emc" { print $5; exit }' "$DBG/clk/clk_summary" 2>/dev/null || true); echo "${r:-n/a}"; }
 max_temp() { local m=0 t z; for z in /sys/class/thermal/thermal_zone*/temp; do t=$(cat "$z" 2>/dev/null) || continue; if [[ $t =~ ^-?[0-9]+$ ]] && ((t > m)); then m=$t; fi; done; echo "$m"; }
-gpu_dev() { local d; for d in /sys/class/devfreq/*gpu*; do [[ -e $d ]] && { echo "$d"; return 0; }; done; return 0; }
+gpu_dev() { local d; for d in /sys/class/devfreq/*gpu* /sys/devices/platform/17000000.gpu/devfreq/*; do [[ -e $d/cur_freq ]] && { echo "$d"; return 0; }; done; return 0; }   # nvgpu registers devfreq under the platform device
 gpu_freq() { local d; d=$(gpu_dev); if [[ -n $d ]]; then cat "$d/cur_freq" 2>/dev/null || echo n/a; else echo n/a; fi; }
 expect_emc() { # Hz expected from the pin config, "" if not pinned
   if [[ -n ${EXPECT_EMC:-} ]]; then echo "$EXPECT_EMC"; return 0; fi
@@ -148,7 +148,18 @@ for nd in /dev/nvmap /dev/host1x-fence /dev/nvgpu/igpu0/ctrl /dev/nvgpu/igpu0/as
   if [[ -c $nd ]]; then pf "node ${nd#/dev/}" PASS "$(stat -c '%A %U:%G %t:%T' "$nd")"; else pf "node ${nd#/dev/}" FAIL "missing"; fi
 done
 g=$(stat -c '%G %a' /dev/nvgpu/igpu0/ctrl 2>/dev/null || echo none); [[ $g == "video 660" ]] && pf "ctrl node group/mode" PASS "$g" || pf "ctrl node group/mode" INFO "$g (expected video 660 from the l4t-init rules)"
-[[ -e /dev/nvhost-ctrl ]] && pf "/dev/nvhost-ctrl" INFO "exists" || pf "/dev/nvhost-ctrl" INFO "absent (R36.5 libnvrm_host1x lists it; the OOT host1x has no such node: watch for ENOENT in the strace below)"
+if [[ -c /dev/nvhost-ctrl ]]; then
+  s=$(stat -c '%A %U:%G' /dev/nvhost-ctrl); [[ $s == "crw-rw---- root:video" ]] && pf "/dev/nvhost-ctrl" PASS "$s" || pf "/dev/nvhost-ctrl" FAIL "$s (expected crw-rw---- root:video)"
+  NT=${E3_NVHOST_TEST:-}
+  if [[ -z $NT ]]; then for c in /home/*/e3/nvhost_ctrl_test /tmp/e3/nvhost_ctrl_test "$(dirname "$0")/nvhost_ctrl_test"; do if [[ -x $c ]]; then NT=$c; break; fi; done; fi
+  if [[ -x ${NT:-/nonexistent} ]]; then
+    echo "-- nvhost_ctrl_test -v ($NT, $(sha256sum "$NT" | cut -c1-16))"
+    tv=$("$NT" -v 2>&1) && trc=0 || trc=$?; printf '%s\n' "$tv"
+    tp=$(printf '%s\n' "$tv" | grep -c 'PASS' || true); tf=$(printf '%s\n' "$tv" | grep -c 'FAIL' || true)
+    ((trc == 0)) && pf "nvhost_ctrl_test -v" PASS "rc 0, $tp PASS lines, $tf FAIL lines" || pf "nvhost_ctrl_test -v" FAIL "rc $trc, $tp PASS lines, $tf FAIL lines"
+    echo "-- nvhost_ctrl_test -m (request-code matrix)"; "$NT" -m 2>&1 || true
+  else pf "nvhost_ctrl_test" INFO "binary not found (E3_NVHOST_TEST or /home/*/e3/nvhost_ctrl_test)"; fi
+else pf "/dev/nvhost-ctrl" FAIL "absent (R36.5 libnvrm_host1x needs it; served by host1x-nvhost.ko of the -nvhost1 OOT tarball, report 23)"; fi
 d=$(gpu_dev); [[ -n $d ]] && pf "devfreq gpu" PASS "$d cur=$(gpu_freq)" || pf "devfreq gpu" FAIL "no /sys/class/devfreq/*gpu*"
 u=$(cat /run/xavier/userland 2>/dev/null || echo none)
 [[ $u == r36 ]] && pf "userland selector" PASS "r36" || pf "userland selector" FAIL "'$u' (xavier-userland-select did not pick r36 on this kernel)"
@@ -159,6 +170,9 @@ done
 c=$(readlink -f /usr/local/cuda-12.2/lib64/libcublas.so.12 2>/dev/null || true)
 [[ $c == *12.2.5.6* ]] && pf "cuBLAS" PASS "$c" || pf "cuBLAS" FAIL "${c:-none} (only 12.2.5.6 has sm_72 kernels)"
 n=$(ls /usr/lib/firmware/gv11b 2>/dev/null | wc -l || true); ((n > 0)) && pf "gv11b firmware" PASS "$n files" || pf "gv11b firmware" FAIL "none in /usr/lib/firmware/gv11b"
+fp=$(cat /sys/module/firmware_class/parameters/path 2>/dev/null || echo n/a)
+n=$(dmesg | grep -cE "loading .* failed with error" || true)
+[[ $n == 0 ]] && pf "firmware 'loading ... failed' lines" PASS "0 (firmware_class.path='$fp')" || pf "firmware 'loading ... failed' lines" FAIL "$n (firmware_class.path='$fp'; error -40 = report 22 symlink budget; first: $(dmesg | grep -E 'loading .* failed with error' | head -1))"
 want=$(expect_emc); got=$(emc_rate)
 if [[ -z $want ]]; then pf "EMC rate" INFO "reads $got Hz (no pin configured / EXPECT_EMC empty)"
 elif awk -v g="$got" -v w="$want" 'BEGIN {d = g - w; if (d < 0) d = -d; exit !(w > 0 && d / w < 0.001)}'; then pf "EMC rate" PASS "$got Hz (pin $want Hz, +-0.1 %: 1331 MHz is really 1331.2 MHz)"; else pf "EMC rate" FAIL "reads $got Hz, expected $want"; fi
@@ -246,7 +260,9 @@ if ((CUDA)); then
           echo "dmesg from the nvidia load:"; dm_since "$dm1" | head -40
           sh_ 'ls -l /dev/nvidiactl /dev/nvidia0 2>&1; grep -E "nvidia" /proc/devices'
           xb=$(run_sanity "X2b with nvidia.ko" 2>&1) || true; printf '%s\n' "$xb"
-          [[ $xb == *"VECADD PASS"* ]] && pf "X2b with nvidia.ko" PASS "CUDA works only with nvidia.ko: keep it in the set" || pf "X2b with nvidia.ko" FAIL "both fail: kernel side is not the cause, see decision tree (16 section 9)"
+          if [[ $xb == *"VECADD PASS"* ]]; then
+            ((xa_ok)) && pf "X2b with nvidia.ko" PASS "CUDA also works with nvidia.ko loaded (X2a passed without it: nvidia.ko is not needed)" || pf "X2b with nvidia.ko" PASS "CUDA works only with nvidia.ko: keep it in the set"
+          else pf "X2b with nvidia.ko" FAIL "fails with nvidia.ko too: kernel side is not the cause, see decision tree (16 section 9)"; fi
         fi
       fi
     fi

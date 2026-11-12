@@ -69,7 +69,7 @@ loader_tests() {
   printf '#!/bin/sh\nexit 0\n' >"$S/sleep"
   chmod +x "$S"/*
   : >"$C"
-  local E=(env PATH="$S:$PATH" XAVIER_GPU_CONF="$C" XAVIER_DEVDIR="$D" FAKE_CALLS="$calls" FAKE_FAIL=none FAKE_KREL="$KREL")
+  local E=(env PATH="$S:$PATH" XAVIER_GPU_CONF="$C" XAVIER_DEVDIR="$D" XAVIER_FWPARAM="$T/fwpath" FAKE_CALLS="$calls" FAKE_FAIL=none FAKE_KREL="$KREL")
   : >"$calls"
   check "loader on the STOCK kernel: does nothing (primary safety)" "${E[@]/FAKE_KREL=$KREL/FAKE_KREL=5.10.216-tegra}" bash "$L" load
   [[ ! -s $calls ]] && ok "  no modprobe call on 5.10.216-tegra" || bad "  the loader called modprobe on the stock kernel"
@@ -78,12 +78,14 @@ loader_tests() {
   check_fail "loader load: no device nodes -> fails (30 s wait stubbed)" "${E[@]}" bash "$L" load
   grep -q 'no .*nvgpu/igpu0/ctrl' "$T/last.out" && ok "  says which node is missing" || bad "  no 'missing node' message"
   check "  load order host1x, host1x-fence, host1x-nvhost, nvmap, nvgpu devfreq_timer=delayed" bash -c "[[ \$(tr '\n' '|' <'$calls') == 'modprobe -v host1x|modprobe -v host1x-fence|modprobe -v host1x-nvhost|modprobe -v nvmap|modprobe -v nvgpu devfreq_timer=delayed|' ]]"
-  $SUDO mknod -m 666 "$D/nvmap" c 1 3; $SUDO mknod -m 666 "$D/nvgpu/igpu0/ctrl" c 1 3
+  $SUDO mknod -m 666 "$D/nvmap" c 1 3; $SUDO mknod -m 666 "$D/nvgpu/igpu0/ctrl" c 1 3; $SUDO mknod -m 666 "$D/nvhost-ctrl" c 1 3
   : >"$calls"
   check "loader load with the nodes present: succeeds" "${E[@]}" bash "$L" load
   grep -q 'GPU stack loaded' "$T/last.out" && ok "  prints GPU stack loaded" || bad "  no success line"
+  [[ $(cat "$T/fwpath" 2>/dev/null) == /usr/lib/firmware ]] && ok "  firmware_class.path set to /usr/lib/firmware before the modules (report 22)" || bad "  firmware_class.path not written"
+  grep -q 'nvhost-ctrl' "$T/last.out" && ok "  nodes() lists nvhost-ctrl" || bad "  nvhost-ctrl missing from the node list"
   : >"$calls"
-  check_fail "loader stops at the first failing modprobe (nvmap)" env PATH="$S:$PATH" XAVIER_GPU_CONF="$C" XAVIER_DEVDIR="$D" FAKE_CALLS="$calls" FAKE_FAIL=nvmap FAKE_KREL="$KREL" bash "$L" load
+  check_fail "loader stops at the first failing modprobe (nvmap)" env PATH="$S:$PATH" XAVIER_GPU_CONF="$C" XAVIER_DEVDIR="$D" XAVIER_FWPARAM="$T/fwpath" FAKE_CALLS="$calls" FAKE_FAIL=nvmap FAKE_KREL="$KREL" bash "$L" load
   ! grep -q nvgpu "$calls" && ok "  nvgpu was not tried after nvmap failed" || bad "  nvgpu loaded after a failure"
   printf 'GPU_AUTOLOAD=yes\nGPU_NVIDIA=no\n' >"$C"; : >"$calls"
   check "loader auto with GPU_AUTOLOAD=yes loads the stack" "${E[@]}" bash "$L" auto
@@ -255,7 +257,7 @@ rw() { $SUDO mount "$LOOP" "$T/mnt"; "$@"; local rc=$?; $SUDO umount "$T/mnt"; r
 
 loop_tests() {
   local have_art=1 f
-  for f in boot modules oot-modules; do [[ -f $ART/xavier-mainline-gpu-$f-$KREL.tar.zst ]] || have_art=0; done
+  for f in boot modules; do [[ -f $ART/xavier-mainline-gpu-$f-$KREL.tar.zst ]] || have_art=0; done; [[ -f $ART/xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst ]] || have_art=0
   mkdir -p "$T/mnt" "$T/ro"
   truncate -s 480M "$T/app.img"
   mkfs.ext4 -q -L NVME-APP-TEST -O ^metadata_csum_seed "$T/app.img" 2>/dev/null || mkfs.ext4 -q -L NVME-APP-TEST "$T/app.img"
@@ -321,7 +323,7 @@ loop_tests() {
   grep -q '\[dry-run\]' "$T/last.out" && ok "  dry-run lines printed" || bad "  no dry-run lines"
   snap 1; cmp -s "$T/snap.0" "$T/snap.1" && ok "  stage --dry-run changed nothing" || { bad "  stage --dry-run changed the fixture"; diff "$T/snap.0" "$T/snap.1" | head -5; }
   # wrong sha: a copy of the boot tarball with one byte appended
-  mkdir -p "$T/bad"; for f in modules oot-modules; do ln -sf "$ART/xavier-mainline-gpu-$f-$KREL.tar.zst" "$T/bad/"; done
+  mkdir -p "$T/bad"; for f in xavier-mainline-gpu-modules-$KREL.tar.zst xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst; do ln -sf "$ART/$f" "$T/bad/"; done
   { cat "$ART/xavier-mainline-gpu-boot-$KREL.tar.zst"; printf x; } >"$T/bad/xavier-mainline-gpu-boot-$KREL.tar.zst"
   check_fail "stage refuses a tarball with a wrong sha256" st stage --dir "$T/bad"
   snap 1; cmp -s "$T/snap.0" "$T/snap.1" && ok "  nothing written before the refusal" || bad "  the refusal came after writes"

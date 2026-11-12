@@ -42,13 +42,13 @@ PROG=stage_mainline_e3.sh
 KREL=${KREL:-6.18.63-xavier1-gpu}
 SHA_BOOT=${SHA_BOOT:-a61151e89f1da5cdb4d605329148d61a06fc1b7f98a45e9be55e31741804ac86}
 SHA_MODS=${SHA_MODS:-c9b94d6ae410fa86c98f983518b384b9bb0585e2a13c63bdcf76587de9d0ea3e}
-SHA_OOT=${SHA_OOT:-66018604222274b28f4b20a7b351288fb8d5e945a54a1d2caa18ac20b232eb2a}
+SHA_OOT=${SHA_OOT:-99708b89fed776d3a8927ac03296096d3626c2ec8198c66f9782f24722c9d97f}   # ...-nvhost1: host1x-nvhost.ko also serves /dev/nvhost-ctrl (report 23)
 SHA_IMAGE=${SHA_IMAGE:-7c7ab4aa018523e45f04ba3cf2f8960d70f268954135b0729312cc6e1f0b3166}   # Image-6.18.63-xavier1-gpu inside the boot tarball
 SHA_DTB=${SHA_DTB:-5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}       # padded tegra194-p2972-0000.dtb
 SHA_DEP=${SHA_DEP:-bce66e2db2c83cc3785e12300b579f09bcd741b52517b970413ffda57d95dcd0}       # merged modules.dep (the OOT tarball's)
 TAR_BOOT=xavier-mainline-gpu-boot-$KREL.tar.zst
 TAR_MODS=xavier-mainline-gpu-modules-$KREL.tar.zst
-TAR_OOT=xavier-mainline-gpu-oot-modules-$KREL.tar.zst
+TAR_OOT=xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst
 KDIR_REL=${KDIR_REL:-boot/omarchy/mainline-6.18.63-gpu}
 DIR=/tmp/e3 PKGDIR= COMPAT=none ROOT= REPLACE=0 FORCE=0 DRY=0 PRINT_ARG= ARG2=
 
@@ -283,6 +283,7 @@ gen_loader() {
 set -u
 CONF=${XAVIER_GPU_CONF:-/etc/xavier/gpu.conf}   # (XAVIER_GPU_CONF, XAVIER_DEVDIR: test hooks)
 DEVD=${XAVIER_DEVDIR:-/dev}
+FWPARAM=${XAVIER_FWPARAM:-/sys/module/firmware_class/parameters/path}   # test hook; report 22: the loader's first search path must hold no symlink
 GPU_AUTOLOAD=no GPU_NVIDIA=no GPU_NVGPU_ARGS="devfreq_timer=delayed" GPU_NVMAP_ARGS=""
 # shellcheck disable=SC1090
 [ ! -r "$CONF" ] || . "$CONF"
@@ -297,9 +298,12 @@ step() { # step MODPROBE-ARGS...
     say "FAILED (exit $rc): modprobe $*"; dmesg | tail -n 60 >&2; exit "$rc"
   fi
 }
-nodes() { ls -l "$DEVD/nvmap" "$DEVD/host1x-fence" "$DEVD/nvgpu/igpu0/ctrl" "$DEVD/nvgpu/igpu0/as" "$DEVD/nvgpu/igpu0/tsg" "$DEVD/nvgpu/igpu0/channel" "$DEVD/nvidiactl" "$DEVD/nvidia0" 2>&1 || true; }
+nodes() { ls -l "$DEVD/nvmap" "$DEVD/host1x-fence" "$DEVD/nvhost-ctrl" "$DEVD/nvgpu/igpu0/ctrl" "$DEVD/nvgpu/igpu0/as" "$DEVD/nvgpu/igpu0/tsg" "$DEVD/nvgpu/igpu0/channel" "$DEVD/nvidiactl" "$DEVD/nvidia0" 2>&1 || true; }
 do_load() {
   local i
+  # report 22: firmware reads fail with -40 (symlink budget) unless the first search path has no symlink (/lib -> usr/lib)
+  echo /usr/lib/firmware >"$FWPARAM" 2>/dev/null || say "WARNING: could not set $FWPARAM (firmware loads may fail with -40)"
+  say "firmware_class.path = $(cat "$FWPARAM" 2>&1)"
   step host1x
   step host1x-fence
   step host1x-nvhost
@@ -307,7 +311,7 @@ do_load() {
   step nvmap $GPU_NVMAP_ARGS
   # shellcheck disable=SC2086
   step nvgpu $GPU_NVGPU_ARGS
-  for i in $(seq 1 30); do [ -c "$DEVD/nvgpu/igpu0/ctrl" ] && [ -c "$DEVD/nvmap" ] && break; sleep 1; done
+  for i in $(seq 1 30); do [ -c "$DEVD/nvgpu/igpu0/ctrl" ] && [ -c "$DEVD/nvmap" ] && [ -c "$DEVD/nvhost-ctrl" ] && break; sleep 1; done
   nodes
   [ -c "$DEVD/nvgpu/igpu0/ctrl" ] || { say "no $DEVD/nvgpu/igpu0/ctrl after 30 s"; dmesg | tail -n 60 >&2; exit 1; }
   say "GPU stack loaded"
