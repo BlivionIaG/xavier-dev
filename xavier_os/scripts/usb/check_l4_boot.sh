@@ -8,7 +8,8 @@
 #          [--manual-verify [--expect-pre N]] [--desktop] [--cuda] [--no-wait-verifier]
 #   --manual-verify  the verifier unit is gated off for this kernel (drop-in): read the counter BEFORE (expect --expect-pre, default 2),
 #                    run `nvbootctrl verify` ONCE by hand, read AFTER. Without it the unit must have run by itself (the normal case).
-#   --desktop        also require Hyprland running and a grim screenshot with pixel statistics (colours >= 100, sd >= 0.01)
+#   --desktop        also require Hyprland running and a grim screenshot of the RENDERED desktop (wallpaper + bar: >= 10000 colours, sd >= 0.05;
+#                    retried every 5 s for up to 120 s: an early frame with only notification layers has ~2800 colours and does not count)
 #   --cuda           also run the cached cuda_sanity binary (DEVICE sm=7.2, VECADD PASS, SGEMM PASS)
 # Output: TSV lines `ID<TAB>PASS|FAIL|INFO<TAB>note` on stdout (and --out), `RC_PRE=` / `RC_POST=` lines, final `SUMMARY fails=N`.
 #         Exit status = number of FAIL lines. Changes nothing (writes only --out and a screenshot under /var/tmp) except the one
@@ -97,12 +98,12 @@ if ((DESKTOP)); then
     pass H01 "Hyprland pid $hp up $(ps -o etimes= -p "$hp" | tr -d ' ') s, owner $(ps -o user= -p "$hp")"
     sig=$(ls -1t "/run/user/$uid/hypr" 2>/dev/null | head -1); wd=$(ls -1t "/run/user/$uid"/wayland-[0-9]* 2>/dev/null | grep -v '\.lock$' | head -1 | xargs -r basename)
     shot=/var/tmp/l4-check-$(date -u +%Y%m%dT%H%M%SZ).png; ok=0
-    for _ in 1 2 3 4 5 6; do
+    for _ in $(seq 1 24); do
       sleep 5
       runuser -u "$tu" -- env XDG_RUNTIME_DIR="/run/user/$uid" HOME="$(getent passwd "$tu" | cut -d: -f6)" WAYLAND_DISPLAY="$wd" HYPRLAND_INSTANCE_SIGNATURE="$sig" grim "$shot" >/dev/null 2>&1 || continue
       stats=$(magick identify -format 'geometry=%wx%h colors=%k mean=%[fx:mean] sd=%[fx:standard_deviation]' "$shot" 2>/dev/null) || continue
       colors=$(sed -n 's/.*colors=\([0-9]*\).*/\1/p' <<<"$stats"); sd=$(sed -n 's/.*sd=\([0-9.e-]*\).*/\1/p' <<<"$stats")
-      if awk -v c="${colors:-0}" -v s="${sd:-0}" 'BEGIN{exit !(c >= 100 && s >= 0.01)}'; then ok=1; break; fi
+      if awk -v c="${colors:-0}" -v s="${sd:-0}" 'BEGIN{exit !(c >= 10000 && s >= 0.05)}'; then ok=1; break; fi
     done
     ((ok)) && pass H02 "grim screenshot $shot: $stats" || fail H02 "grim screenshot empty/black or failed: ${stats:-no stats} ($shot)"
     info H03 "HDMI-A-1 status=$(cat /sys/class/drm/card0-HDMI-A-1/status 2>/dev/null) enabled=$(cat /sys/class/drm/card0-HDMI-A-1/enabled 2>/dev/null) mode=$(head -1 /sys/class/drm/card0-HDMI-A-1/modes 2>/dev/null)"
