@@ -152,6 +152,66 @@ Legend: PASS measured; FAIL = defect (fix status in column); NA = hardware/featu
   patch `0012` + PKGBUILD pkgrel 4 + README, the upstream note, this report and `25-evidence/`.
 * The install-script changes are **deployed and run on the board** (`--autostart l2 --sync no`). Second-run idempotence ("0 wrote") was shown for the greeter-only
   re-run (1 write, the intended change); a full "second run = 0 changes" proof after the final script is **not yet recorded** and must be repeated on L4.
-* `omarchy-desktop` 0.1.0-4 (patch 0012) build was in flight on build-host (`~/xavier-build/OmarchyFull/out`) at the wrap-up. The board still has 0.1.0-3 in `/var/lib/xavier-repo`; the
-  lock file `xavier_os/lock/omarchy-desktop-pkglist.txt` was **not refreshed** (refresh with `lock_omarchy_desktop.sh` after the 0.1.0-4 redeploy).
-* `remove_omarchy_desktop.sh` changes were syntax-checked only (`bash -n`), not run.
+* `omarchy-desktop` 0.1.0-4 (patch 0012) was built on build-host (`~/xavier-build/OmarchyFull/out`, sha256 `43f26475...5f242f`; the container's upstream shell tests lua/rg-less failures are environmental) and **deployed on L4** (section 8)
+  with `omarchy-jetson-platform` 0.1.0-2; the lock file `xavier_os/lock/omarchy-desktop-pkglist.txt` is **not yet refreshed** (the board hung before `lock_omarchy_desktop.sh` ran).
+* `remove_omarchy_desktop.sh` changes were syntax-checked only (`bash -n`), not run. The fixtures/README reference updates for platform 0.1.0-2 and omarchy-version 0.1.0-4 are done (validate fixtures pass).
+
+## 8. Second pass on L4 (`arch-mainline-L4`, 6.18.63-xavier1-gpu, OOT tegra-drm + nvgpu): desktop AND CUDA
+
+Entered with the board already booted on L4 by DisplayCuda (report 24). `omarchy-desktop` **0.1.0-4** (patch 0012) and `omarchy-jetson-platform` **0.1.0-2** were
+deployed with the install script on L4 (`--autostart l2 --sync no`); the run after the final script had 0 changes (keep-lines only, `/boot` digest unchanged).
+Evidence: `25-evidence/l4-run2.tsv` (full sweep), `l4-lock.tsv`, `l4-logout2.tsv`, `l4-docker.tsv`, `l4-cuda-checks.txt`, `l4-thermal.txt`.
+
+**New defect found and fixed while deploying (install script): `pacman -S --needed <165 names>` is a partial upgrade when the sync databases are newer than the system**
+(`--sync no` after a database refresh): it pulled `openssl 4.1.0` and the transaction failed on `libcrypto.so=3`. Nothing was changed (pacman aborted before the
+transaction), the fix installs only the names that are not installed (`install_missing`). The two own packages still use `--needed`.
+
+| Item | Result on L4 |
+|---|---|
+| Session, shell layers, llvmpipe, idle load | PASS (3 % of 8 cores). Hyprland on `HDMI-A-1` forced by `video=HDMI-A-1:e` at 1024x768 (TV off, no EDID) |
+| **Idle lock after 300 s** (nobody at the keyboard) | PASS: `lastEvent` 17:17:10, 5 min after the session start; the sweep unlocks through a temporary PAM stand-in |
+| Key bindings K01-K25 with uinput (terminal, close, fullscreen, float, workspace, Chromium, nvim, btop, Nautilus, 13 menus/panels, Print, scale) | PASS; K11 (Super+K) opens its layer after ~6 s, the sweep waited 3 s (script fixed: polls 12 s); K23 power panel NA |
+| Chromium (no ToS dialog), GPU process on `renderD128`, web app, TUI, nvim, mise, fastfetch, XWayland, mpv, portals, capture, clipboard, OCR, themes, notifications, VNC, audio, network, update analysis, fstrim, smartmontools, pacnew, zram | PASS / NA as in section 2 (A11 FAIL was a script bug: `grep -q` under `pipefail`; fixed) |
+| `omarchy-update-boot` verification (F2) | **PASS now** with `omarchy-jetson-platform` 0.1.0-2 (U03) |
+| Lock/unlock round trip, real PAM rejects a wrong password | PASS (L01-L03) |
+| SDDM greeter after logout | PASS: greeter up 40 s after logout on L4 (B03; first run FAILed only because `pgrep -x` cannot match a 16-character name: script fixed) |
+| **`owe-render` video wallpaper without the `OWE_*` variables** | PASS on L4: with `OWE_HWDEC`/`OWE_MPV_OPTIONS` unset in the user manager and `owed` restarted, 0 owe-render core dumps (on L2 it crashed 7 times): on L4 libcuda opens nvgpu. The variables stay exported (hwdec on a CPU renderer is pointless) |
+| **CUDA inside the Omarchy session** (`e4_collect.sh --cuda --bench`, Hyprland idle, GPU cap 318.75..675.75 MHz) | **PASS: llama-bench Qwen3-8B Q4_K_M -fa 1 pp512 149.39 (98.8 % of 151.22), tg128 8.81 (97.1 % of 9.07)**; 14 collector checks PASS; DRM backend used; GPU max 675.75 MHz, GPU temp max 46.5 C, pwm-fan cooling state 1 of 3 |
+| Docker (`--with-docker`) | FAIL, known kernel gap: `iptables ... RULE_INSERT failed` in POSTROUTING (no MASQUERADE target). Rootless podman does not cover Omarchy's Docker tooling (lazydocker, the docker menu) and was not tried |
+| HDMI audio, 4K, TV EDID | not testable: the TV was off the whole time |
+| `nvfancontrol.service` | **FAIL on L4**: SIGABRT `__stpcpy_chk` ("buffer overflow detected") right after reading `/etc/nvpower/libjetsonpower/jetsonpower_t194.conf`, 5 restarts, then failed (6 core dumps). It ran fine on one L2 boot. Fan control still works through the kernel's pwm-fan cooling device (cooling state 1/3 under load). Needs a look by the l4t-nvfancontrol owner; the `mainline-l4` baseline allows the failed unit |
+
+### 8.1 Validation profile `mainline-l4` (xavier_os/validate, Main authorised the edit)
+
+Added: profile id (lib.sh), detection (a `*-gpu` kernel with `video=HDMI-A-1` on the cmdline is L4, L3 otherwise), `baselines/mainline-l4.json` (cmdline measured on the board),
+fixtures + test profile, OMA-03 comment/messages corrected (cause is `hl.timer`, not IPC binding), OMA-10 expects the new greeter split, OMA-11 accepts L4.
+`tests/run_tests.sh --no-static`: **1469 assertions passed, 0 failed** (6 profiles; shellcheck not run locally). The profile has **not been run on the board yet** (the board hung, below).
+
+### 8.2 Retry-counter probe: what was learned, and the hang
+
+* Result: **the probe was NOT run.** The three-boot order (L4, L4, primary) is unsafe as specified: the board was already one consecutive non-primary boot into L4 when handed over, so
+  L4 (handover), L4 (a), then primary would make the primary boot the third start with no verify in between if the L4 verify does not reset the count (count 3 -> 0 =
+  unbootable, recovery). Never leave a window where three consecutive starts depend on an unproven verify.
+* **The counter cannot be read with `nvbootctrl`**: on primary `nvbootctrl -t rootfs dump-slots-info` says "RootFS A/B is not enabled" (the `retry_count` print belongs to the A/B path) and
+  `nvbootctrl dump-slots-info` fails on missing variables. The count lives in a PMC scratch register: `strace nvbootctrl verify` on primary shows `/dev/mem` mmap'ed at physical **0xc390000** (4 KiB).
+* **DANGER: reading the whole 4 KiB page 0xc390000 through `/dev/mem` HUNG THE BOARD** (primary, kernel 5.10.216-tegra; no ping, no serial output). Some registers of that block are not readable
+  without a bus error/hang. Never scan that page; a single known register word is the most that can be tried, and only after the layout is known (`SR_RF`: magic 0xFACE, retry counts in bits 20-21 / 18-19 per report 03).
+* Safe protocol proposed instead (counts the starts): (1) from primary, one L4 boot, then primary: with `nv-update-verifier` masked on the primary boot (so its auto-verify does not hide the count), the
+  count read there is 2 when the L4 verify reset it and 1 when it did not (never 0); only then (2) two consecutive L4 boots, each verified, and back to primary. Reading the count needs the register
+  address of `SR_RF` (not found: `nvbootctrl` computes it per chip).
+
+### 8.3 State of the board at the end of this pass  (**needs a cold power cycle**)
+
+* The board is **hung on primary** (5.10.216-tegra, up about 3 minutes, `nvbootctrl verify` had been run by hand just before: rc 0). Cold power-cycle (unplug and replug the barrel plug) recovers it:
+  primary is DEFAULT and a cold cycle clears the retry scratch count.
+* `nv-update-verifier.service` is **MASKED** on the NVMe root (I masked it from L4 so that primary's auto-verify would not hide the counter). **After the cold cycle run first:
+  `sudo systemctl unmask nv-update-verifier.service && sudo nvbootctrl verify`**. Until then every primary boot decrements the retry count without resetting it (three boots = recovery).
+* `GPU_AUTOLOAD=yes` is set in `/etc/xavier/gpu.conf` (L4 label and overlay still staged; only boots of L4 are affected). The autoload boot itself has NOT been tested.
+* Boots used in this pass: 1 (L4 -> primary, a warm reboot without menu key).
+
+## 9. Still to do (needs the board)
+
+1. Cold power cycle, unmask the verifier (above), `nvbootctrl verify`, primary validation (`run_on_board.sh --profile primary`, slot A `00000000`).
+2. GPU_AUTOLOAD boot of L4: stack and CUDA without manual loading, SDDM/Hyprland ordering against the DRM device, `nv-update-verifier` result; run `run_on_board.sh --profile mainline-l4` there.
+3. Counter evidence for DEFAULT=L4 (protocol in 8.2), then the `set-default` change; consecutive-L4 reboot loop.
+4. Refresh `xavier_os/lock/omarchy-desktop-pkglist.txt` with `lock_omarchy_desktop.sh` (the deployed state is 0.1.0-4 + platform 0.1.0-2); HDMI audio and 4K with the TV on.

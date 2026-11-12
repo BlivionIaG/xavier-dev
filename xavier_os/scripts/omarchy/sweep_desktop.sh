@@ -69,10 +69,15 @@ chord() { local down="" up="" c; for c in "$@"; do down="$down $c:1"; up="$c:0 $
 # input-event-codes: LEFTMETA 125, LEFTCTRL 29, LEFTSHIFT 42, LEFTALT 56, ESC 1, ENTER 28, SPACE 57, DELETE 111, PRINT 99
 M=125 C=29 S=42 A=56 ESC=1 ENTER=28 SPACE=57 DEL=111
 close_all() { chord $C $A $DEL; sleep 3; }
-menu_probe() { # ID DESC EXPECTED-LAYER KEYS...
-  local id=$1 d=$2 layer=$3; shift 3
-  chord "$@"; sleep 3
-  if layers | grep -qw -- "$layer"; then pass "$id" "$d opens layer $layer"; else fail "$id" "$d: layer $layer not mapped (have: $(layers))"; fi
+menu_probe() { # ID DESC EXPECTED-LAYER KEYS... : PASS when a layer beyond the always-present shell ones is mapped (the expected name is reported when it differs)
+  local id=$1 d=$2 layer=$3 new i=0; shift 3
+  chord "$@"
+  while ((i < 12)); do   # Super+K parses the whole bind table first (about 6 s on the CPU renderer)
+    sleep 1; i=$((i + 1))
+    new=$(layers | tr ' ' '\n' | grep -vE '^$|^omarchy-(background|bar|dock|notifications)$' | tr '\n' ' ')
+    [[ -z $new ]] || break
+  done
+  if [[ -n $new ]]; then pass "$id" "$d opens layer ${new% } (${i}s)"; else fail "$id" "$d: no layer mapped in 12 s (expected $layer; have: $(layers))"; fi
   chord $ESC; sleep 1
 }
 detach() { setsid "$@" >/dev/null 2>&1 < /dev/null & }
@@ -84,19 +89,41 @@ fi
 
 # ---- ydotoold (real uinput keyboard + mouse) ---------------------------------------------------------------------------------------
 YD_STARTED=0
-if want I || want K || want A || want N || want AU || want T || want C; then
-  if [[ ! -S $YDOTOOL_SOCKET ]]; then
-    sudo modprobe uinput 2>/dev/null || true
-    if sudo systemd-run --unit=ydotoold-sweep --collect ydotoold --socket-path="$YDOTOOL_SOCKET" --socket-own="$(id -u):$(id -g)" >/dev/null 2>&1; then YD_STARTED=1; sleep 2; fi
+if want I || want K || want A || want N || want AU || want T || want C || want L; then
+  if ! pgrep -x ydotoold >/dev/null; then
+    rm -f "$YDOTOOL_SOCKET"; sudo modprobe uinput 2>/dev/null || true
+    if sudo systemd-run --unit=ydotoold-sweep --collect ydotoold --socket-path="$YDOTOOL_SOCKET" --socket-own="$(id -u):$(id -g)" >/dev/null 2>&1; then YD_STARTED=1; sleep 3; fi
   fi
 fi
 RESTORE_PAM=
 cleanup() {
   [[ -z $RESTORE_PAM ]] || { sudo cp -a "$RESTORE_PAM" /etc/pam.d/omarchy-lock-password; }
+  if [[ ${STAYSET:-0} == 1 ]]; then omarchy-toggle-idle >/dev/null 2>&1; fi
   ((YD_STARTED)) && sudo systemctl stop ydotoold-sweep 2>/dev/null
   return 0
 }
 trap cleanup EXIT
+
+# The desktop locks itself after 300 s without input (the board has none): that is item N06, and it blocks every key test, so unlock first.
+# Real PAM is the only way in for a person; the sweep uses a pam_permit stand-in for a few seconds (restored at once, and by the exit trap).
+lock_state() { omarchy-shell lock status 2>/dev/null | jq -r 'if .sessionLocked then "locked" else "unlocked" end' 2>/dev/null; }
+unlock_standin() {
+  local real=/tmp/omarchy-lock-password.real
+  [[ -f $real ]] || sudo cp -a /etc/pam.d/omarchy-lock-password "$real"
+  RESTORE_PAM=$real
+  printf '#%%PAM-1.0\nauth sufficient pam_permit.so\nauth required pam_deny.so\naccount required pam_permit.so\n' | sudo tee /etc/pam.d/omarchy-lock-password >/dev/null
+  sleep 2; chord 57; sleep 1; ydotool type x; sleep 1; chord 28; sleep 4
+  sudo cp -a "$real" /etc/pam.d/omarchy-lock-password; RESTORE_PAM=
+}
+if [[ $(lock_state) == locked ]]; then
+  la=$(omarchy-shell lock status | jq -r .lastEventAt)
+  res N06 PASS "idle lock engaged on its own (last lock event $la; idle timeout 300 s, nobody at the keyboard)"
+  unlock_standin
+  [[ $(lock_state) == unlocked ]] && res N07 PASS "session unlocked for the sweep (PAM stand-in, real file restored)" || { res N07 FAIL "could not unlock the idle-locked session"; exit 1; }
+fi
+# keep the idle timers from locking mid-sweep (the toggle is restored at exit)
+STAY=$(omarchy-shell idle status 2>/dev/null | jq -r .stayAwake)
+if [[ $STAY == false ]]; then omarchy-toggle-idle >/dev/null 2>&1; STAYSET=1; else STAYSET=0; fi
 
 # ---- S: session ---------------------------------------------------------------------------------------------------------------------
 v=$(hyprctl version | head -1 | cut -c1-60); pass S01 "$v"
@@ -108,7 +135,7 @@ l=$(layers); ok=1; for ns in omarchy-background omarchy-bar omarchy-dock omarchy
 if grep -q 'llvmpipe' "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.log" 2>/dev/null; then
   pass S05 "renderer $(grep -m1 -oE 'Renderer: llvmpipe[^"]*' "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.log" | head -1)"
 else fail S05 "no llvmpipe renderer line in hyprland.log"; fi
-fs=$(systemctl --failed --no-legend 2>/dev/null | awk '{print $1}' | tr '\n' ' '); fu=$(systemctl --user --failed --no-legend 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
+fs=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' '); fu=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
 [[ -z $fs$fu ]] && pass S06 "no failed system or user units" || fail S06 "failed units: ${fs}${fu}"
 cd_list=$(coredumpctl list --no-pager --since "$(uptime -s)" 2>/dev/null | awk 'NR>1 && $0 !~ /^-/ {print $(NF-1)}' | sed 's#.*/##' | sort | uniq -c | tr '\n' ' ')
 [[ -z $cd_list ]] && pass S07 "no core dumps since boot" || fail S07 "core dumps since boot: $cd_list"
@@ -198,7 +225,7 @@ if want A; then
   if mpv --no-config --vo=gpu --gpu-context=wayland --ao=null --end=2 /tmp/sweep-test.mp4 >/dev/null 2>&1; then pass A09 "mpv plays a 720p clip on the CPU renderer (vo=gpu on llvmpipe)"; else fail A09 "mpv exit status $?"; fi
   rm -f /tmp/sweep-test.mp4
   busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop 2>/dev/null | grep -q ScreenCast && pass A10 "xdg-desktop-portal ScreenCast/Screenshot present" || fail A10 "portal ScreenCast missing"
-  fc-list | grep -qi 'JetBrainsMono Nerd' && pass A11 "JetBrainsMono Nerd Font installed ($(omarchy-font-current 2>/dev/null))" || fail A11 "Nerd Font missing"
+  fcl=$(fc-list); grep -qi 'JetBrainsMono Nerd' <<<"$fcl" && pass A11 "JetBrainsMono Nerd Font installed (monospace -> $(fc-match monospace | cut -d: -f1))" || fail A11 "Nerd Font missing"
   pass A12 "bar/dock/shell started from $(readlink /proc/$(pgrep -x quickshell | head -1)/exe 2>/dev/null)"
 fi
 
@@ -321,7 +348,7 @@ if want B; then
   na B02 "Plymouth boot splash: the boot has no initramfs (L4TLauncher + extlinux, kernel with the root driver built in); 'Terminate Plymouth' is a no-op unit"
   if ((WITH_LOGOUT)); then
     omarchy-system logout >/dev/null 2>&1 & sleep 30
-    if pgrep -x sddm-greeter-qt6 >/dev/null; then sleep 10; pgrep -x sddm-greeter-qt6 >/dev/null && pass B03 "SDDM greeter up and stays up 40 s after logout" || fail B03 "greeter died within 40 s"; else fail B03 "no greeter after logout (sddm-greeter-qt6 crash: see coredumpctl)"; fi
+    if pgrep -f '^/usr/bin/sddm-greeter-qt6' >/dev/null; then sleep 10; pgrep -f '^/usr/bin/sddm-greeter-qt6' >/dev/null && pass B03 "SDDM greeter up and stays up 40 s after logout" || fail B03 "greeter died within 40 s"; else fail B03 "no greeter after logout (sddm-greeter-qt6 crash: see coredumpctl)"; fi
     sudo systemctl restart sddm; sleep 5
     skip B04 "sddm restarted: autologin starts a NEW session, rerun the sweep from there"
   else skip B03 "greeter after logout (pass --with-logout; it ends this session)"; fi

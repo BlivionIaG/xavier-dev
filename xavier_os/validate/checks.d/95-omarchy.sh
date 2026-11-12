@@ -37,13 +37,15 @@ chk_OMA_02() {
   [[ $(printf '%s\n%s\n' "$min" "$v" | sort -V | head -n1) == "$min" ]] && ok "hyprland $v >= $min" || bad "hyprland $v < $min (0.56.x does not classify the tegra DRM driver as software rendering)"
 }
 
-# OMA-03 runs `Hyprland --verify-config`. On Hyprland 0.57.2 aarch64 that binary loads the config and then SIGSEGVs (rc 139) while binding its IPC socket,
-# and every run leaves systemd-coredump lines in the journal (which SVC-04/05 would then report). So it is opt-in: `xavier-validate --deep`.
-# HYPRLAND_INSTANCE_SIGNATURE is set because Omarchy's startup-cursor.lua passes it to hl.env and errors out ("second argument must be a string") without it.
+# OMA-03 runs `Hyprland --verify-config`. On Hyprland 0.57.2 (aarch64 and x86_64 alike, hyprwm/Hyprland#16591) that binary loads the config and then SIGSEGVs (rc 139)
+# at teardown: --verify-config never creates the event loop and ~CConfigManager -> cleanTimers() calls removeTimer() on it for every hl.timer the config made (report 25
+# F5, packages/omarchy-desktop/upstream/hyprland-verify-config-timer-segv.md). Every run leaves systemd-coredump lines in the journal (which SVC-04/05 would then
+# report), so it is opt-in: `xavier-validate --deep`. HYPRLAND_INSTANCE_SIGNATURE is set because Omarchy's startup-cursor.lua passes it to hl.env
+# and reports a bogus "second argument must be a string" Lua error without it (outside a session it is unset).
 chk_OMA_03() {
   local o rc
   _oma_installed || return 0
-  ((${XV_DEEP:-0})) || { na "opt-in (--deep): Hyprland --verify-config segfaults after loading the config on 0.57.2 aarch64 and leaves coredump lines in the journal"; return 0; }
+  ((${XV_DEEP:-0})) || { na "opt-in (--deep): Hyprland --verify-config segfaults at teardown on 0.57.2 when the config uses hl.timer (null event loop, hyprwm/Hyprland#16591) and leaves coredump lines in the journal"; return 0; }
   need_root || return 0
   XV_TIMEOUT=60 xrun o _runas_user env HYPRLAND_INSTANCE_SIGNATURE=xavier-validate Hyprland --verify-config
   rc=$?
@@ -52,7 +54,7 @@ chk_OMA_03() {
     bad "Hyprland --verify-config reports: $(printf '%s\n' "$o" | grep -E 'Lua error|[Cc]onfig error|ERR \]: \[Config' | head -2 | tr '\n' ' ')"
   elif [[ $o == *"Regular config at"* ]]; then
     ok "Hyprland loaded its config without Lua errors (rc $rc)"
-    ((rc == 0)) || info "Hyprland --verify-config exit status $rc after the config loaded (0.57.2 aarch64 crashes in IPC setup, rc 139 = SIGSEGV)"
+    ((rc == 0)) || info "Hyprland --verify-config exit status $rc after the config loaded (0.57.2: cleanTimers() on the null event loop, rc 139 = SIGSEGV, not a config fault)"
   else
     bad "Hyprland --verify-config did not report loading a config (rc $rc): $(printf '%s' "$o" | tail -3 | tr '\n' ' ')"
   fi
@@ -140,8 +142,8 @@ chk_OMA_10() {
   else
     bad "$f missing or without MESA_LOADER_DRIVER_OVERRIDE=kms_swrast under a *xavier* case (Hyprland aborts with 'DRI2: failed to create screen')"
   fi
-  if have_path "$g" && grep -q '^GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast' "$R$g"; then ok "$g sets the greeter's Mesa override"
-  else bad "$g missing or without GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast"; fi
+  if have_path "$g" && grep -q '^GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1' "$R$g" && grep -q '^CompositorCommand=env -u LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE=kms_swrast ' "$R$g"; then ok "$g splits the greeter: LIBGL_ALWAYS_SOFTWARE for the Qt greeter, the Mesa override for its compositor only"
+  else bad "$g missing or without the greeter split (GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1 + CompositorCommand=env -u LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE=kms_swrast ...): sddm-greeter-qt6 crashes after a logout (report 25 F4)"; fi
   # LIBGL_ALWAYS_SOFTWARE must NOT be a session-wide variable: Hyprland itself then finds no EGL device with a DRM node (patch 0011 adds it for its children only)
   hits=$(grep -rlE '^[[:space:]]*(export[[:space:]]+)?LIBGL_ALWAYS_SOFTWARE=' "$R/etc/xdg/uwsm" "$R/etc/environment" "$R/etc/profile.d" "$R/etc/sddm.conf.d" "$R/home/$(bl identity.user)/.config/uwsm" 2>/dev/null | tr '\n' ' ')
   [[ -z $hits ]] && ok "LIBGL_ALWAYS_SOFTWARE is not exported session-wide" || bad "LIBGL_ALWAYS_SOFTWARE exported in ${hits}(breaks Hyprland's own renderer, report 18 finding 5)"
@@ -161,7 +163,7 @@ chk_OMA_11() {
   ((rc == 127)) && { na "systemctl not available"; return 0; }
   case $PROFILE in
     primary | rescue) [[ $o == inactive ]] && ok "sddm inactive on the stock kernel (headless server, by design)" || bad "sddm is '$o' on the stock kernel: the display manager must stay off here" ;;
-    mainline-l2 | mainline-l3) [[ $o == active ]] && ok "sddm active (autologin session)" || bad "sddm is '$o' on the mainline display entry" ;;
+    mainline-l2 | mainline-l3 | mainline-l4) [[ $o == active ]] && ok "sddm active (autologin session)" || bad "sddm is '$o' on the mainline display entry" ;;
     *) info "sddm is '$o' on $PROFILE (not judged: L1 blacklists tegra_drm, there is no display)" ;;
   esac
 }

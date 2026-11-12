@@ -9,7 +9,7 @@
 # Owner: BaseValidation (report 19). Plain bash >= 4 (Arch 5.x, Ubuntu 20.04 5.0), coreutils, awk (mawk ok), grep; no jq/python.
 
 # shellcheck disable=SC2034  # used by xavier-validate and the checks
-XV_ALL_PROFILES="primary mainline-l1 mainline-l2 mainline-l3 rescue"
+XV_ALL_PROFILES="primary mainline-l1 mainline-l2 mainline-l3 mainline-l4 rescue"
 
 R=${XAVIER_VALIDATE_ROOT:-}
 R=${R%/}
@@ -32,7 +32,7 @@ prof_match() {
       all) return 0 ;;
       stock) [[ $p == primary || $p == rescue ]] && return 0 ;;
       ml) [[ $p == mainline-* ]] && return 0 ;;
-      ml2) [[ $p == mainline-l2 || $p == mainline-l3 ]] && return 0 ;;
+      ml2) [[ $p == mainline-l2 || $p == mainline-l3 || $p == mainline-l4 ]] && return 0 ;;
       nvme) [[ $p != rescue ]] && return 0 ;;
       "$p") return 0 ;;
     esac

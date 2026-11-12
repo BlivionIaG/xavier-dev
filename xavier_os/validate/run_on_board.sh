@@ -3,7 +3,7 @@
 # Purpose: one command for "validate the board I just booted"; the result lands in docs/research/benchmarks/validation/.
 # Why: report 19. The suite is copied to /tmp on the board (nothing is installed), run through `sudo -n`, and removed again; the only other
 #   writes are the GPU sanity binary cache in /var/tmp (CUDA checks) and, with --bench, a llama-bench run. No packages, no services, no config.
-# Usage: xavier_os/validate/run_on_board.sh [--host xavier] [--profile auto|primary|mainline-l1|mainline-l2|mainline-l3|rescue]
+# Usage: xavier_os/validate/run_on_board.sh [--host xavier] [--profile auto|primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|rescue]
 #          [--bench MODEL.gguf] [--llama-bench PATH_ON_BOARD] [--no-gpu] [--out DIR] [--tag LABEL] [--keep-remote] [--dry-run] [-- extra xavier-validate args]
 #   --out defaults to docs/research/benchmarks/validation/ of this repo. Files: <UTC>-<kernel>-<profile>[-<tag>].json and .txt
 #   Exit code: the remote xavier-validate code (0 pass, 1 failures, 2 errors), 3 = ssh/copy problem.

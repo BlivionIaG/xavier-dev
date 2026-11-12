@@ -1,0 +1,16 @@
+{
+  "_comment": "Entry arch-mainline-L4 (menu 4): gpu-profile kernel 6.18.63-xavier1-gpu with the out-of-tree host1x/tegra-drm/nvgpu/nvmap stack: HDMI desktop (Hyprland, CPU rendering) AND CUDA on one kernel (report 24). Cmdline measured on the board 2026-11-12: the OOT modules are blacklisted for udev autoload and loaded by xavier-gpu-load.service (GPU_AUTOLOAD); video=HDMI-A-1:e forces the connector while no TV is attached.",
+  "kernel.release": "6.18.63-xavier1-gpu",
+  "kernel.cmdline_expect": "root=PARTUUID=a0000000-0000-4000-8000-000000000012 rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv,tegra_drm video=HDMI-A-1:e",
+  "kernel.cmdline_forbid": "video=efifb:off",
+  "kernel.modules_dirs": "5.10.216-tegra 6.18.63-xavier1 6.18.63-xavier1-gpu",
+  "dt.model": "NVIDIA Jetson AGX Xavier Developer Kit",
+  "boot.root_partuuid": "a0000000-0000-4000-8000-000000000012",
+  "boot.root_dev": "nvme0n1p1",
+  "net.addr_assign_type": "3",
+  "emc.rate_hz": "1331200000",
+  "emc.pin_mhz": 1331,
+  "cpu.online": "0-7",
+  "services.extra": "xavier-emc-pin.service",
+  "services.failed_allowed": "nvpmodel.service nvfancontrol.service"
+}

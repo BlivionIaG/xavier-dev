@@ -4,7 +4,7 @@
 # Why: "validate all the base things we need and make the install reproducible" (user, 2026-11-12). One tool answers
 #   "is this boot entry healthy?" the same way after every kernel, package or rootfs change, on the board or on a fixture tree.
 # Usage:
-#   xavier-validate [--profile primary|mainline-l1|mainline-l2|mainline-l3|rescue|auto] [--json FILE] [--only ID|GROUP[,..]]
+#   xavier-validate [--profile primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|rescue|auto] [--json FILE] [--only ID|GROUP[,..]]
 #                   [--skip ID[,..]] [--list [--md] [--profile P|all]] [--bench MODEL.gguf] [--no-gpu] [--deep] [--strict] [--quiet]
 #                   [--root DIR]    (DIR = fixture tree, same as XAVIER_VALIDATE_ROOT; commands are answered from DIR/cmds/)
 #   Run as root on the board (sudo): without root the checks that need it are SKIPped, never failed.
@@ -59,7 +59,7 @@ detect_profile() {
   cmd=$(rv /proc/cmdline) || cmd=
   case $kv in
     5.10.*) [[ $cmd == *root=PARTUUID=a0000000-0000-4000-8000-000000000011* ]] && echo rescue || echo primary ;;
-    6.*-gpu | 7.*-gpu) echo mainline-l3 ;;
+    6.*-gpu | 7.*-gpu) [[ $cmd == *video=HDMI-A-1* ]] && echo mainline-l4 || echo mainline-l3 ;;
     6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
     *) return 1 ;;
   esac

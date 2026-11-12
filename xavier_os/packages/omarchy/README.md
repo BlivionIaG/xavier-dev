@@ -211,6 +211,7 @@ ALARM's `PKGEXT` is `.pkg.tar.xz`. Build as a non-root `builder` user (`makepkg 
 | --- | --- |
 | `omarchy-lite-0.1.0-1-aarch64.pkg.tar.xz` | `d901d785eeace096632eb9f7d30ffc76325027e0a85a3a39fd91c2ddcfe86f9d` |
 | `omarchy-jetson-platform-0.1.0-1-aarch64.pkg.tar.xz` | `8ddd654dc0b6196cd82b7b63d9663a52e6c4149d31bba4adf2bd5e97fdcd287f` |
+| `omarchy-jetson-platform-0.1.0-2-aarch64.pkg.tar.zst` (DisplayCuda's fix, deployed on L4; built in `~/xavier-build/DisplayCuda/xb/repo/`) | `282ba03aca4b9fc98774bbfad0e8d01af5e04744321e41b05ce75cd0455d9bd1` |
 | `mise-bin-2026.11.5-1-aarch64.pkg.tar.xz` | `9b98de1cfcb819b19244372c383c520f3121421713c4ad2bffd686a437c1ffa6` |
 | test doubles `l4t-init`, `l4t-tools`, `linux-xavier-fake` (not shippable) | `3c613e7e…`, `125f99a3…`, `b4aaceb8…` |
 

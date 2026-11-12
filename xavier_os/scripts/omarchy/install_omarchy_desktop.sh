@@ -304,6 +304,12 @@ sync_and_keyring() {
 }
 
 # ---- 5. packages --------------------------------------------------------------------------------------------------------------
+install_missing() {
+  local n need=()
+  for n in "$@"; do pacman -Qq "${n#*/}" >/dev/null 2>&1 || need+=("$n"); done
+  if ((${#need[@]})); then act pm -S --needed "${need[@]}"; else say "keep   all $# packages installed"; fi
+}
+
 packages() {
   say "== packages"
   if [[ $SYNC == yes ]]; then act pm -Su; fi
@@ -313,12 +319,14 @@ packages() {
   omarchy_list /usr >"$list"
   [[ -s $list ]] || die "omarchy-pkg-defaults aarch64-jetson printed nothing"
   say "Jetson package set: $(wc -l <"$list") names ($(grep -c '^omarchy/' "$list") pinned to Omarchy's repository)"
-  # shellcheck disable=SC2046
-  act pm -S --needed $(cat "$list")
+  # Only names that are NOT installed: `-S --needed` would also upgrade every installed member whose sync-database version is newer, a partial
+  # upgrade when --sync no (measured on L4: it pulled openssl 4.1.0 and broke the transaction on libcrypto.so=3). The two own packages above
+  # still go through --needed (the local repo is the one place whose newer version must win).
+  install_missing $(cat "$list")
   cp "$list" "$STATE_DIR/package-set.txt" 2>/dev/null || true
   rm -f "$list"
   say "extra packages: ${EXTRA_PACKAGES[*]}"
-  act pm -S --needed "${EXTRA_PACKAGES[@]}"
+  install_missing "${EXTRA_PACKAGES[@]}"
 }
 
 # ---- 6. board overlay ---------------------------------------------------------------------------------------------------------

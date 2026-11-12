@@ -55,11 +55,14 @@ _profile_vars() {
     mainline-l3)
       KREL=6.18.63-xavier1-gpu ROOTDEV=nvme0n1p1 ROOTUUID=$APP NCPU=8 DTMODEL='NVIDIA Jetson AGX Xavier Developer Kit' ASSIGN=3
       CMDLINE="root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7" ;;
+    mainline-l4)
+      KREL=6.18.63-xavier1-gpu ROOTDEV=nvme0n1p1 ROOTUUID=$APP NCPU=8 DTMODEL='NVIDIA Jetson AGX Xavier Developer Kit' ASSIGN=3
+      CMDLINE="root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv,tegra_drm video=HDMI-A-1:e" ;;
   esac
   if [[ $P == rescue ]]; then BR=$D/mnt/xavier-nvme-app; BRP=/mnt/xavier-nvme-app; else BR=$D; BRP=; fi
 }
 _ml() { [[ $P == mainline-* ]]; }
-_ml2() { [[ $P == mainline-l2 || $P == mainline-l3 ]]; }
+_ml2() { [[ $P == mainline-l2 || $P == mainline-l3 || $P == mainline-l4 ]]; }
 _stock() { [[ $P == primary || $P == rescue ]]; }
 fx_bw() { mkdir -p "$(dirname "$BR$1")"; printf '%s\n' "$2" >"$BR$1"; }          # write below the boot root (APP)
 
@@ -116,7 +119,7 @@ FS_UUID=$FSU
 PARTUUID=$APP"
   fi
   for k in 5.10.216-tegra 6.18.63-xavier1; do fx_w "/usr/lib/modules/$k/modules.dep" "x"; done
-  [[ $P != mainline-l3 ]] || fx_w /usr/lib/modules/6.18.63-xavier1-gpu/modules.dep x
+  [[ $P != mainline-l3 && $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier1-gpu/modules.dep x
   fx_w /proc/self/mountinfo "29 1 259:1 / / rw,noatime shared:1 - ext4 /dev/$ROOTDEV rw
 35 29 0:30 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:5 - cgroup2 cgroup2 rw"
   fx_cmd "dumpe2fs -h /dev/nvme0n1p1" "Filesystem UUID:          $FSU
@@ -370,7 +373,7 @@ l4t-cuda 35.6.5-1
 cuda-compat-12-2 12.2.34086590-1
 cuda-runtime-12-2 12.2.2-1
 gcc12 12.3.0-1
-omarchy-jetson-platform 0.1.0-1
+omarchy-jetson-platform 0.1.0-2
 omarchy-desktop 0.1.0-1
 hyprland 0.57.0-1
 uwsm 0.26.0-1
@@ -423,7 +426,7 @@ passwordauthentication no"
 g_oma() {
   local u f
   fx_w /etc/omarchy-edition desktop
-  fx_cmd "omarchy-version" "0.1.0-3"
+  fx_cmd "omarchy-version" "0.1.0-4"
   for u in $(bl omarchy.units_enabled); do fx_cmd "systemctl is-enabled $u" enabled; done
   fx_w /usr/bin/omarchy-remote-vnc "#!/bin/sh"; chmod +x "$D/usr/bin/omarchy-remote-vnc"
   fx_w /usr/lib/systemd/user/omarchy-remote-vnc.service "[Unit]"
@@ -442,7 +445,10 @@ hl.monitor({ output = "", mode = "1920x1080@60", position = "auto", scale = 1 })
   *xavier*) export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast ;;
 esac'
   fx_w /etc/sddm.conf.d/20-xavier-greeter.conf '[General]
-GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast'
+GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1
+
+[Wayland]
+CompositorCommand=env -u LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE=kms_swrast start-hyprland -- --config /usr/share/sddm/hyprland.lua'
   fx_w /etc/sddm.conf.d/20-xavier-autologin.conf '[Autologin]
 User=user
 Session=omarchy'
@@ -677,7 +683,7 @@ Version         : 0.3.2-1
 Packager        : Arch Linux ARM Build System <builder@archlinuxarm.org>" ;;
     OMA-14) fx_cmd "systemctl is-enabled linux-modules-cleanup.service" enabled ;;
     OMA-15) fx_w /etc/sddm.conf.d/20-xavier-greeter.conf '[General]
-GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1
 # drifted' ;;
     OMA-16) _ml2 || return 3; fx_cmd "pgrep -x Hyprland" "" 1 ;;
     *) return 3 ;;
