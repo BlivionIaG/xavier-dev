@@ -9,7 +9,7 @@
   "identity.os_id": "archarm arch",
   "boot.default": "primary",
   "boot.labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2",
-  "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3",
+  "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3 arch-mainline-L4",
   "boot.timeout": 30,
   "boot.app_dev": "/dev/nvme0n1p1",
   "boot.app_partuuid": "a0000000-0000-4000-8000-000000000012",

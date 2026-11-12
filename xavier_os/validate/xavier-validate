@@ -59,7 +59,9 @@ detect_profile() {
   cmd=$(rv /proc/cmdline) || cmd=
   case $kv in
     5.10.*) [[ $cmd == *root=PARTUUID=a0000000-0000-4000-8000-000000000011* ]] && echo rescue || echo primary ;;
-    6.*-gpu | 7.*-gpu) [[ $cmd == *video=HDMI-A-1* ]] && echo mainline-l4 || echo mainline-l3 ;;
+    # L3 (headless) and L4 (display + CUDA) both hold the GPU stack back with modprobe.blacklist; only L4 also blacklists tegra_drm (the loader
+    # orders it after nvgpu). video=HDMI-A-1:e is NOT the discriminator: the label drops it once the TV is on and reports a real EDID (report 25)
+    6.*-gpu | 7.*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l4 || echo mainline-l3 ;;
     6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
     *) return 1 ;;
   esac
