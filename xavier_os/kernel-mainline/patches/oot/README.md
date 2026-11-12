@@ -125,4 +125,4 @@ port on 7.x; on 6.18 it builds.
 
 ### R39.2.1 trial
 
-See `../../MANIFEST.md` section 7.
+nvgpu R39.2.1 compiles clean (0 errors, 896 objects) on 6.18.63; R39 nvidia-oot fails only in Realtek wifi/BT, nvvse and one nvethernet file (not needed); details and open items in `../../MANIFEST.md` section 7.
