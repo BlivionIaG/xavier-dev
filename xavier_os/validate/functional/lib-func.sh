@@ -12,6 +12,13 @@
 # the CUDA helpers (CUDA_ENV, cuda_sanity) of the tier 1 GPU group are reused as they are
 # shellcheck source=../checks.d/80-gpu.sh
 source "$XV_DIR/checks.d/80-gpu.sh"
+# cuda-12.2-env aborts with "double free or corruption" on the L4 userland (report 26 10.2; live run 2026-11-12: CUF-01/THM-03 core dumps): tier 2 prefers
+# xavier-cuda-env (what cuda-extended uses) and falls back to the tier 1 wrapper
+CUDA_ENV() {
+  if command -v xavier-cuda-env >/dev/null 2>&1; then timeout "${XV_TIMEOUT:-300}" xavier-cuda-env "$@"
+  elif command -v cuda-12.2-env >/dev/null 2>&1; then timeout "${XV_TIMEOUT:-300}" cuda-12.2-env "$@"
+  else timeout "${XV_TIMEOUT:-300}" env "LD_LIBRARY_PATH=/usr/local/cuda-12.2/compat:/usr/local/cuda-12.2/lib64" "$@"; fi
+}
 
 # nap SECONDS: sleep on the board, no-op on a fixture tree
 nap() { ((FIXTURE)) || sleep "$1"; }

@@ -83,7 +83,7 @@ ft_THM_01() {
 ft_THM_02() {
   local o max mx pb pa
   need_root || return 0
-  defer pkill -KILL -f 'while :; do :; done'
+  defer "pkill -KILL -f 'while :; do :; done' || true"
   max=$(bl thermal.load_max_c) || max=85
   XV_TIMEOUT=60 xrun o thm_burn load 20
   mx=$(stat_field "$o" max_c); pb=$(stat_field "$o" pwm_before); pa=$(stat_field "$o" pwm_after)
@@ -116,7 +116,7 @@ ft_THM_04() {
   want=$(blr emc.rate_hz) || return 0
   xrun r1 thm_emc before
   [[ $r1 == "$want" ]] || { bad "EMC rate $r1 != pinned $want before the load"; return 0; }
-  defer pkill -KILL -f 'while :; do :; done'
+  defer "pkill -KILL -f 'while :; do :; done' || true"
   XV_TIMEOUT=40 xrun o thm_burn emc 8
   xrun r2 thm_emc after
   [[ $r2 == "$want" ]] && ok "EMC pinned at $want Hz before and after an all-core load" || bad "EMC moved: $r1 -> $r2 (pin $want)"
