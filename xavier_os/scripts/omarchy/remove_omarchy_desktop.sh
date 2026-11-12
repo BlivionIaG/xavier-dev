@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# remove_omarchy_desktop.sh - undo install_omarchy_desktop.sh on the NVMe Arch root (reversible-install note of report 18).
+# Purpose: put the machine back to the state the install script snapshotted in /var/lib/xavier-omarchy/ (first run): remove every package
+#   the install added, the pacman.conf [omarchy] block, our two packages from the local [xavier-os] repo, the Omarchy keys, the board
+#   overlay (preset, SDDM drop-in/autologin, mask), the four /etc files the omarchy-desktop scriptlet replaced, and (opt-in) the user layer.
+# Why: "a reversible install" (Main, 2026-11-12): a rebuild from scratch is remove + install. What it cannot undo is listed below.
+# Usage: sudo bash remove_omarchy_desktop.sh [--dry-run] [--user NAME] [--purge-user-layer] [--allow-any-root]
+#   --dry-run            print every action, change nothing
+#   --user NAME          owner of the user layer (default user)
+#   --purge-user-layer   MOVE (never delete) what the user layer added to $HOME into ~/omarchy-removed-<timestamp>/ (pre-home.txt diff)
+# Cannot be undone: package UPGRADES the transaction made to packages that existed before (listed at the end as "changed"; Arch keeps no
+#   old versions: the USB rescue key's root still has the pre-install versions); system users and groups sysusers created are removed
+#   only when they are new (pre-passwd.txt/pre-group.txt) and have no running process; files you created under $HOME beyond the
+#   user layer stay.
+# Never touches /boot, UEFI, partitions, nvpmodel, jetson_clocks.
+# Owner: OmarchyInstall.
+set -euo pipefail
+export LC_ALL=C
+PROG=remove_omarchy_desktop.sh
+DRY=0
+TARGET_USER=user
+PURGE_USER=0
+ALLOW_ANY_ROOT=0
+STATE_DIR=/var/lib/xavier-omarchy
+LOCAL_REPO=/var/lib/xavier-repo
+PACMAN_CONF=/etc/pacman.conf
+LOG=/var/log/xavier-omarchy-install.log
+KEY_PARTUUID=a0000000-0000-4000-8000-000000000011
+APP_DEV=/dev/nvme0n1p1
+MARK='managed by install_omarchy_desktop.sh'
+
+while (($#)); do
+  case $1 in
+    --dry-run) DRY=1; shift ;;
+    --user) TARGET_USER=${2:?--user needs a name}; shift 2 ;;
+    --purge-user-layer) PURGE_USER=1; shift ;;
+    --allow-any-root) ALLOW_ANY_ROOT=1; shift ;;
+    -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "$PROG: unknown option $1 (see --help)" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "$PROG" "$*"; }
+warn() { say "WARNING: $*" >&2; }
+die() { say "ERROR: $*" >&2; exit 1; }
+act() { if ((DRY)); then say "DRY-RUN: $*"; else "$@"; fi; }
+((EUID == 0)) || die "run as root (sudo)"
+[[ -d $STATE_DIR && -e $STATE_DIR/pre-pacman-Q.txt ]] || die "no $STATE_DIR/pre-pacman-Q.txt: the install script never ran here"
+if ((!DRY)); then exec > >(tee -a "$LOG") 2>&1; fi
+pm() { OMARCHY_ALLOW_DIRECT_PACMAN=1 pacman --noconfirm --color never "$@"; }
+
+if ((!ALLOW_ANY_ROOT)); then
+  [[ $(findmnt -no SOURCE /) == "$APP_DEV" ]] || die "root is not $APP_DEV (the NVMe Arch); the rescue key must stay untouched"
+  [[ $(blkid -s PARTUUID -o value "$(findmnt -no SOURCE /)" | tr 'A-F' 'a-f') != "$KEY_PARTUUID" ]] || die "root is the rescue key"
+fi
+boot_digest() {
+  {
+    local f
+    for f in /boot/extlinux/extlinux.conf /boot/Image /boot/initrd; do
+      if [[ -f $f ]]; then sha256sum "$f"; fi
+    done
+    if [[ -d /boot/omarchy ]]; then find /boot/omarchy -type f -print0 | sort -z | xargs -0 -r sha256sum; fi
+  } | sha256sum | cut -d' ' -f1
+}
+BOOT_BEFORE=$(boot_digest)
+
+# ---- 1. session off ------------------------------------------------------------------------------------------------------
+say "== 1. session and display manager off"
+if systemctl is-active --quiet sddm.service 2>/dev/null; then act systemctl stop sddm.service; fi
+if [[ $(systemctl is-enabled sddm.service 2>/dev/null || true) == enabled ]]; then act systemctl disable sddm.service; fi
+if systemctl is-active --quiet xavier-hyprland-manual.service 2>/dev/null; then act systemctl stop xavier-hyprland-manual.service; fi
+if pgrep -u "$TARGET_USER" -x Hyprland >/dev/null && ((!DRY)); then die "$TARGET_USER still has a running Hyprland session: end it first (run_hyprland_manual.sh stop)"; fi
+# daemons of packages that are about to go, running as users their sysusers config created (userdel would refuse otherwise)
+for u in polkit.service rtkit-daemon.service avahi-daemon.service cups.service cups-browsed.service pcscd.service; do
+  if systemctl is-active --quiet "$u" 2>/dev/null; then act systemctl stop "$u"; fi
+done
+if [[ $(systemctl is-enabled linux-modules-cleanup.service 2>/dev/null || true) == masked ]]; then act systemctl unmask linux-modules-cleanup.service; fi
+
+# ---- 2. user layer (before the package that owns /etc/skel goes) -------------------------------------------------------------------
+if ((PURGE_USER)); then
+  say "== 2. user layer of $TARGET_USER -> moved aside"
+  home=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+  dest=$home/omarchy-removed-$(date -u +%Y%m%dT%H%M%SZ)
+  # New paths = what exists now and did not exist before the user layer (pre-home.txt). When the first run did not record it, fall back
+  # to "newer than the pre-install snapshot". Access and history are never moved, whatever the heuristic says.
+  find "$home" -mindepth 1 -not -path "$home/.cache/*" -not -path "$home/omarchy-removed-*" | sort >/tmp/.xo-home-now.$$
+  if [[ -e $STATE_DIR/pre-home.txt ]]; then
+    comm -13 "$STATE_DIR/pre-home.txt" /tmp/.xo-home-now.$$ >/tmp/.xo-new.$$
+  else
+    warn "no pre-home.txt: using 'newer than $STATE_DIR/pre-pacman-Q.txt' as the definition of what the user layer added"
+    find "$home" -mindepth 1 -newer "$STATE_DIR/pre-pacman-Q.txt" -not -path "$home/.cache/*" -not -path "$home/omarchy-removed-*" | sort >/tmp/.xo-new.$$
+  fi
+  while IFS= read -r p; do
+    parent=${p%/*}
+    grep -qxF "$parent" /tmp/.xo-new.$$ && continue          # only the top-most new paths
+    rel=${p#"$home"/}
+    case $rel in .ssh | .ssh/* | .gnupg | .gnupg/* | .bash_history | .nv | .nv/* | migrate | migrate/*) continue ;; esac
+    [[ -e $p || -L $p ]] || continue
+    act runuser -u "$TARGET_USER" -- mkdir -p "$dest/$(dirname "$rel")"
+    act runuser -u "$TARGET_USER" -- mv "$p" "$dest/$rel"
+  done </tmp/.xo-new.$$
+  rm -f /tmp/.xo-new.$$ /tmp/.xo-home-now.$$
+  say "moved the user layer into $dest (nothing deleted)"
+else
+  say "== 2. user layer kept (use --purge-user-layer to move it aside)"
+fi
+
+# ---- 3. board overlay --------------------------------------------------------------------------------------------------------
+say "== 3. board overlay files"
+for f in /etc/systemd/system-preset/00-xavier-omarchy.preset /etc/systemd/system/sddm.service.d/10-xavier-mainline.conf \
+         /etc/sddm.conf.d/20-xavier-autologin.conf /etc/sddm.conf.d/20-xavier-greeter.conf /etc/xdg/uwsm/env.d/50-xavier-jetson; do
+  if [[ -e $f ]]; then
+    if grep -q "$MARK" "$f"; then act rm -f "$f"; else warn "$f is not managed by the install script: left in place"; fi
+  fi
+done
+if ((!DRY)); then rmdir /etc/systemd/system/sddm.service.d /etc/sddm.conf.d /etc/xdg/uwsm/env.d /etc/xdg/uwsm 2>/dev/null || true; systemctl daemon-reload; fi
+
+# ---- 4. Omarchy keys (needs the keyring package's file, so before the packages go) ---------------------------------------------------
+say "== 4. Omarchy keys"
+if [[ -f /usr/share/pacman/keyrings/omarchy.gpg ]]; then
+  fprs=$(gpg --show-keys --with-colons /usr/share/pacman/keyrings/omarchy.gpg 2>/dev/null | awk -F: '$1=="fpr"{print $10}' | sort -u)
+  for fpr in $fprs; do act pacman-key --delete "$fpr" || warn "could not delete key $fpr"; done
+else
+  say "keyring file absent: no keys to delete"
+fi
+
+# ---- 5. packages -------------------------------------------------------------------------------------------------------------------
+say "== 5. packages added by the install"
+pacman -Q | sort >/tmp/.xo-now.$$
+cut -d' ' -f1 "$STATE_DIR/pre-pacman-Q.txt" | sort >/tmp/.xo-pre-names.$$
+cut -d' ' -f1 /tmp/.xo-now.$$ | sort >/tmp/.xo-now-names.$$
+mapfile -t added < <(comm -13 /tmp/.xo-pre-names.$$ /tmp/.xo-now-names.$$)
+say "${#added[@]} packages were added since the snapshot"
+if ((${#added[@]})); then
+  # omarchy-desktop's pre_remove revokes sudo grants; remove everything in one transaction so no dependency order has to be guessed
+  act pm -Rn "${added[@]}"
+fi
+
+# ---- 6. files the scriptlet replaced -----------------------------------------------------------------------------------------------
+say "== 6. /etc files the omarchy-desktop scriptlet replaced"
+if [[ -d $STATE_DIR/pre-etc ]]; then
+  while IFS= read -r f; do
+    rel=${f#"$STATE_DIR/pre-etc"}
+    act rm -f "$rel"
+    act cp -a "$f" "$rel"
+    say "restored $rel"
+  done < <(find "$STATE_DIR/pre-etc" \( -type f -o -type l \) | sort)
+else
+  warn "no pre-etc snapshot: /etc/os-release, nsswitch.conf, faillock.conf, skel/.bashrc keep Omarchy's content; reinstall filesystem, pam, bash to refresh them"
+fi
+
+# ---- 7. repository configuration and the local repo -------------------------------------------------------------------------------------
+say "== 7. pacman.conf and the local repo"
+if grep -q '^# BEGIN xavier-omarchy' "$PACMAN_CONF"; then
+  if ((DRY)); then
+    say "DRY-RUN: would delete the xavier-omarchy block from $PACMAN_CONF"
+  else
+    awk 'BEGIN{skip=0} /^# BEGIN xavier-omarchy/{skip=1; next} /^# END xavier-omarchy/{skip=0; next} !skip{print}' "$PACMAN_CONF" >/tmp/.xo-conf.$$
+    # the install appended "\n<block>\n": drop the blank line it added so the file is byte-identical to the snapshot when nothing else changed
+    if [[ -e $STATE_DIR/pacman.conf.pre-omarchy ]]; then
+      if cmp -s <(cat /tmp/.xo-conf.$$) "$STATE_DIR/pacman.conf.pre-omarchy"; then :; elif cmp -s <(sed '$d' /tmp/.xo-conf.$$) "$STATE_DIR/pacman.conf.pre-omarchy"; then sed -i '$d' /tmp/.xo-conf.$$; fi
+    fi
+    cat /tmp/.xo-conf.$$ >"$PACMAN_CONF"; rm -f /tmp/.xo-conf.$$
+    if cmp -s "$PACMAN_CONF" "$STATE_DIR/pacman.conf.pre-omarchy" 2>/dev/null; then say "pacman.conf is byte-identical to the snapshot"; else warn "pacman.conf differs from the snapshot beyond the block (edited since?)"; fi
+  fi
+fi
+if [[ -e $LOCAL_REPO/xavier-os.db.tar.zst ]]; then
+  if ((DRY)); then
+    say "DRY-RUN: would repo-remove omarchy-desktop and omarchy-jetson-platform from $LOCAL_REPO and delete their package files"
+  else
+    (cd "$LOCAL_REPO" && { repo-remove -q xavier-os.db.tar.zst omarchy-desktop omarchy-jetson-platform || true; })
+    rm -f "$LOCAL_REPO"/omarchy-desktop-*.pkg.tar.* "$LOCAL_REPO"/omarchy-jetson-platform-*.pkg.tar.*
+    (cd "$LOCAL_REPO" && { sha256sum -- *.pkg.tar.*; sha256sum -- xavier-os.db.tar.zst xavier-os.files.tar.zst; } >SHA256SUMS)
+    chmod 644 "$LOCAL_REPO"/*
+  fi
+fi
+act pm -Sy
+
+# ---- 8. system users and groups created by the packages --------------------------------------------------------------------------------
+say "== 8. system users and groups created since the snapshot"
+if [[ -e $STATE_DIR/pre-passwd.txt && -e $STATE_DIR/pre-group.txt ]]; then
+  getent passwd | cut -d: -f1,3 | sort >/tmp/.xo-pw.$$
+  getent group | cut -d: -f1,3 | sort >/tmp/.xo-gr.$$
+  while IFS=: read -r name uid; do
+    ((uid < 1000)) || { say "keep   user $name (uid $uid >= 1000)"; continue; }
+    if pgrep -u "$name" >/dev/null 2>&1; then warn "user $name still has processes; kept"; continue; fi
+    act userdel "$name" || warn "userdel $name failed"
+  done < <(comm -13 "$STATE_DIR/pre-passwd.txt" /tmp/.xo-pw.$$)
+  while IFS=: read -r name gid; do
+    ((gid < 1000)) || { say "keep   group $name (gid $gid >= 1000)"; continue; }
+    act groupdel "$name" || warn "groupdel $name failed"
+  done < <(comm -13 "$STATE_DIR/pre-group.txt" /tmp/.xo-gr.$$)
+  rm -f /tmp/.xo-pw.$$ /tmp/.xo-gr.$$
+else
+  warn "no pre-passwd/pre-group snapshot: system users and groups left alone"
+fi
+
+# ---- 9. result -------------------------------------------------------------------------------------------------------------------
+say "== 9. result"
+pacman -Q | sort >/tmp/.xo-after.$$
+if ((!DRY)); then
+  if cmp -s /tmp/.xo-after.$$ "$STATE_DIR/pre-pacman-Q.txt"; then
+    say "pacman -Q is identical to the pre-install snapshot"
+  else
+    say "pacman -Q differs from the snapshot (changed = upgraded by the install and not undone):"
+    diff "$STATE_DIR/pre-pacman-Q.txt" /tmp/.xo-after.$$ | sed 's/^/    /' || true
+  fi
+  rm -f "$STATE_DIR"/{installed.env,pkglist-after.txt,files.manifest,package-set.txt,boot.sha256}
+fi
+rm -f /tmp/.xo-*.$$
+BOOT_AFTER=$(boot_digest)
+[[ $BOOT_AFTER == "$BOOT_BEFORE" ]] || die "/boot changed during the removal (before $BOOT_BEFORE, after $BOOT_AFTER)"
+say "/boot digest unchanged: $BOOT_AFTER"
+say "== done (dry-run=$DRY). The pre-install snapshots in $STATE_DIR are kept for the next install."

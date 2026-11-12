@@ -67,7 +67,7 @@ tn "power-profiles-daemon is not enabled" systemctl --root=/ is-enabled power-pr
 
 echo "=== the commands, as a user"
 useradd -m -G wheel tester
-t "omarchy-version prints this package's version" bash -c '[[ $(as_tester() { runuser -u tester -- bash -lc "$*"; }; as_tester omarchy-version) == 0.1.0-1 ]]'
+t "omarchy-version prints this package's version" bash -c '[[ $(as_tester() { runuser -u tester -- bash -lc "$*"; }; as_tester omarchy-version) == 0.1.0-3 ]]'
 t "omarchy-edition is desktop" bash -c '[[ $(runuser -u tester -- omarchy-edition) == desktop ]]'
 t "omarchy-hw-aarch64-jetson reads the device tree (absent in a container: false)" bash -c '! runuser -u tester -- omarchy-hw-aarch64-jetson'
 
@@ -75,7 +75,7 @@ echo "=== package lists for the Jetson desktop, resolved against the repositorie
 as_tester 'OMARCHY_PATH=/usr/share/omarchy /usr/bin/omarchy-pkg-defaults aarch64-jetson' >/tmp/desk.list 2>/tmp/desk.err; echo "pkg-defaults exit $?; $(wc -l </tmp/desk.list) names; stderr: $(head -c 300 /tmp/desk.err)"
 t "the excluded names are not in the list" bash -c '! grep -xE "nvim|vi|omarchy-hyprland-titlebars" /tmp/desk.list'
 t "neovim and wf-recorder are in the list" bash -c 'grep -qx neovim /tmp/desk.list && grep -qx wf-recorder /tmp/desk.list'
-t "every name resolves from the repositories (dry run)" bash -c 'mapfile -t n </tmp/desk.list; pacman -Sp --print-format "%n" "${n[@]}" >/tmp/dry.txt 2>/tmp/dry.err; rc=$?; echo "targets+deps: $(wc -l </tmp/dry.txt)"; cat /tmp/dry.err | head -20; exit $rc'
+t "every name resolves from the repositories (dry run; names installed from the local files above are skipped)" bash -c 'mapfile -t n < <(grep -vxFf <(pacman -Qq) /tmp/desk.list); pacman -Sp --print-format "%n" "${n[@]}" >/tmp/dry.txt 2>/tmp/dry.err; rc=$?; echo "targets+deps: $(wc -l </tmp/dry.txt)"; cat /tmp/dry.err | head -20; exit $rc'
 
 echo "=== omarchy-remote-vnc, against stand-ins for hyprctl and wayvnc"
 stub=/tmp/stub; mkdir -p $stub /run/user/1000 && chown tester /run/user/1000
@@ -92,7 +92,7 @@ cat >$stub/wayvnc <<'SH'
 echo "wayvnc $*" >>"$STUB_LOG"
 SH
 chmod +x $stub/*
-vnc() { rm -rf /tmp/stubstate; mkdir -p /tmp/stubstate; : >/tmp/stub.log; chown -R tester /tmp/stubstate /tmp/stub.log
+vnc() { rm -rf /tmp/stubstate /tmp/stub.log; mkdir -p /tmp/stubstate; : >/tmp/stub.log; chown -R tester /tmp/stubstate /tmp/stub.log
   runuser -u tester -- env PATH="$stub:/usr/bin" HOME=/home/tester XDG_RUNTIME_DIR=/run/user/1000 HYPRLAND_INSTANCE_SIGNATURE=fake STUB_LOG=/tmp/stub.log STUB_STATE=/tmp/stubstate "$@"; }
 vnc env STUB_MONITORS='[]' omarchy-remote-vnc run; echo "exit $?"; cat /tmp/stub.log
 t "no monitor: creates the headless output, sets its mode, captures it on a private unix socket" bash -c 'grep -q "^hyprctl output create headless VNC-1" /tmp/stub.log && grep -q "^hyprctl eval hl.monitor.*VNC-1.*1920x1080@30" /tmp/stub.log && grep -q "^wayvnc -o VNC-1 -f 30 --render-cursor unix:/run/user/1000/omarchy-vnc.sock" /tmp/stub.log'

@@ -85,12 +85,12 @@ run() {
   command -v wayvnc >/dev/null || die "wayvnc is not installed"
   find_instance || die "no running Hyprland session"
 
-  local args=(-o "$output" -f "$fps" --render-cursor)
+  local auth_args=()
   case $listen in
     unix:*) rm -f "${listen#unix:}" ;;
     *)
       [[ -f $config_dir/config ]] || die "a TCP listener needs authentication: run 'omarchy-remote-vnc setup-tcp' first"
-      args+=(-C "$config_dir/config")
+      auth_args=(-C "$config_dir/config")
       ;;
   esac
 
@@ -103,6 +103,8 @@ run() {
     hyprctl output create headless "$output" >/dev/null 2>&1 || die "could not create the headless output $output"
     set_monitor "$output" "$mode" || die "could not set $output to $mode"
   fi
+  # built after the output is known: with a physical monitor attached $output is that monitor, not VNC-1
+  local args=(-o "$output" -f "$fps" --render-cursor "${auth_args[@]}")
 
   echo "omarchy-remote-vnc: capturing $output, listening on $listen" >&2
   exec wayvnc "${args[@]}" "$listen"
