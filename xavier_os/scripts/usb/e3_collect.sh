@@ -138,7 +138,7 @@ for m in host1x host1x_fence host1x_nvhost nvmap nvgpu nvsciipc mc_utils; do lsm
 lsmod | awk '$1 == "nvidia" {f = 1} END {exit !f}' && pf "module nvidia (NVRM-only)" INFO "loaded (X2b state)" || pf "module nvidia (NVRM-only)" INFO "not loaded (X2a state)"
 t=$(cat /proc/sys/kernel/tainted 2>/dev/null || echo 0)
 if (((t & ~(1 | 4096)) == 0)); then pf "taint" PASS "$t ($(taint_decode "$t"); P/O = out-of-tree modules are expected)"; else pf "taint" FAIL "$t ($(taint_decode "$t")): beyond P/O (E = unsigned module?)"; fi
-n=$(dmesg | grep -ciE "Oops|BUG:|Call trace|WARNING:|RIP:|Internal error" || true)
+n=$(dmesg | grep -cE "Oops|BUG:|Call [Tt]race|WARNING:|RIP:|Internal error" || true)   # case sensitive: a userspace "Warning:" (zram generator) is not a kernel WARNING
 [[ $n == 0 ]] && pf "no Oops/BUG/WARN" PASS "0 lines" || pf "no Oops/BUG/WARN" FAIL "$n lines (see the section above)"
 n=$(dmesg | grep -ciE "nvgpu.*(fail|error|timed out|timeout)|mmu fault|sched error|pbdma intr|gr exception" || true)
 [[ $n == 0 ]] && pf "nvgpu error lines" PASS "0" || pf "nvgpu error lines" FAIL "$n (first: $(dmesg | grep -iE 'nvgpu.*(fail|error|timed out|timeout)|mmu fault|sched error|pbdma intr|gr exception' | head -1))"
@@ -161,7 +161,7 @@ c=$(readlink -f /usr/local/cuda-12.2/lib64/libcublas.so.12 2>/dev/null || true)
 n=$(ls /usr/lib/firmware/gv11b 2>/dev/null | wc -l || true); ((n > 0)) && pf "gv11b firmware" PASS "$n files" || pf "gv11b firmware" FAIL "none in /usr/lib/firmware/gv11b"
 want=$(expect_emc); got=$(emc_rate)
 if [[ -z $want ]]; then pf "EMC rate" INFO "reads $got Hz (no pin configured / EXPECT_EMC empty)"
-elif [[ $got == "$want" ]]; then pf "EMC rate" PASS "$got Hz"; else pf "EMC rate" FAIL "reads $got Hz, expected $want"; fi
+elif awk -v g="$got" -v w="$want" 'BEGIN {d = g - w; if (d < 0) d = -d; exit !(w > 0 && d / w < 0.001)}'; then pf "EMC rate" PASS "$got Hz (pin $want Hz, +-0.1 %: 1331 MHz is really 1331.2 MHz)"; else pf "EMC rate" FAIL "reads $got Hz, expected $want"; fi
 systemctl is-active --quiet sddm.service 2>/dev/null && pf "sddm" INFO "active (L3 has no display driver: the L3 drop-in should have stopped it)" || pf "sddm" INFO "not active (expected on L3)"
 }
 if ((DRY)); then echo "(dry run) checklist skipped"; else checklist; fi

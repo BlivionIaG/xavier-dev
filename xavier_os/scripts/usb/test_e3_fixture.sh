@@ -77,7 +77,7 @@ loader_tests() {
   [[ ! -s $calls ]] && ok "  no modprobe call with GPU_AUTOLOAD=no" || bad "  auto loaded modules with GPU_AUTOLOAD=no"
   check_fail "loader load: no device nodes -> fails (30 s wait stubbed)" "${E[@]}" bash "$L" load
   grep -q 'no .*nvgpu/igpu0/ctrl' "$T/last.out" && ok "  says which node is missing" || bad "  no 'missing node' message"
-  check "  load order host1x, host1x-fence host1x-nvhost, nvmap, nvgpu devfreq_timer=delayed" bash -c "[[ \$(tr '\n' '|' <'$calls') == 'modprobe -v host1x|modprobe -v host1x-fence host1x-nvhost|modprobe -v nvmap|modprobe -v nvgpu devfreq_timer=delayed|' ]]"
+  check "  load order host1x, host1x-fence, host1x-nvhost, nvmap, nvgpu devfreq_timer=delayed" bash -c "[[ \$(tr '\n' '|' <'$calls') == 'modprobe -v host1x|modprobe -v host1x-fence|modprobe -v host1x-nvhost|modprobe -v nvmap|modprobe -v nvgpu devfreq_timer=delayed|' ]]"
   $SUDO mknod -m 666 "$D/nvmap" c 1 3; $SUDO mknod -m 666 "$D/nvgpu/igpu0/ctrl" c 1 3
   : >"$calls"
   check "loader load with the nodes present: succeeds" "${E[@]}" bash "$L" load

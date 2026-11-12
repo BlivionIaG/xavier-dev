@@ -272,7 +272,7 @@ gen_loader() {
 #!/bin/bash
 # managed by stage_mainline_e3.sh config
 # xavier-gpu-load - load the out-of-tree Tegra GPU stack (R36.5 nvgpu/nvmap/host1x) of the *-gpu mainline kernel, in the order of report 16:
-#   xavier-gpu-load load      host1x; host1x-fence host1x-nvhost; nvmap (+nvsciipc); nvgpu (+mc-utils, governor_pod_scaling); waits for the nodes
+#   xavier-gpu-load load      host1x; host1x-fence; host1x-nvhost; nvmap (+nvsciipc); nvgpu (+mc-utils, governor_pod_scaling); waits for the nodes
 #   xavier-gpu-load nvidia    X2: also the NVRM-only nvidia.ko (+tegra-dce, tsecriscv, host1x-nvhost); makes /dev/nvidiactl + /dev/nvidia0 if udev did not
 #   xavier-gpu-load unload    rmmod in reverse order (experiment aid; a failing nvgpu unload can hang the board: prefer a reboot)
 #   xavier-gpu-load status    lsmod, nodes, devfreq; changes nothing
@@ -301,7 +301,8 @@ nodes() { ls -l "$DEVD/nvmap" "$DEVD/host1x-fence" "$DEVD/nvgpu/igpu0/ctrl" "$DE
 do_load() {
   local i
   step host1x
-  step host1x-fence host1x-nvhost
+  step host1x-fence
+  step host1x-nvhost
   # shellcheck disable=SC2086
   step nvmap $GPU_NVMAP_ARGS
   # shellcheck disable=SC2086
