@@ -87,6 +87,24 @@ t29() { want DISP-29 || return
 
 t30() { want DISP-30 || return; res DISP-30 SKIP "manual: plug a DP or USB-C DP-alt sink into a USB-C port; expect $C-DP-1/DP-2 connected + EDID; needs hardware (none attached in report 28)"; }
 
-for t in t20 t21 t22 t23 t24 t25 t26 t27 t28 t29 t30; do $t; done
+# DISP-32: CMA leak guard (report 28 section 11): N modeset round trips 1080p60 -> 720p60 -> 1080p60 through Hyprland; every leg makes aquamarine allocate a NEW swapchain
+# (8.0 MiB x3 at 1080p, 3.5 MiB x3 at 720p). With the OOT cached-pin leak (patch 0405) each round trip burns ~35 MiB for good; fixed = drift ~0.
+t32() { want DISP-32 || return
+  [ "$MODESETS" = 1 ] || { res DISP-32 SKIP "mutating (modesets): needs --with-modesets"; return; }
+  local n=${DSP_LEAK_TRIPS:-3} start end i; start=$(cmafree)
+  [ "$start" -ge $((CMA_MIN + 40 * n)) ] || { res DISP-32 SKIP "CmaFree $start MiB < $((CMA_MIN + 40 * n)) MiB (guard: a leaking kernel would take 40 MiB per trip)"; return; }
+  export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE; HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr 2>/dev/null | head -1)
+  mon() { hyprctl eval "hl.monitor({ output = \"HDMI-A-1\", mode = \"$1\", position = \"0x0\", scale = 1 })" >/dev/null 2>&1; sleep 5; }
+  for i in $(seq 1 "$n"); do
+    [ "$(cmafree)" -ge $((CMA_MIN)) ] || { hyprctl reload >/dev/null 2>&1; res DISP-32 FAIL "stopped in trip $i: CmaFree $(cmafree) MiB < $CMA_MIN (started at $start): LEAK"; return; }
+    mon 1280x720@60; mon 1920x1080@60
+  done
+  hyprctl reload >/dev/null 2>&1; sleep 4; end=$(cmafree)
+  [ $((start - end)) -le 16 ] && res DISP-32 PASS "$n round trips, CmaFree $start -> $end MiB (drift $((end - start)) MiB <= 16)" \
+    || res DISP-32 FAIL "$n round trips, CmaFree $start -> $end MiB: $((start - end)) MiB lost for good (cached DC pin mapping keeps the GEM object alive; patch 0405)"; }
+
+t33() { want DISP-33 || return; res DISP-33 SKIP "manual/needs DRM master: stop sddm, run tests/cma_leak_repro gem|fb|scanout (README section 'leak reproducer'); PASS = drift <= 16 MiB in all three"; }
+
+for t in t20 t21 t22 t23 t24 t25 t26 t27 t28 t29 t30 t32 t33; do $t; done
 [ "$nfail" = 0 ] || rc=1
 echo "disp2x: $nfail FAIL"; exit $rc
