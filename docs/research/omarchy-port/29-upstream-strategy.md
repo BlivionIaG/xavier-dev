@@ -1,6 +1,6 @@
 # 29. Upstream strategy: fork vs upstream PR for Omarchy on the Xavier
 
-Date: 2026-11-12. Author: UpstreamStrategy (research and drafts only). Status: **recommendation, awaiting the user's decision (section 7)**.
+Date: 2026-11-12. Author: UpstreamStrategy (research and drafts only). Status: **decided: hybrid, private first (section 7); experiments T1/T2/T3/T5 done (section 9)**.
 Nothing was sent anywhere: no fork, issue, PR, comment, star, account or repository was created; every network access was a read (web pages,
 `git ls-remote`, shallow clones into `/tmp/up/` and `/tmp/up-armforks/`, HTTP GET of the public package databases, one public USPTO status page).
 Companion drafts: `docs/upstream/{discussion-draft,patch-split-plan,fork-readme-draft,rebase-per-release-checklist}.md`;
@@ -14,16 +14,15 @@ Statements not observed are marked [INFERENCE]. Dates are 2026 unless written ou
 1. **Do not run a long-lived fork. Keep a thin patch queue downstream and send the generic pieces upstream first (option C, hybrid).**
    Upstream's own design asks for exactly this: platform code is named `aarch64-<family>`, boot chains go behind `omarchy-lifecycle-dispatch` into a
    separate platform package, and "the default is to get it fixed upstream" (`AGENTS.md` at `quattro` `ac6cb9c`, section "Platforms").
-2. Measured today: our 12 patches against `v4.5.0` apply to `quattro` (501 commits later) with **one rejected test hunk**, and **patch 0005 is
+2. Measured today (T1, section 9.1): our 12 patches against `v4.5.0` apply to `quattro` (501 commits later) with **no reject** (two patches with a fuzzy hunk to re-cut), and **patch 0005 is
    already merged upstream (#17035)**. The downstream carries about 56 touched files; only 20 changed upstream in 501 commits. A rebase costs minutes to
    a few hours (section 3.7).
 3. Two of our most "Jetson-policy" patches are going stale by themselves: Omarchy's **edge** channel already ships `hyprland 0.57.2`, `aquamarine 0.16.0`,
    `omarchy-hyprland-titlebars 0.4.0` (depends `hyprland=0.57.2`) and an aarch64 `vi` (measured 2026-11-12; section 2.3), so patches 0006 and 0009 can disappear at
-   the next stable promotion, or earlier by moving the Jetson to the edge channel (to be tested: task T2).
+   the next stable promotion, or earlier by moving the Jetson to the edge channel (T2 confirmed on 2026-11-12 that the full Jetson package set resolves and installs there with stock order, section 9.2).
 4. The upstream is welcoming to ARM and to outside work but has **no Jetson/NVIDIA team** and tests every change by booting x86/ARM VMs; a Xavier cannot
    be in their CI. Expect a "yes to generic fixes, maybe to a platform name if you maintain it" answer [INFERENCE]. The Discussion draft asks exactly that.
-5. **User decision needed now** (section 7): which GitHub identity/org hosts a public downstream repo, and whether a human posts the Discussion.
-   The local Mac has a `gh` configuration and a global git identity named `BlivionIaG`; whether that is the account to use is the user's call.
+5. **Decisions taken (section 7):** hybrid; the user's own GitHub account when a repository is needed; the AI-disclosure line stays in the drafts; **nothing is public for now**, the first 30 days are private (section 6). The experiments T1/T2/T3/T5 ran on 2026-11-12 (section 9): the series applies without reject to the tip; the edge channel makes 0009 and most of 0006 unnecessary (`nvim` already is); the stock `omarchy-settings` pair cannot replace our package yet; the version scheme sorts correctly.
 
 ## 1. Upstream facts
 
@@ -150,7 +149,7 @@ patch queues and pinned-commit overlays survive. Our setup (pinned commit + `for
 ## 2. Our patch series mapped to upstreamability
 
 Base `v4.5.0` (`ac2690cd`). Classification: **G** generic aarch64/software-rendering/networking (upstream-able), **P** platform-specific to a Jetson (upstream via the existing extension points or a
-platform package), **D** downstream-only. Trial application of the series (minus 0005) on the `quattro` tip: all apply except one test hunk of 0010.
+platform package), **D** downstream-only. Trial application of the series on the `quattro` tip (T1, section 9.1): no reject; 0005 already upstream; 0010 and 0011 apply with one fuzzy hunk each.
 
 | # | Patch (lines +/-) | What it changes | Class | Upstream path | Fate expected |
 |---|---|---|---|---|---|
@@ -159,11 +158,11 @@ platform package), **D** downstream-only. Trial application of the series (minus
 | 0003 | `server-edition-update-and-theme-guards` (+35 -9) | guards in `omarchy-update`, `-restart`, `omarchy-theme-set`, `omarchy-snapshot` | same | same | same |
 | 0004 | `omarchy-lite-package-name` (+5 -2) | `omarchy-version` / `omarchy-update-available` know `omarchy-lite` | D | no | lite only |
 | 0005 | `hyprland-software-rendering-upstream` (+724 -7) | animations/blur/shadows off on a software renderer | G | **already upstream, #17035** | delete at next rebase |
-| 0006 | `jetson-excluded-packages` (+77 -6) | `install/omarchy-<platform>-excluded.packages`; excludes `nvim`, `vi`, `omarchy-hyprland-titlebars`; adds `neovim`, `wf-recorder` | D (conflicts with "fix it upstream" stance) | no mechanism PR; ask for `vi`/`nvim` on aarch64 stable | **expires at stable promotion** (edge already has `vi`; titlebars 0.4.0 depends `hyprland=0.57.2`) |
+| 0006 | `jetson-excluded-packages` (+77 -6) | `install/omarchy-<platform>-excluded.packages`; excludes `nvim`, `vi`, `omarchy-hyprland-titlebars`; adds `neovim`, `wf-recorder` | D (conflicts with "fix it upstream" stance) | no mechanism PR; ask for `vi` on aarch64 stable | **expires at stable promotion** (edge already has `vi`; titlebars 0.4.0 depends `hyprland=0.57.2`); the `nvim` exclusion is **already obsolete** (ALARM `neovim` provides `nvim`, section 9.2) |
 | 0007 | `jetson-software-rendering-defaults` (+57) | install-time `no-animations`, `window-opaque`, `screensaver-off` on a Jetson | P (with a G variant: do it in the #17035 probe) | PR-4, or the generic variant if Core prefers | carry |
 | 0008 | `omarchy-desktop-package-name` (+39 -3) | `omarchy-version`/`update-available` look for `omarchy-desktop` | D | no | disappears if the downstream stops replacing `omarchy` (T3) |
 | 0009 | `jetson-pacman-repository-order` (+145 -11) | `default/pacman/aarch64-jetson/`: ALARM current first, Omarchy last | D (Jetson policy) | no (PR-8) | **expires** when stable carries Hyprland >= 0.57 |
-| 0010 | `jetson-no-nvidia-driver-step` (+19) | `install/hardware/nvidia.sh` branch for a Jetson | P | PR-3 | carry; re-cut test hunk |
+| 0010 | `jetson-no-nvidia-driver-step` (+19) | `install/hardware/nvidia.sh` branch for a Jetson | P | PR-3 | carry; re-cut the test hunk (fuzz on the tip) |
 | 0011 | `jetson-session-client-gl-env` (+28) | `LIBGL_ALWAYS_SOFTWARE=1` for clients once Hyprland has its own renderer (`default/hypr/jetson-session.lua`) | P | PR-5; root cause belongs to aquamarine/Hyprland | carry |
 | 0012 | `first-run-network-without-networkmanager` (+45 -5) | `nm-online` replaced by a kernel route check when NetworkManager is not active | **G** | **PR-1, first** | merge, then delete |
 
@@ -183,7 +182,7 @@ The detailed PR list, sizes, risks and test evidence is `docs/upstream/patch-spl
 
 Our downstream replaces `omarchy` + `omarchy-settings` because the settings payload "carries Limine, plymouth and mkinitcpio assumptions that are unsafe on an L4TLauncher machine" (PKGBUILD header; report 10).
 If the stock pair could be installed unmodified (plus `omarchy-jetson-platform`), patches 0008 and most of the PKGBUILD would vanish and "downstream" would shrink to the platform package + 3-4 small patches.
-How unsafe the stock payload really is has not been tested in a clean container [INFERENCE]; this is task T3 (section 6) and the single largest lever on long-term maintenance.
+Measured in T3 (section 9.3, 2026-11-12): the stock pair resolves and installs on a clean ARM rootfs, but it has no Jetson detector, hard-depends on `plymouth`, and drops Limine, mkinitcpio, snapper and Plymouth configuration; so **0008 and the replacing package stay** for now. Whether those files are harmful on the board itself was not tested (no boot).
 
 ### 2.3 Measured package gaps on 2026-11-12 (HTTP GET of the public databases)
 
@@ -193,7 +192,7 @@ How unsafe the stock payload really is has not been tested in a clean container 
 | `aquamarine` | 0.15.1-1.3 | 0.15.1-1.3 | **0.16.0-1.1** |
 | `omarchy-hyprland-titlebars` | 0.2.2-2 (`hyprland=0.56.2`) | n/a | **0.4.0-1 (`hyprland=0.57.2`)** |
 | `vi` | absent | n/a | **1:070224-9** (x86 stable has it) |
-| package named `nvim` | absent everywhere in the Omarchy databases; `omarchy-nvim` depends `neovim>=0.9.0 git` | | |
+| package named `nvim` | absent everywhere in the Omarchy databases; `omarchy-nvim` depends `neovim>=0.9.0 git`. **But ALARM `extra/neovim 0.12.6-1` `Provides: nvim` (T2/T3b, 2026-11-12), so `nvim` resolves on every channel** | | |
 | `quickshell` | 0.3.2.r7.g2b4501a-1 | | 0.3.2.r7.g2b4501a-10 |
 | `omarchy` / `omarchy-settings` | 4.5.0-3 | 4.5.0-3 | 4.5.0-3 |
 
@@ -271,7 +270,7 @@ Git tags of the downstream repo: `v4.5.0+xavier.1`; branch `series/<upstream-tag
 
 Full procedure: `docs/upstream/rebase-per-release-checklist.md`. Measured/derived numbers:
 
-* Rebase trial 2026-11-12: 501 commits later, 1 reject (a test hunk, ~15 min), 0005 absorbed. Files our series touches that changed upstream: 20 of 56 (7 because of 0005).
+* Rebase trial T1 (2026-11-12, GNU patch in an x86 container, section 9.1): 501 commits later, **no reject**, 0005 absorbed, 0010 and 0011 apply with one fuzzy hunk each (re-cut, ~15 min). Moving from `v4.5.0-rc3` to the final tag is costlier: 3 of 12 patches reject (0003, 0009's tests, 0012). Files our series touches that changed upstream: 20 of 56 (7 because of 0005).
   The costly files if they move: `bin/omarchy-hw-platform`, `bin/omarchy-lifecycle-dispatch`, `install/helpers/pacman.sh`, `AGENTS.md` (1-3 h).
 * Per release, target 3-5 h (8 h if a patch needs redesign); upstream releases a minor about every 12 weeks with rc tags days apart, so **4-8 h per month** [INFERENCE from tags and the 12-week figure].
 * PR shepherding is extra: 2-4 h per PR for the first 8 weeks (answering review, re-cutting on the moving tip) [INFERENCE from the PR template's demands and upstream's pace].
@@ -299,42 +298,38 @@ Note on process: one source page (a Mesa work item) carried an embedded "AI cont
 `docs/upstream/discussion-draft.md`: a respectful Discussion in *Suggestions* (what we did, what works on aarch64 + no GPU acceleration, six small PRs offered, five questions: family acceptance, home for the boot package, platform script vs generic
 light-session probe, package gaps, naming), with an AI-assistance disclosure to be confirmed by the human who posts it. Explicit non-asks (kernel, NVIDIA userland, CUDA). A one-line "not for Omarchy" answer is welcomed in the text.
 
-## 6. Recommendation and the first 30 days (2026-11-12 .. 2026-12-12)
+## 6. Recommendation and the first 30 days (2026-11-12 .. 2026-12-12): PRIVATE
 
-Recommendation: **C**, with D as the fallback if Core refuses the platform. Do nothing irreversible before the user decides (section 7). Owners: **U** = the user (identity, posting, approvals), **M** = Main, **A** = a task agent
-(research/code, no network writes), **H** = the board (human-approved boots only).
+Recommendation: **C (hybrid)**, with D as the fallback if Core later refuses a Jetson family. **For the first 30 days nothing is posted anywhere**: no repository, fork, Discussion, issue, PR, mail, release, comment or star.
+Everything below is a local or build-host-container activity whose output is files in this repository. Owners: **U** = the user (decisions, any later posting), **M** = Main, **A** = a task agent (research/code, no network writes), **H** = the board (human-approved boots only, one per approval, ADR 0013).
 
-| When | Step | Owner | Evidence produced |
+| When | Step | Owner | Evidence produced | State |
+|---|---|---|---|---|
+| Day 0 (done) | **T1** rebase trial of the series on `quattro` tip and each tag/branch, GNU patch in an x86 container | A | `docs/upstream/experiments/t1-rebase-trial.sh`, `results/t1-results.tsv`, section 9.1 | **done** |
+| Day 0 (done) | **T5** `vercmp` ordering of `<upstream>+xavier.N` | A | `experiments/t5-vercmp.sh`, `results/t5-vercmp.txt`, section 9.4 | **done** |
+| Day 0 (done) | **T2** edge channel without 0006/0009 in the clean ALARM container (1 CPU, niced) | A | `experiments/t2-edge-channel.sh`, `results/t2-edge-channel.log`, section 9.2 | **done** |
+| Day 0 (done) | **T3** stock `omarchy` + `omarchy-settings` + `omarchy-jetson-platform` in the clean ALARM container | A | `experiments/t3-stock-omarchy.sh`, `results/t3-stock-omarchy.log`, section 9.3 | **done** |
+| Day 1-5 | **Re-cut patch 0012** (`is-enabled` guard, section 2.1) and the 0010/0011 fuzz hunks so each applies with zero fuzz on the `quattro` tip; re-run T1 | A | new `0012` and re-cut files under `xavier_os/packages/omarchy-desktop/`, T1 log with no fuzz | open |
+| Day 1-10 | Prepare the PR branches as **local patch files** only (`docs/upstream/patch-split-plan.md`), each with its test and the Verification text; fill `[HUMAN]` markers last | A | `docs/upstream/` drafts, local `git format-patch` output, unsent | open |
+| Day 5-15 | Decide from T2/T3 whether to drop 0006/0009 on the edge channel now, and whether the downstream can stop replacing the stock pair (section 9) | M + U | ADR note; PKGBUILD change only after a board-validated boot (H) | open |
+| Day 10-20 | If the user later chooses to go public: create the repository on the user's own account, run the NVIDIA/secrets scan, mail `foundation@omarchy.org` about naming, then post the Discussion | **U (human)** | Discussion URL | **gated: not before the user says so** |
+| Day 20-30 | Rebase the private queue on the next tag or rc if one exists (checklist), adopt `<upstream>+xavier.N` (T5 says it orders correctly), record hours | A + H | one approved board boot, validation baseline 109/0 held | open |
+| Day 30 | Review: hours per rebase vs section 3.7, rebase pain, whether a public step is still wanted | M + U | update of section 3.7 numbers | open |
+
+Not on the list: any move of kernel, NVIDIA userland or CUDA work upstream (section 4); a long-lived fork; any change to the board without an approved boot.
+
+## 7. Decisions (taken 2026-11-12, relayed by Main) and what they change
+
+| # | Question | Decision | Consequence |
 |---|---|---|---|
-| Day 0-2 | Decision of section 7 (identity/org, who posts, AI-disclosure wording) | U | ADR 0015 status Accepted/Rejected |
-| Day 0-3 | **T1** rebase trial as a repo script: apply series minus 0005 on `quattro` tip and on each tag; commit the re-cut 0010 test hunk | A | log of `patch -Np1` results; `docs/upstream/` note |
-| Day 0-3 | **T2** edge-channel experiment on build-host (container, no board): `omarchy-pkg-defaults aarch64-jetson` resolution with stock `aarch64` templates on `edge` + `omarchy-desktop` installability without 0009 and 0006 (`t1-installability.sh` variant) | A | pass/fail table; decides whether 0006/0009 can go **now** |
-| Day 0-5 | **T3** stock-payload experiment on build-host: install unmodified `omarchy` + `omarchy-settings` (stable aarch64) + `omarchy-jetson-platform` in the clean ALARM container, list conflicts/collisions/hooks that would run (Limine, mkinitcpio, plymouth, sddm) | A | file list; answer to "how thin can the downstream get" |
-| Day 1-3 | Email `foundation@omarchy.org`: naming of a public repo/packages ("for Omarchy"); ask nothing else | U | reply (or none) |
-| Day 2-5 | Create the public repo (name per 3.4), `LICENSE` files, README from `fork-readme-draft.md`, move patches + PKGBUILDs + validation harness (no NVIDIA material, no secrets; run a secrets/NVIDIA-binary scan first) | M/A then U pushes | public URL for the Discussion |
-| Day 3-7 | Post the Discussion (`discussion-draft.md`), pointer in Discord `#omarchy-on-other` | **U (human)** | Discussion URL |
-| Day 7-10 | If no objection after 7 days or on a positive answer: PR-1 (first-run network) with the test; Verification section from report 25 + a board re-run after redeploying 0.1.0-4 | U sends; A prepares branch | PR URL, CI green |
-| Day 10-20 | PR-2 (platform detector) -> PR-3 (nvidia.sh) after PR-2 is accepted or discussed; keep each PR rebased on `quattro` | U/A | PRs, review notes |
-| Day 14 | GitHub arm64 CI + nightly tracking job (checklist section 6), first run on `quattro` tip | A | CI badge, issue-per-conflict template |
-| Day 14-21 | Ask in the Discussion about the package home; prepare an `omarchy-pkgs` recipe for `omarchy-jetson-platform` only if Core says yes (PR-6 depends on it) | U/A | recipe branch (unsent) |
-| Day 20-30 | Rebase to the next rc/tag if one exists; adopt version scheme `<upstream>+xavier.N`; verify `vercmp` ordering (T5); retag; board validation (one approved boot) | A + H | validation 109/0 baseline held; checklist timings recorded |
-| Day 30 | Review: merged/declined PRs, hours spent vs section 3.7, decide whether the platform family stays downstream | M + U | update of this report's section 3.7 numbers |
+| D-1 | How do we treat Omarchy? | **Hybrid**: a thin patch queue downstream plus small upstream PRs (option C) | no long-lived fork, no mirror of the tree; generic PRs first |
+| D-2 | Identity | "for now it's just a fork on my GitHub, I don't care": the public identity is **the user's own GitHub account**; the account name stays a `[HUMAN]` fill in every draft; credentials were never read | a fork or repository is created on that account only when needed, by the human; nothing is created now |
+| D-3 | AI-assistance disclosure | not a concern for the user now; **the disclosure line stays in every draft** because Hyprland, OE4T and the kernel require it and Omarchy welcomes it | drafts keep the `AI-assisted` line; a human still writes and posts every message |
+| D-4 | Public/private split | **NOT PUBLIC YET: nothing is published now.** Maybe later a "bundle or special image" recipe for other users. When public: recipes + MIT/Apache material only; NVIDIA-derived material stays private | the first 30 days are private (section 6); no repository, Discussion, PR, mail or release is made |
 
-Not on the list: any move of kernel, NVIDIA userland or CUDA work upstream (section 4); a long-lived fork; any change to the board.
+ADR 0015 records the four decisions (status Accepted-private-first). The reasoning that led to hybrid (sections 1-3) is unchanged; only the timing and the public/private boundary were fixed by the user.
 
-## 7. Decision the user must make now (ask-ready)
-
-**D-1. How do we treat Omarchy?** (this is the "fork vs upstream PR" question)
-
-* **Option 1, recommended: hybrid.** A small public patch-queue repo + upstream Discussion and small PRs. Cost: a GitHub identity, about 4-8 h/month, a few PR rounds; worst case = status quo plus generic fixes sent.
-* **Option 2: long-lived fork.** Full independence, no upstream contact, highest maintenance (12-20 h/month estimate), and the failure mode seen in section 1.6.
-* **Option 3: keep everything private for now.** Zero outbound risk and zero extra work, but no help from upstream, no shrinking of the patch queue, patch 0012 and the others never benefit anyone else.
-
-**D-2. Identity.** Which GitHub account owns the public repo and posts upstream: the existing `BlivionIaG` (visible in the Mac's global git config; unverified whether it is yours to use publicly) or a new org? (An org is easier to hand over and to give the Xavier/kernel work its own repo.)
-
-**D-3. Disclosure.** May the Discussion and PRs state that the work was done with AI coding agents under human review? (Recommended yes: the OE4T and Hyprland policies require disclosure and prohibit AI-written messages to maintainers, so the human must write the words; the Omarchy side welcomes it.)
-
-**D-4. Public/private split.** Agree that only the recipes and the MIT/Apache parts become public and everything NVIDIA-derived stays private.
+Still open for later (not needed in the first 30 days): the account/org name for the public repository, the day the first Discussion is posted, and whether a "bundle or image" recipe is wanted (it would need a naming answer from `foundation@omarchy.org` first, section 3.4).
 
 ## 8. Open items and what could not be established
 
@@ -342,8 +337,69 @@ Not on the list: any move of kernel, NVIDIA userland or CUDA work upstream (sect
 * Why #876 was closed, exact `omarchy-iso#251` / `omarchy-pkgs#240` dates, whether the `gb10`, `n1x-gb10`, `arm64-generic` branches are fully merged (GitHub API rate-limited; ArmForks).
 * Omarchy's Discord content and any private statements about forks; DHH's stance on "PRs without discussion" beyond the podcast summary (secondary source).
 * Legal reading of the trademark for derivative names: none published; the section 1.7 posture is a convention, not advice.
-* `vercmp` ordering of `4.5.0+xavier.1` and `4.6.0rc1+xavier.1` (T5), the edge-channel viability (T2), the stock payload on L4TLauncher (T3), the PR-1 test file layout against `test/shell.d/first-run-test.sh` (not read in detail).
+* The PR-1 test file layout against `test/shell.d/first-run-test.sh` (not read in detail). Resolved by the experiments of section 9: `vercmp` ordering (T5), edge-channel viability (T2), the stock payload (T3). Still unresolved: whether the stock payload's Limine/mkinitcpio files are harmful on the board itself (not testable without a boot; ADR 0013).
 * The NVIDIA patch path and OE4T chat channels were not found; the Hyprland vouch-request form was not followed.
+
+## 9. Experiment results (2026-11-12, build-host containers, no board, nothing sent)
+
+Method: `~/xavier-build/UpstreamStrategy/` on build-host, `nice -n 19`, `--cpus 1`, `docker run --platform linux/arm64` on `xavier-omarchy-clean` (clean Arch Linux ARM under qemu-user) for T2/T3, the x86 `archlinux` image for T1/T5. Scripts and raw logs are in `docs/upstream/experiments/` and `docs/upstream/experiments/results/`. Read-only against GitHub, `pkgs.omarchy.org`, `arm-*mirror.omarchy.org`.
+Pitfalls found on the way (the scripts now handle them): the clean image's sync databases can be *newer* than a channel's snapshot, so `pacman -Sy` leaves them and mixes channels (first T3 run: a spurious "could not satisfy dependencies" for `hyprland`; the sync databases are now deleted before `-Sy`); single-package `pacman -Sp` checks on an un-upgraded rootfs give partial-upgrade false negatives (first T2 dry run listed ten names that exist; after `-Syu` none); pacman inside a `while read` loop eats its stdin. The first T2 real-install log (`t2-edge-channel.log`) predates the database cleanup; the edge database state it relied on was re-checked in `t3b-stable-hyprland-resolution.log` (edge `extra` and `omarchy` dated 2026-11-12).
+
+### 9.1 T1: the series against upstream refs (`t1-rebase-trial.sh`, `results/t1-results.tsv`)
+
+GNU patch 2.x, `patch -Np1`, the 12 patches in order onto one tree per ref (a reject can cascade, as in a real rebase).
+
+| Ref | Commit | Result |
+|---|---|---|
+| `v4.5.0` (our base) | `ac2690cd` | 12/12 apply cleanly |
+| `quattro` tip (501 commits later) | `ac6cb9c7` | 0001-0004, 0006-0009, 0012 apply cleanly; **0005 absorbed** (9 hunks "previously applied", PR #17035); 0010 and 0011 apply with one fuzzy hunk each; **no reject** |
+| `v4.5.0-rc3` | `8d19ad75` | 0003 (`bin/omarchy-update`), 0009 (`channel-switch-test.sh`, `pacman-templates-test.sh`), 0012 (`install/user/first-run/wifi.sh`) reject; 0001 fuzz; rest apply |
+| `v4.5.0-rc2` | `5978d93a` | 0003, 0009 (test), 0012 reject; 0001 fuzz |
+| `v4.5.0-rc1` | `03ff1eff` | 0001 (4 hunks), 0003, 0005, 0009, 0012 reject |
+| `backport/v4-5-0-quattro-fixes` | `8bb77e45` | same pattern as rc3 (0003, 0009 test, 0012 reject; 0001 fuzz) |
+| `rc`, `dev` branches | `7e89cd20`, `1801adc1` | not on the 4.5 line (no `aarch64` platform code yet): rejects and errors from 0001 on; ignore |
+
+Reading: against the final line the series is healthy (no reject on `v4.5.0` or the tip, two fuzzy hunks to re-cut). The cost sits in rc-to-final churn: three patches (0003, 0009's tests, 0012's `wifi.sh`) touch files that moved between rc3 and the final tag; budget an hour per rc-to-final step. (An earlier trial with macOS's BSD `patch` saw one rejected hunk in 0010's test; the tool matters, and CI must use GNU patch.)
+
+### 9.2 T2: the Jetson desktop on the edge channel, without 0006 and 0009 (`t2-edge-channel.sh`, `results/t2-edge-channel.log`, `results/t2-edge-dry-resolution.log`)
+
+Repositories exactly as upstream's `default/pacman/aarch64/pacman-edge.conf`: `[omarchy]` edge first, then `core`/`extra`/`alarm` through `arm-mirror.omarchy.org`.
+
+| Check | Result |
+|---|---|
+| `hyprland`, `aquamarine`, `omarchy-hyprland-titlebars`, `vi`, `quickshell` | `omarchy/hyprland 0.57.2-2` (ALARM `extra` has 0.57.2-1, the Omarchy copy wins), `omarchy/aquamarine 0.16.0-1.1`, `omarchy/omarchy-hyprland-titlebars 0.4.0-1` (depends `hyprland=0.57.2`), `omarchy/vi 1:070224-9`, `omarchy/quickshell 0.3.2.r7.g2b4501a-10` |
+| `nvim` | no package of that name, **but ALARM `extra/neovim 0.12.6-1` now `Provides: nvim`** (checked on both channels, `t3b-stable-hyprland-resolution.log`): the `nvim` exclusion in patch 0006 is already obsolete |
+| the platform's package list without the exclusion file | 168 names against 165 with it (difference: `nvim`, `omarchy-hyprland-titlebars`, `vi`); every name resolves; the whole 168-name set (minus the local `omarchy-jetson-platform`) resolves in **one transaction: 721 targets+deps, 1.94 GiB**, exit 0 |
+| real install of the shipped `omarchy-desktop 0.1.0-4` + `omarchy-jetson-platform` + L4T doubles + `mise-bin`, dependencies from edge | exit 0 (`pacman -U` 5 min 11 s under qemu at one CPU); `hyprland 0.57.2-2`, `aquamarine 0.16.0-1.1`, `quickshell 0.3.2.r7.g2b4501a-10`; floors `hyprland>=0.57.0` and `aquamarine>=0.16.0` pass; `pacman -Qkk omarchy-desktop`: 3388 files, 0 altered |
+| titlebars and `vi` installed on top | exit 0 |
+| `hyprland --version` under qemu | `Hyprland 0.57.2 ... v0.57.2` |
+
+Conclusion: **on the edge channel, with Omarchy's stock order, patches 0009 (repository order) and 0006 (the `omarchy-hyprland-titlebars` and `vi` exclusions; `nvim` already) are not needed** for installability. What this does not show: that `edge` is a channel we want to follow (it is Omarchy's unstable channel; promotion edge to rc to stable is manual, section 1.2), that the 0.57.2 session works on the board (a boot would be needed: ADR 0013), or that mixing Omarchy-built and ALARM-built Hypr libraries is ABI-safe beyond what pacman's soname dependencies state.
+
+### 9.3 T3: the stock `omarchy` + `omarchy-settings` pair on a clean ARM rootfs with `omarchy-jetson-platform` (`t3-stock-omarchy.sh`, `t3b-...`, `results/t3-stock-omarchy.log`)
+
+Stable channel, stock `pacman-stable.conf` order, `-Syu` first, databases freshly synced.
+
+| Check | Result |
+|---|---|
+| closure of the stock pair | resolves: **223 targets+deps, 0.58 GiB**; the only boot-ish package pulled is `plymouth` (a hard dependency of `omarchy-settings`), plus `sddm`, `uwsm`, `pipewire`; **no `limine`, `mkinitcpio`, `snapper`, NVIDIA package** (they are optional dependencies of `omarchy-settings`: "limine: Bootloader the shipped /etc/mkinitcpio.conf.d/ and /etc/limine-entry-tool.d/ drop-ins are for") |
+| payload of `omarchy-settings` (768 files) | ships `/etc/limine-entry-tool.d/{omarchy-defaults,omarchy-uki}.conf`, five `/etc/mkinitcpio.conf.d/*.conf` (hooks, vconsole, thunderbolt, i2c-hid), `/etc/snapper/config-templates/omarchy`, the Plymouth theme, `/etc/sddm.conf.d/*`, six `/etc/sudoers.d/omarchy-*`, `60-omarchy-io-scheduler.rules`, `/etc/docker/daemon.json`, four libalpm hooks (update guard on every upgrade; Hyprland reload and sudo-grant revoke on `omarchy-settings`); its `.INSTALL` (144 lines) rewrites `/etc/os-release` (`ID=omarchy`), `/etc/plymouth/plymouthd.conf` and `/etc/skel/.bashrc` |
+| install of the pair with `-dd` | exit 0, no file conflict with `omarchy-jetson-platform` (31 files, none shared); the `.INSTALL` printed `ERROR: Temporary Omarchy sudo grants remain or their boot cleanup is missing` and `error: command failed to execute correctly` in the unbooted container ([INFERENCE]: a systemd/tmpfiles precondition; not investigated); the Limine, mkinitcpio, Plymouth and SDDM drop-ins landed in `/etc` |
+| does the stock tree know a Jetson? | **no**: `grep aarch64-jetson` over both packages finds 0 files; stock `omarchy-hw-platform` prints `aarch64` in the container, `omarchy-pkg-defaults aarch64-jetson` fails `unknown platform 'aarch64-jetson'`, there is no `omarchy-hw-aarch64-jetson` |
+
+Conclusion: **the downstream cannot become "stock pair + `omarchy-jetson-platform`" today.** Reasons, in order of weight: (1) without the detector (our 0001, upstream PR-2) a Xavier is the generic `aarch64` platform [INFERENCE: the Tegra194 device-tree token is unknown to stock], and the generic path assumes Limine/UKI, which `omarchy-lifecycle-dispatch` then drives; (2) `omarchy-settings` hard-depends on `plymouth` and drops Limine, mkinitcpio, snapper and Plymouth configuration that is dead weight at best and a trap at worst if `mkinitcpio` ever gets installed on the board [INFERENCE, not boot-tested]; (3) its scriptlet rewrites system identity files. So patch 0008 and the replacing `omarchy-desktop` package stay until upstream both merges PR-2/PR-6 and offers a platform-neutral settings payload (which is a design request to Core, not a PR we can write alone). The two PKGBUILD lines that matter remain `provides=("omarchy=<upstream>" "omarchy-settings=<upstream>")` and `conflicts`.
+
+### 9.4 T5: version scheme `<upstream>+xavier.<N>` (`t5-vercmp.sh`, `results/t5-vercmp.txt`)
+
+17 `vercmp` checks, 0 unexpected: `4.5.0-3 < 4.5.0+xavier.1-1 < 4.5.0+xavier.2-1 < 4.5.0+xavier.10-1 < 4.5.1-1 < 4.5.1+xavier.1-1`; `4.6.0rc1+xavier.1-1 < 4.6.0rc2+xavier.1-1 < 4.6.0+xavier.1-1` and `4.5.0+xavier.9-1 < 4.6.0rc1+xavier.1-1`; the dotted form `4.6.0.rc1` also sorts below the final; the current `0.1.0-4` is below all of them (an upgrade, no epoch needed); an epoch (`1:`) would beat everything and is not needed. One consequence to remember: `4.5.0+xavier.1` is *newer* than a plain `4.5.0`, so a dependency `omarchy=4.5.0` written by someone else is satisfied only through our explicit `provides=("omarchy=4.5.0")`, which the PKGBUILD already declares.
+
+### 9.5 What the results change
+
+1. **Patch 0006:** drop the `nvim` exclusion now (ALARM `neovim` provides it; keep `neovim` in the Jetson list only if we want it named explicitly: harmless), keep `vi` and `omarchy-hyprland-titlebars` until stable carries them for aarch64 and for Hyprland 0.57, or switch the Jetson to edge.
+2. **Patch 0009:** needed only while the Jetson follows stable (Hyprland 0.56.2); on edge the stock order works. Whether to follow edge is a policy decision for the user (it is Omarchy's unstable channel); the cheap, safe path is to keep 0006/0009 on stable until Omarchy promotes Hyprland 0.57 and to prepare the edge variant of the queue as an unsent branch to validate with one approved boot.
+3. **Patch 0008 and `omarchy-desktop`:** stay (T3).
+4. **Re-cut before any send:** 0012 (`is-enabled` guard, section 2.1), and 0010/0011 (fuzzy hunks on the tip).
+5. **Versioning:** adopt `<upstream>+xavier.<N>` with the next package change (T5 clears it).
 
 ## Sources (all read 2026-11-12 unless noted)
 
