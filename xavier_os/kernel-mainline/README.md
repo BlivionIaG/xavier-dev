@@ -27,6 +27,8 @@ KVER=6.18.63 ./fetch.sh                           # tarball + PGP + sha256sums.a
 KVER=6.18.63 PROFILE=boot ./build.sh all          # prep -> config(+check) -> Image/dtbs/modules -> package
 KVER=6.18.63 PROFILE=gpu  ./build.sh all && KVER=6.18.63 PROFILE=gpu ./build.sh oot && KVER=6.18.63 PROFILE=gpu ./build.sh ootpackage
 OOT_DISPLAY=1 KVER=6.18.63 PROFILE=gpu ./build.sh oot && OOT_DISPLAY=1 KVER=6.18.63 PROFILE=gpu ./build.sh ootpackage   # E4: also the display set (tegra-drm + tegra_wmark on the OOT host1x), no kernel rebuild
+XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=gpu ./build.sh all                       # stabilization kernel 6.18.63-xavier2-gpu (report 28): own WORK dir recommended, -xavier1* artifacts untouched
+OOT_DISPLAY=1 XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=gpu ./build.sh oot && OOT_DISPLAY=1 XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=gpu ./build.sh ootpackage   # its OOT/display set, against the NEW tree (module vermagic = release)
 KVER=7.3.4  PROFILE=boot  ./build.sh all          # canary / E1 candidate
 KVER=6.18.63 PROFILE=gpu  ./build.sh clean        # drop trees after copying artifacts (src/ and out/ stay)
 OBJS="drivers/net/ethernet/stmicro/stmmac/dwmac-dwc-qos-eth.o" VARIANT=e2 XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=boot ./build.sh objects   # E2 variant check (~1 min): base series + series.boot-e2
@@ -47,6 +49,7 @@ VARIANT=e2 XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=boot ./build.sh all
 | `fragments/*.config` | `00-boot` (EFI stub, NVMe/USB/UAS, filesystems, simpledrm, devmem), `10-tegra194`, `20-systemd-arch`, `30-gpu-oot`+`31-oot-owns-host1x` (gpu) or `32-mainline-display` (boot), `40-hardening`, `hardening-kmalloc-<series>` |
 | `container-build.sh` | in-container steps: `prep config kernel package oot ootpackage` and the fast `objects` (compile only `OBJS="path.o ..."`; no vmlinux, no modules). `ootpackage` writes the compute set; with `OOT_DISPLAY=1` also `...-oot-modules-display-<krel>.tar.zst` (compute set + `tegra-drm` + `tegra_wmark`, own merged `modules.*`, `oot-depmod-display.txt` must be empty; `MANIFEST.md` 5d) |
 | `check-config.sh` | every `CONFIG_X=v` / `# CONFIG_X is not set` line of every fragment must have landed after `olddefconfig` (renamed/removed symbols FAIL), plus invariants |
+| `fragment-report.sh` | the listing behind `check-config.sh`: one TSV line per requested symbol (`wanted`, `resolved`, `ok`/`promoted`/`FAIL`); `container-build.sh config` writes it to `out/<tag>/fragment-symbols.tsv` |
 | `check-modules.sh` | OOT module audit: license, vermagic, depends, signature, undefined symbols vs `Module.symvers` + the other OOT modules |
 | `apply-patches.sh` | zero-fuzz series applier |
 | `patches/linux/<series>/series.{boot,gpu}` | kernel patches (Cybrix/Armbian DT+EQOS, jetson-nixos) and our rebases; `series.<profile>-<VARIANT>` (e.g. `series.boot-e2`) = extra patches applied after the base series by `VARIANT=...` builds, the base series and the `-xavier1` artifacts stay untouched |

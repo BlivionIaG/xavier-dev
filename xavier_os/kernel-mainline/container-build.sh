@@ -83,6 +83,7 @@ config() {
   ( cd "$S" && KCONFIG_CONFIG="$B/.config" scripts/kconfig/merge_config.sh -m -O "$B" "$B/.config" "${frags[@]}" ) > "$OUT/merge_config.log" 2>&1
   "${MK[@]}" olddefconfig > "$OUT/olddefconfig.log" 2>&1
   "$K/check-config.sh" "$B/.config" "${frags[@]}" | tee "$OUT/check-config.log"
+  "$K/fragment-report.sh" "$B/.config" "${frags[@]}" > "$OUT/fragment-symbols.tsv" || true   # every requested symbol with wanted/resolved/status (check-config.sh above is the gate)
   cp "$B/.config" "$OUT/config-$KREL"
 }
 
