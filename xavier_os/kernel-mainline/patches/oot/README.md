@@ -142,3 +142,17 @@ runs the `request_firmware[_direct]()` call on a kworker (no outer lookup, so th
 the 30 series patches touches it). Verified: applies with zero fuzz on the pristine OE4T `3428d019` file and compiles with the exact Kbuild
 command of the 6.18.63-gpu build (`os/linux/.firmware.o.cmd`). To use it, append `nvgpu 0100-fw-nvgpu-request-firmware-from-kworker.patch`
 to `series` (after the `nv-nvgpu-0008` line) and rebuild `nvgpu.ko`; `series` is deliberately unchanged here.
+
+## `0200-nvhost-ctrl-legacy-syncpt-node.patch` (in `series`, functional addition, not API drift)
+
+The R36.5.2 userland (`libnvrm_host1x`, under `libcuda`) opens `/dev/nvhost-ctrl` whenever no tegra DRM render node exists and fails with
+CUDA error 801 without it (E3, report 21 section R); no module of the OOT set serves that node (`host1x-nvhost` is a helper library,
+`nvhost_client_device_init()` is only reached from the camera/DLA drivers). The patch adds a misc device `nvhost-ctrl` to the
+`host1x-nvhost` module that serves the legacy `NVHOST_IOCTL_CTRL_*` ABI (syncpoint read/incr/wait/waitex/waitmex, version,
+characteristics, module support, poll fds, sync fences/files, `ALLOC_SYNCPT`) on the OOT host1x's `host1x_syncpt_*`/`host1x_fence_*` API.
+Files: `nvidia-oot/drivers/gpu/host1x-nvhost/{Makefile,nvhost.c}` (explicit `module_init/exit` instead of `module_platform_driver()`,
+`nvhost_ctrl.o`), new `nvhost_ctrl.c` (~810 lines, GPL-2.0-only) and `nvhost_ctrl.h`. Same file also in
+`xavier_os/gpu-open/nvhost-ctrl/src/`, design, ABI table and board test in `xavier_os/gpu-open/nvhost-ctrl/`, analysis in
+`docs/research/omarchy-port/23-nvhost-ctrl.md`. Verified (6.18.63-gpu): applies with zero fuzz on the pristine files; compiles with the E3
+Kbuild flags (`-Werror`); the signed module passes the merged `depmod -e -E` (0 messages); only `host1x-nvhost.ko` differs from the E3
+tarball (`-nvhost1` tarball, report 23 section 7). **Not run on hardware** and not tried on the 7.3 series.
