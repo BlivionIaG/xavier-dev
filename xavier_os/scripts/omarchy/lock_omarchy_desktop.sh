@@ -5,9 +5,10 @@
 #   line. Read-only on the board; writes only --out (default: stdout).
 # Usage (ON THE BOARD): sudo bash lock_omarchy_desktop.sh [--out FILE]
 # Format: "# ..." header lines, then one "name version repo" line per `pacman -Q` entry, sorted by name, then "sha256  path" lines.
-#   repo = the first sync database (pacman.conf order) that lists exactly the installed version; "foreign" when none does
-#   (a package built locally and not in a database, or a version a database has since replaced).
-# The header holds no date or host name, so two locks of the same install are identical.
+#   repo = the first sync database (pacman.conf order) that lists exactly the installed version; "<repo>:db-differs" when no database lists
+#   that version but one lists the name (a rolling repository moved on after the install: the origin is known, the exact version is not
+#   installable from it any more); "foreign" when no database lists the name (a package built locally, not in any database).
+# The header holds no date or host name, so two locks of the same install are identical except for the "kernel running at lock time" line.
 # Owner: OmarchyInstall. (The file lives in xavier_os/lock/, which ReproPipeline owns; Main asked for this one file there.)
 set -euo pipefail
 export LC_ALL=C
@@ -31,10 +32,13 @@ generate() {
   echo "# kernel running at lock time: $(uname -r)"
   echo "# omarchy-desktop: $(pacman -Q omarchy-desktop | cut -d' ' -f2), hyprland: $(pacman -Q hyprland | cut -d' ' -f2), packages: $(pacman -Q | wc -l)"
   echo "# columns: name version repo"
-  # pacman -Sl lists "repo name version [installed]" in pacman.conf order: the first line whose version is the installed one wins.
+  # pacman -Sl lists "repo name version [installed]" in pacman.conf order: the first line whose version is the installed one wins; the
+  # first line with the name at any version is the fallback origin.
   awk 'NR == FNR { inst[$1] = $2; next }
-       { name = $2; if ((name in inst) && inst[name] == $3 && !(name in src)) src[name] = $1 }
-       END { for (n in inst) printf "%s %s %s\n", n, inst[n], (n in src) ? src[n] : "foreign" }' <(pacman -Q) <(pacman -Sl) | sort
+       { name = $2; if (!(name in inst)) next
+         if (!(name in any)) any[name] = $1
+         if (inst[name] == $3 && !(name in src)) src[name] = $1 }
+       END { for (n in inst) printf "%s %s %s\n", n, inst[n], (n in src) ? src[n] : ((n in any) ? any[n] ":db-differs" : "foreign") }' <(pacman -Q) <(pacman -Sl) | sort
   echo "# sha256 of the config files the install scripts placed (files.manifest) and of /etc/pacman.conf"
   { cat "$STATE_DIR/files.manifest"; sha256sum /etc/pacman.conf; } | sort -k2
 }

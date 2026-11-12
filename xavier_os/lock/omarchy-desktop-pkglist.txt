@@ -1,6 +1,6 @@
 # Omarchy desktop lock (lock_omarchy_desktop.sh): installed packages, then the sha256 of the files the install scripts placed.
-# kernel running at lock time: 6.18.63-xavier1
-# omarchy-desktop: 0.1.0-3, hyprland: 0.57.2-1, packages: 903
+# kernel running at lock time: 5.10.216-tegra
+# omarchy-desktop: 0.1.0-4, hyprland: 0.57.2-1, packages: 911
 # columns: name version repo
 abseil-cpp 20260817.0-2 extra
 acl 2.4.0-1 core
@@ -9,7 +9,7 @@ adwaita-fonts 51.0-2 extra
 adwaita-icon-theme 51.0-1 extra
 adwaita-icon-theme-legacy 46.2-3 extra
 aether 4.32.0-2 omarchy
-alsa-card-profiles 1:1.6.10-1 extra
+alsa-card-profiles 1:1.6.10-1 extra:db-differs
 alsa-lib 1.2.16.1-1 extra
 alsa-topology-conf 1.2.5.1-4 extra
 alsa-ucm-conf 1.2.16.1-1 extra
@@ -36,12 +36,12 @@ bc 1.08.2-1 extra
 benchmark 1.10.0-1 extra
 binutils 2.46+r70+g155188ea10a7-1 core
 bison 3.8.2-8 core
-bluez 5.87-2 extra
-bluez-libs 5.87-2 extra
+bluez 5.87-2 extra:db-differs
+bluez-libs 5.87-2 extra:db-differs
 bluez-tools 0.2.0-6 extra
-bluez-utils 5.87-2 extra
+bluez-utils 5.87-2 extra:db-differs
 bolt 0.9.11-3 extra
-boost-libs 1.92.0-1 extra
+boost-libs 1.92.0-1 extra:db-differs
 brightnessctl 0.5.1-3 extra
 brotli 1.2.1-1 core
 btop 1.4.7-1 extra
@@ -59,12 +59,12 @@ cliamp 2.4.0-1 omarchy
 clucene 2.3.3.4-17 extra
 cmake 4.4.5-1 extra
 containerd 2.4.2-1 extra
-coreutils 9.12-2 core
+coreutils 9.12-2 core:db-differs
 cpio 2.15-3 extra
 cppdap 1.58.0-3 extra
 cpptrace 1.0.4-2 extra
 cracklib 2.10.3-1 core
-cryptsetup 2.8.8-1 core
+cryptsetup 2.8.8-1 core:db-differs
 cuda-compat-12-2 12.2.34086590-1 xavier-os
 cuda-cublas-12-2 12.2.2-1 xavier-os
 cuda-cublas-dev-12-2 12.2.2-1 xavier-os
@@ -78,7 +78,7 @@ cuda-tools-12-2 12.2.2-1 xavier-os
 cups 2:2.4.20-1 extra
 cups-filters 2.0.1-3 extra
 cups-pk-helper 0.2.7-2 extra
-curl 8.23.0-1 core
+curl 8.23.0-1 core:db-differs
 dav1d 1.5.4-1 extra
 db5.3 5.3.28-7 core
 dbus 1.16.2-2 core
@@ -91,7 +91,7 @@ debugedit 5.4-1 core
 default-cursors 3-1 extra
 desktop-file-utils 0.29-1 extra
 device-mapper 2.03.44-1 core
-dhcpcd 10.5.2-1 extra
+dhcpcd 10.5.2-1 extra:db-differs
 diffutils 3.12-2 core
 disktree-bin 0.11.0-3 omarchy
 djvulibre 3.5.30.1-1 extra
@@ -109,7 +109,7 @@ enchant 2.8.21-1 extra
 evince 1:48.4-2 extra
 ex-vi-compat 3-1 extra
 exempi 2.6.6-3 extra
-exfatprogs 1.4.3-1 extra
+exfatprogs 1.4.3-1 extra:db-differs
 exiv2 0.28.9-1 extra
 expac 10-13 extra
 expat 2.10.0-1 core
@@ -126,7 +126,7 @@ fcitx5-mozc 3.35.6354.2-1 extra
 fcitx5-qt 5.1.16-2 extra
 fcitx5-table-extra 5.1.13-1 extra
 fd 10.5.0-3 extra
-ffmpeg 2:9.0.2-2 extra
+ffmpeg 2:9.0.2-2 extra:db-differs
 ffmpegthumbnailer 2.3.1-1 extra
 fftw 3.3.11-1 extra
 file 5.48-1 core
@@ -159,12 +159,12 @@ gexiv2 0.16.2-2 extra
 gexiv2-common 0.16.2-2 extra
 ghostscript 10.08.0-1 extra
 giflib 6.1.3-2 extra
-git 2.56.0-1 extra
+git 2.56.0-1 extra:db-differs
 gjs 2:1.90.1-1 extra
 glib-networking 1:2.90.1-1 extra
 glib2 2.90.1-1 core
 glibc 2.43+r22+g8362e8ce10b2-2 core
-gliff 0.4.2-1 omarchy
+gliff 0.4.2-1 omarchy:db-differs
 glslang 1:1.4.363.0-1 extra
 glu 9.0.3-3 extra
 glycin 2.2.6-1 extra
@@ -200,9 +200,9 @@ gsfonts 20200910-6 extra
 gsm 1.0.24-1 extra
 gspell 1.14.5-1 extra
 gssdp 1.6.6-1 extra
-gst-plugins-bad-libs 1.28.8-1 extra
-gst-plugins-base-libs 1.28.8-1 extra
-gstreamer 1.28.8-1 extra
+gst-plugins-bad-libs 1.28.8-1 extra:db-differs
+gst-plugins-base-libs 1.28.8-1 extra:db-differs
+gstreamer 1.28.8-1 extra:db-differs
 gtest 1.18.0-1 extra
 gtk-update-icon-cache 1:4.24.1-1 extra
 gtk3 1:3.24.52-2 extra
@@ -273,8 +273,8 @@ jsoncpp 1.9.8-1 extra
 kbd 2.10.0-1 core
 kernel-modules-hook 0.1.7-3 extra
 keyutils 1.6.3-4 core
-kmod 34.3-1 core
-krb5 1.22.2-1 core
+kmod 34.3-1 core:db-differs
+krb5 1.22.2-1 core:db-differs
 l-smash 2.14.5-4 extra
 l4t-3d-core 35.6.5-1 xavier-os
 l4t-core 35.6.5-1 xavier-os
@@ -282,8 +282,12 @@ l4t-cuda 35.6.5-1 xavier-os
 l4t-firmware 35.6.5-1 xavier-os
 l4t-init 35.6.5-1 xavier-os
 l4t-jetson-cuda-runtime 35.6.5-1 xavier-os
-l4t-nvfancontrol 35.6.5-1 xavier-os
+l4t-nvfancontrol 35.6.5-2 xavier-os
 l4t-nvpmodel 35.6.5-1 xavier-os
+l4t-r36-3d-core 36.5.2-1 foreign
+l4t-r36-core 36.5.2-1 foreign
+l4t-r36-cuda 36.5.2-1 foreign
+l4t-r36-jetson-cuda-runtime 36.5.2-1 foreign
 l4t-tools 35.6.5-1 xavier-os
 lame 4.0-1 extra
 layer-shell-qt 6.8.2-1 extra
@@ -296,7 +300,7 @@ less 1:710-1 core
 libabw 0.1.4-1 extra
 libadwaita 1:1.10.0-1 extra
 libaec 1.1.7-1 extra
-libarchive 3.8.11-1 core
+libarchive 3.8.11-1 core:db-differs
 libasan 16.1.1+r12+g301eb08fa2c5-1 core
 libass 0.17.5-1 extra
 libassuan 3.0.0-1 core
@@ -318,7 +322,7 @@ libblockdev-part 3.5.0-2 extra
 libblockdev-smart 3.5.0-2 extra
 libblockdev-swap 3.5.0-2 extra
 libbluray 1.5.1-1 extra
-libbpf 1.7.0-1 core
+libbpf 1.7.0-1 core:db-differs
 libbs2b 3.1.0-11 extra
 libbsd 0.12.2-2 extra
 libbytesize 2.12-3 extra
@@ -335,7 +339,7 @@ libcmis 0.6.3-2 extra
 libcolord 1.4.8-2 extra
 libcue 2.3.0-1 extra
 libcups 2:2.4.20-1 extra
-libcupsfilters 2.2.1.r57.g9fcc4bf4-1 extra
+libcupsfilters 2.2.1.r57.g9fcc4bf4-1 extra:db-differs
 libdaemon 0.14-6 extra
 libdatrie 0.2.14-1 extra
 libdbusmenu-glib 18.10.20180917-2 extra
@@ -358,9 +362,9 @@ libepoxy 1.5.10-3 extra
 libepubgen 0.1.1-6 extra
 libetonyek 0.1.13-3 extra
 libevdev 1.14.0-1 extra
-libevent 2.1.13-2 core
+libevent 2.1.13-2 core:db-differs
 libexif 0.6.26-1 extra
-libexttextcat 3.4.8-1 extra
+libexttextcat 3.4.8-1 extra:db-differs
 libfdk-aac 3.0.0-1 extra
 libffi 3.8.0-1 core
 libfontenc 1.1.9-1 extra
@@ -370,7 +374,7 @@ libgcc 16.1.1+r12+g301eb08fa2c5-1 core
 libgcrypt 1.12.4-1 core
 libgfortran 16.1.1+r12+g301eb08fa2c5-1 core
 libgirepository 1.86.0-2 extra
-libgit2 1:1.9.7-1 extra
+libgit2 1:1.9.7-1 extra:db-differs
 libglvnd 1.7.0-3 extra
 libgomp 16.1.1+r12+g301eb08fa2c5-1 core
 libgpg-error 1.61-1 core
@@ -386,7 +390,7 @@ libidn2 2.3.8-1 core
 libiec61883 1.2.0-9 extra
 libimagequant 4.4.1-2 extra
 libime 1.1.17-1 extra
-libimobiledevice 1.4.0-2 extra
+libimobiledevice 1.4.0-2 extra:db-differs
 libimobiledevice-glue 1.3.2-1 extra
 libinih 62-2 core
 libinput 1.32.0-1 extra
@@ -399,7 +403,7 @@ libksba 1.8.1-1 core
 liblangtag 0.6.8-1 extra
 liblc3 1.1.3-2 extra
 libldac 2.0.2.6-1 extra
-libldap 2.7.2-2 core
+libldap 2.7.2-2 core:db-differs
 liblqr 0.4.3-1 extra
 liblsan 16.1.1+r12+g301eb08fa2c5-1 core
 libluv 1.53.0.1-1 extra
@@ -427,7 +431,7 @@ libnfs 7.0.2-2 extra
 libnftnl 1.3.2-1 core
 libnghttp2 1.71.0-1 core
 libnghttp3 1.19.0-1 core
-libngtcp2 1.26.0-1 core
+libngtcp2 1.26.0-1 core:db-differs
 libnice 0.1.24-1 extra
 libnl 3.12.0-1 core
 libnm 1.58.1-3 extra
@@ -436,7 +440,7 @@ libnsbmp 0.1.7-2 extra
 libnsgif 1.0.0-2 extra
 libnsl 2.0.1-2 core
 libnumbertext 1.0.11-3 extra
-libnvme 1.16.2-2 extra
+libnvme 1.16.2-2 extra:db-differs
 libobjc 16.1.1+r12+g301eb08fa2c5-1 core
 libodfgen 0.1.8-5 extra
 libogg 1.3.6-1 extra
@@ -451,7 +455,7 @@ libpcap 1.11.0-1 core
 libpciaccess 0.19-1 extra
 libpgm 5.3.128-4 extra
 libpipeline 1.5.8-1 core
-libpipewire 1:1.6.10-1 extra
+libpipewire 1:1.6.10-1 extra:db-differs
 libplacebo 7.360.1-7 extra
 libplist 2.7.0-3 extra
 libpng 1.6.59-1 extra
@@ -460,7 +464,7 @@ libportal-gtk4 0.11.0-1 extra
 libppd 2.1.1-2 extra
 libproxy 0.5.12-1 extra
 libpsl 0.21.5-2 core
-libpulse 17.0+r134+g77d25a1e6-1 extra
+libpulse 17.0+r134+g77d25a1e6-1 extra:db-differs
 libpwquality 1.4.5-7 extra
 libquadmath 16.1.1+r12+g301eb08fa2c5-1 core
 libqxp 0.0.3-1 extra
@@ -471,7 +475,7 @@ libreoffice-fresh 26.8.1-2 extra
 librevenge 0.0.6-1 extra
 librsvg 2:2.63.4-1 extra
 libsamplerate 0.2.2-3 extra
-libsasl 2.1.28-5 core
+libsasl 2.1.28-5 core:db-differs
 libseccomp 2.6.0-1 core
 libsecret 0.21.8.2-1 core
 libsixel 1.10.5-1 extra
@@ -482,8 +486,8 @@ libsoup3 3.8.1-1 extra
 libsoxr 0.1.3-5 extra
 libspectre 0.2.12-2 extra
 libspelling 0.4.11-1 extra
-libssh 0.12.2-1 extra
-libssh2 1.11.1-7 core
+libssh 0.12.2-1 extra:db-differs
+libssh2 1.11.1-7 core:db-differs
 libstaroffice 0.0.8-1 extra
 libstdc++ 16.1.1+r12+g301eb08fa2c5-1 core
 libstemmer 3.2.0-1 extra
@@ -520,7 +524,7 @@ libvterm 0.3.3-2 extra
 libwacom 2.20.0-1 extra
 libwbclient 2:4.25.1-1 extra
 libwebp 1.6.0-2 extra
-libwireplumber 0.5.18-1 extra
+libwireplumber 0.5.18-1 extra:db-differs
 libwpd 0.10.3-6 extra
 libwps 0.4.14-4 extra
 libx11 1.8.14-1 extra
@@ -557,7 +561,7 @@ libxxf86vm 1.1.7-1 extra
 libyaml 0.2.5-3 extra
 libyuv r2921+644251f25-1 extra
 libzen 0.4.41-3 extra
-libzip 1.11.4-1 extra
+libzip 1.11.4-1 extra:db-differs
 libzmf 0.0.2-20 extra
 licenses 20240728-1 core
 lilv 0.28.0-1 extra
@@ -577,24 +581,24 @@ lua54 5.4.9-1 extra
 luajit 2.1.1794214635+c4b1e2f-1 extra
 luarocks 3.13.0-5 extra
 lv2 1.18.10-2 extra
-lz4 1:1.11.0-1 core
+lz4 1:1.11.0-1 core:db-differs
 lzo 2.10-5 core
 m4 1.4.21-2 core
 make 4.4.1-3 core
 man-db 2.13.1-2 core
-mariadb-libs 13.0.2-2 extra
+mariadb-libs 13.0.2-2 extra:db-differs
 marisa 0.3.1-2 extra
 md4c 0.6.0-2 extra
 mdadm 4.6-2 core
 mesa 1:26.2.6-1 extra
 ministream 0.99.1-1 extra
-minizip 1:1.3.2-4 core
+minizip 1:1.3.2-4 core:db-differs
 mise-bin 2026.11.6-1 omarchy
 mkinitcpio 42.2-1 core
 mkinitcpio-busybox 1.36.1-1 core
 mobile-broadband-provider-info 20251101-1 extra
 monologue 0.3.1-1 omarchy
-moonlight-qt 6.2.0-1 extra
+moonlight-qt 6.2.0-1 extra:db-differs
 mpdecimal 4.0.1-3 core
 mpfr 4.2.2-1 core
 mpg123 1.33.7-1 extra
@@ -609,7 +613,7 @@ nautilus 51.1-1 extra
 nautilus-python 4.2.0-1 extra
 ncurses 6.6-2 core
 neatvnc 1.0.3-1 extra
-neon 0.37.1-1 extra
+neon 0.37.1-1 extra:db-differs
 neovim 0.12.6-1 extra
 net-tools 2.10-3 core
 netctl 1.29-2 extra
@@ -626,13 +630,13 @@ nspr 4.40-1 core
 nss 3.133-1 core
 nss-mdns 0.15.1-3 extra
 numactl 2.0.19-1 extra
-nvme-cli 3.2-1 extra
-obsidian 1.15.0-1 omarchy
+nvme-cli 3.2-1 extra:db-differs
+obsidian 1.15.0-1 omarchy:db-differs
 ocl-icd 2.3.5-1 extra
 omacalc 0.3.1-1 omarchy
 omacut 0.7.2-1 omarchy
-omarchy-desktop 0.1.0-3 xavier-os
-omarchy-jetson-platform 0.1.0-1 xavier-os
+omarchy-desktop 0.1.0-4 xavier-os
+omarchy-jetson-platform 0.1.0-2 xavier-os
 omarchy-keyring 20251027-1 omarchy
 omarchy-nvim 2026.9.21-5 omarchy
 omarchy-power-profiles-daemon 0.30-3 omarchy
@@ -647,14 +651,14 @@ openexr 3.5.3-3 extra
 openh264 2.7.0-1 extra
 openjpeg2 2.5.4-1 extra
 openjph 0.33.0-1 extra
-openssh 10.6p1-2 core
-openssl 3.6.5-1 core
+openssh 10.6p1-2 core:db-differs
+openssl 3.6.5-1 core:db-differs
 opus 1.6.1-1 extra
 orc 0.4.44-1 extra
 osinfo-db 20260812-1 extra
 owe 0.2.14-1 omarchy
 p11-kit 0.26.5-1 core
-pacman 7.1.0.r9.g54d9411-3 core
+pacman 7.1.0.r9.g54d9411-3 core:db-differs
 pacman-contrib 1.13.1-1 extra
 pacman-mirrorlist 20260411-2 core
 pam 1.7.3-1 core
@@ -675,10 +679,10 @@ perl-mailtools 2.22-3 extra
 perl-timedate 2.35-1 extra
 pinentry 1.3.3-1 core
 pinta 3.1.2-1 omarchy
-pipewire 1:1.6.10-1 extra
-pipewire-audio 1:1.6.10-1 extra
-pipewire-pulse 1:1.6.10-1 extra
-pipewire-session-manager 1:1.6.10-1 extra
+pipewire 1:1.6.10-1 extra:db-differs
+pipewire-audio 1:1.6.10-1 extra:db-differs
+pipewire-pulse 1:1.6.10-1 extra:db-differs
+pipewire-session-manager 1:1.6.10-1 extra:db-differs
 pixman 0.46.4-1.1 extra
 pkgconf 3.0.10-1 core
 plocate 1.1.25-1 extra
@@ -690,11 +694,11 @@ poppler-glib 26.10.0-2 extra
 poppler-qt6 26.10.0-2 extra
 popt 1.19-2 core
 portaudio 1:19.7.0-4 extra
-postgresql-libs 18.6-4 extra
+postgresql-libs 18.6-4 extra:db-differs
 procps-ng 4.0.7-1 core
 psmisc 23.7-2 core
 pugixml 1.16-1 extra
-python 3.14.9-1 core
+python 3.14.9-1 core:db-differs
 python-cairo 1.29.2-1 extra
 python-certifi 2026.10.23-1 extra
 python-charset-normalizer 3.5.1-1 extra
@@ -718,9 +722,9 @@ python-yaml 6.0.3-2 extra
 qemu-user-static 1:1.11.1.2+ds.3-1 omarchy
 qemu-user-static-binfmt 1:1.11.1.2+ds.3-1 omarchy
 qoi r350.4461cc3-1 extra
-qpdf 12.4.2-1 extra
+qpdf 12.4.2-1 extra:db-differs
 qrencode 4.1.1-4 extra
-qt6-base 6.12.0-3 extra
+qt6-base 6.12.0-3 extra:db-differs
 qt6-declarative 6.12.0-4 extra
 qt6-imageformats 6.12.0-1 extra
 qt6-multimedia 6.12.0-1 extra
@@ -740,10 +744,10 @@ readline 8.3.6-1 core
 redland 1:1.0.17-10 extra
 rhash 1.4.6-1 extra
 ripgrep 15.2.0-1 extra
-rsync 3.5.2-1 extra
+rsync 3.5.2-1 extra:db-differs
 rtkit 0.14-2 extra
 rubberband 4.0.0-2 extra
-ruby 3.4.12-1 extra
+ruby 3.4.12-1 extra:db-differs
 rubygems 3.6.9-1 extra
 runc 1.5.2-1 extra
 sbc 2.2-1 extra
@@ -762,11 +766,12 @@ signed 0.3.1-1 omarchy
 simdutf 9.2.2-1 extra
 slang 2.3.3-4 extra
 slurp 1.5.0-2 extra
+smartmontools 7.5-2 extra
 smbclient 2:4.25.1-1 extra
-snapper 0.13.2-1 extra
+snapper 0.13.2-1 extra:db-differs
 snappy 1.3.1-1 extra
 sndio 1.10.0-1 extra
-socat 1.8.1.3-1 extra
+socat 1.8.1.3-1 extra:db-differs
 sord 0.16.22-1 extra
 sound-theme-freedesktop 0.8-6 extra
 source-highlight 3.1.9-19 extra
@@ -776,16 +781,17 @@ speexdsp 1.2.1-3 extra
 spirv-tools 1:1.4.363.0-1 extra
 sqlite 3.54.1-1 core
 sratom 0.6.22-1 extra
-srt 1.5.7-2 extra
+srt 1.5.7-2 extra:db-differs
 starship 1.27.0-1 extra
-sudo 1.9.17.p2-6 core
-superwhisper-bin 1.3.0-1 omarchy
+strace 7.3-1 extra
+sudo 1.9.17.p2-6 core:db-differs
+superwhisper-bin 1.3.0-1 omarchy:db-differs
 sushi 51.2-1 extra
 system-config-printer 1.5.18-7 extra
-systemd 262.1-1 core
-systemd-libs 262.1-1 core
-systemd-resolvconf 262.1-1 core
-systemd-sysvcompat 262.1-1 core
+systemd 262.1-1 core:db-differs
+systemd-libs 262.1-1 core:db-differs
+systemd-resolvconf 262.1-1 core:db-differs
+systemd-sysvcompat 262.1-1 core:db-differs
 talloc 2.5.0-2 extra
 tar 1.35-5 core
 tdb 1.4.15-2 extra
@@ -801,7 +807,7 @@ tmux 3.8-1 extra
 tobi-try 1.10.1-3 omarchy
 tomlplusplus 3.4.0-1 extra
 totem-pl-parser 3.26.7-1 extra
-tpm2-tss 4.2.0-2 core
+tpm2-tss 4.2.0-2 core:db-differs
 tree-sitter 0.26.9-1 extra
 tree-sitter-c 0.24.1-2 extra
 tree-sitter-cli 0.26.9-1 extra
@@ -847,14 +853,15 @@ wf-recorder 0.6.0-2 extra
 which 2.25-1 core
 whois 5.6.6-1 extra
 wireless-regdb 2026.09.03-1 core
-wireplumber 0.5.18-1 extra
+wireplumber 0.5.18-1 extra:db-differs
 wl-clipboard 1:2.3.0-1 extra
 woff2 1.0.2-7 extra
 woff2-font-awesome 7.3.1-1 extra
-wpa_supplicant 2:2.12-1 core
+wpa_supplicant 2:2.12-1 core:db-differs
 wtype 0.4-2 extra
 x264 3:0.165.r3222.b35605a-2 extra
 x265 4.3-1 extra
+xavier-userland-select 1.1.0-1 foreign
 xcb-imdkit 1.0.9-1 extra
 xcb-proto 1.17.0-4 extra
 xcb-util 0.4.1-2 extra
@@ -874,22 +881,23 @@ xdg-user-dirs-gtk 0.16-1 extra
 xdg-utils 1.2.1-2 extra
 xf86-input-libinput 1.5.0-1 extra
 xkeyboard-config 2.49-1 extra
-xmlsec 1.3.12-1 extra
+xmlsec 1.3.12-1 extra:db-differs
 xorg-fonts-encodings 1.1.0-2 extra
-xorg-server 21.1.25-2 extra
-xorg-server-common 21.1.25-2 extra
+xorg-server 21.1.25-2 extra:db-differs
+xorg-server-common 21.1.25-2 extra:db-differs
 xorg-setxkbmap 1.3.5-1 extra
 xorg-xauth 1.1.5-1 extra
 xorg-xkbcomp 1.5.0-1 extra
 xorg-xprop 1.2.8-1 extra
 xorg-xsetroot 1.1.4-1 extra
-xorg-xwayland 24.1.14-1 extra
+xorg-xwayland 24.1.14-1 extra:db-differs
 xorgproto 2026.1-1 extra
 xvidcore 1.3.7-4 extra
 xxhash 0.8.4-1 extra
 xz 5.8.4-1 core
 yaru-icon-theme 26.10.3-3 omarchy
 yay 13.0.1-1 omarchy
+ydotool 1.0.4-3 extra
 yoga 3.2.1-1 extra
 yt-dlp 2025.12.08-2 extra
 yyjson 0.13.0-1 extra
@@ -899,7 +907,7 @@ zimg 3.0.6-2 extra
 zint 2.16.0-2 extra
 zip 3.0-14 extra
 zix 0.8.2-1 extra
-zlib 1:1.3.2-4 core
+zlib 1:1.3.2-4 core:db-differs
 zlib-ng 2.3.3-1 extra
 zoxide 0.10.0-1 extra
 zram-generator 1.2.1-1 extra
@@ -907,7 +915,8 @@ zstd 1.5.7-3 core
 zxing-cpp 3.1.1-1 extra
 # sha256 of the config files the install scripts placed (files.manifest) and of /etc/pacman.conf
 789bb6546d50d233feac1b3e44538b7b48521715229c241b01a9c7aa9a9e31eb  /etc/pacman.conf
-0b04ea753a54a38f99892b806155b65a365964979e9ac93e728cb1df331298ce  /etc/sddm.conf.d/20-xavier-greeter.conf
+23f9068e5c10067262cdea9e184dc51fec97313f63319a62b4612f00cd3167ea  /etc/sddm.conf.d/20-xavier-autologin.conf
+70dc8e5bc381de41d7267f7cd9dacf4789d49e3427002fdcfd9e7abd343ebf16  /etc/sddm.conf.d/20-xavier-greeter.conf
 649129d0275cf1909d7a91a3058035e33b5042a36cf49b9c99bd38917b93fa4e  /etc/systemd/system-preset/00-xavier-omarchy.preset
 d12b9ba8c5d124bfc4e284d2363e59f467286e067183395b61b8243a52dd3c63  /etc/systemd/system/sddm.service.d/10-xavier-mainline.conf
-28cb6fd6185cf88b798d8f6781f4c952edcc5f42ee44b595fcec1e0deb244b11  /etc/xdg/uwsm/env.d/50-xavier-jetson
+fa92af62487790047b479bed45d3583a1d6d7f45d1fd1b4fa2bfd9c3e5381b86  /etc/xdg/uwsm/env.d/50-xavier-jetson
