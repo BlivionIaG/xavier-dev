@@ -71,7 +71,8 @@ else
 fi
 
 # ---- 2. identity (must be exactly what the key had) ---------------------------------------------------------------------------
-grep -Eq '^ID="?arch(arm)?"?$' "$ROOT/etc/os-release" 2>/dev/null && pass "os-release: $(awk -F= '$1=="PRETTY_NAME"{print $2}' "$ROOT/etc/os-release")" || fail "not an Arch system"
+# ID=arch|archarm, or any derivative that says ID_LIKE=arch (Omarchy 4.5.0 rewrites os-release to ID=omarchy ID_LIKE=arch, report 18 finding 10)
+{ grep -Eq '^ID="?arch(arm)?"?$' "$ROOT/etc/os-release" 2>/dev/null || grep -Eq '^ID_LIKE="?([a-z0-9_-]+ )*arch( [a-z0-9_-]+)*"?$' "$ROOT/etc/os-release" 2>/dev/null; } && pass "os-release: $(awk -F= '$1=="PRETTY_NAME"{print $2}' "$ROOT/etc/os-release")" || fail "not an Arch system"
 [[ $(cat "$ROOT/etc/hostname" 2>/dev/null) == xavier-board ]] && pass "hostname xavier-board" || fail "hostname is '$(cat "$ROOT/etc/hostname" 2>/dev/null)'"
 fp=$(ssh-keygen -lf "$ROOT/etc/ssh/ssh_host_ed25519_key.pub" 2>/dev/null | awk '{print $2}')
 [[ $fp == "$HOSTKEY_FP" ]] && pass "ssh host key $fp unchanged (Arch key, not Ubuntu's)" || fail "ssh host key '$fp' != $HOSTKEY_FP"
