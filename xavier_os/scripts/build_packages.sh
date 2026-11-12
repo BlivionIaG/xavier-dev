@@ -14,7 +14,8 @@
 #   repo/    *.pkg.tar.zst, xavier-os.db(.tar.zst), xavier-os.files, SHA256SUMS
 # Env: ONLY (restrict a split PKGBUILD to the named sub-packages, e.g. ONLY="cuda-nvcc-12-2"), XB, JOBS (make -j inside the container, default 3), CPUS (docker --cpus, default 4),
 #      MEM (docker --memory, default 8g), BUILDER (image name), NOREPO=1 (skip repo refresh after a build),
-#      SOURCE_DATE_EPOCH (passed to makepkg: clamps file mtimes and the .PKGINFO builddate; `make packages` sets it, ADR 0012).
+#      SOURCE_DATE_EPOCH (passed to makepkg: clamps file mtimes and the .PKGINFO builddate; `make packages` sets it, ADR 0012),
+#      ALARM_SNAPSHOT (pinned mirror dir: the builder's pacman reads it), LIVE_UPGRADE=1 (no snapshot: `pacman -Syu` from the live mirror, unpinned makedepends).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -98,12 +99,13 @@ skip { next }
 AWK
   awk -f /tmp/snap.awk /etc/pacman.conf > /tmp/pacman-snap.conf && cp /tmp/pacman-snap.conf /etc/pacman.conf
 fi
-pacman -Sy --noconfirm >/dev/null
+# LIVE_UPGRADE=1 (without ALARM_SNAPSHOT): full `pacman -Syu` from the live mirror first, for PKGBUILDs whose makedepends are not in the snapshot (omarchy-desktop: imagemagick)
+if [[ ${LIVE_UPGRADE:-0} = 1 ]]; then pacman -Syu --noconfirm >/dev/null; else pacman -Sy --noconfirm >/dev/null; fi
 # ALARM makepkg.conf defaults to .pkg.tar.xz: far too slow for ~3 GB of CUDA under qemu-user; zstd -3.
 sed -i "s/^#\?PKGEXT=.*/PKGEXT=\x27.pkg.tar.zst\x27/; s/^#\?COMPRESSZST=.*/COMPRESSZST=(zstd -c -T0 -3 -)/" /etc/makepkg.conf
 grep -E "^(PKGEXT|COMPRESSZST)" /etc/makepkg.conf
 install -d -o builder -g builder "/home/builder/b/$d"
-cp -a "/pkgsrc/$d/." "/home/builder/b/$d/"
+cp -aL "/pkgsrc/$d/." "/home/builder/b/$d/"   # -L: omarchy-desktop/*.patch are symlinks into ../omarchy/omarchy-lite (the whole packages/ tree is mounted)
 chown -R builder:builder "/home/builder/b/$d"
 chown builder:builder /srcdest /repo 2>/dev/null || true
 mk=$(cd "/home/builder/b/$d" && bash -c "source PKGBUILD; echo \${makedepends[*]}")
@@ -124,7 +126,7 @@ cmd_build() {
     echo "=== building $d"
     # reuse the freshly-built repo so later packages can `pacman -S` earlier ones (makedepends only; runtime
     # deps are not resolved because split packages depend on each other: makepkg --nodeps)
-    drun -e JOBS="$JOBS" -e ONLY="${ONLY:-}" ${SOURCE_DATE_EPOCH:+-e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"} ${ALARM_SNAPSHOT:+-v "$(readlink -f "$ALARM_SNAPSHOT"):/snap:ro"} -v "$pkgroot:/pkgsrc:ro" -v "$DL:/srcdest" -v "$REPO:/repo" \
+    drun -e JOBS="$JOBS" -e ONLY="${ONLY:-}" -e LIVE_UPGRADE="${LIVE_UPGRADE:-0}" ${SOURCE_DATE_EPOCH:+-e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"} ${ALARM_SNAPSHOT:+-v "$(readlink -f "$ALARM_SNAPSHOT"):/snap:ro"} -v "$pkgroot:/pkgsrc:ro" -v "$DL:/srcdest" -v "$REPO:/repo" \
       "$BUILDER:latest" bash -c "$inner_build" _ "$d"
     [[ ${NOREPO:-0} = 1 ]] || cmd_repo
   done
