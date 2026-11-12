@@ -23,7 +23,7 @@ will it be the same thing?". Measured facts at the start of this work (2026-11-1
 ## Decision
 
 1. **Pin everything in `xavier_os/lock/`, three files, TSV, each with a "Gaps" section**:
-   `inputs.lock` (85 external inputs: sha256 for downloads, git revisions, docker image IDs, certificate fingerprints, classified `hashed | rev | observed | rolling`; the
+   `inputs.lock` (90 external inputs: sha256 for downloads, git revisions, docker image IDs, certificate fingerprints, classified `hashed | rev | observed | rolling`; the
    `generated:pkgbuild` block is derived from the PKGBUILDs and compared byte for byte by `make verify-lock`), `packages-base.lock` (the 241 packages of the reference rootfs: name, version,
    repo, file name, sha256) and `artifacts.lock` (outputs with sha256 and a determinism class `bit | content | pinned | reference`). Blobs never enter git; NVIDIA files stay `redistributable=no` and are fetched
    from NVIDIA's CDN.
@@ -71,3 +71,10 @@ will it be the same thing?". Measured facts at the start of this work (2026-11-1
 - Two Ansible trees exist until the old one is retired. The new one is deliberately small: it converges what the image bakes in (identity, user, network, CUDA environment), the boot labels, Omarchy and the
   validator, and leaves packages to the rootfs build.
 - The Makefile needs `make` on the builder; build-host did not have it and `sudo dnf install make` (2 MiB) was the only package installed on that host for this work.
+
+## Update 2026-11-13
+
+- `inputs.lock` now has 90 rows: the `l4t-r36` debs/tarball (`l4t-r36/*`, `cuda-compat-12-6/-12-9`) were added to `gen-inputs.sh` and the Makefile's `PKGS`. 18 package files (l4t pkgrel 2, platform, r36, userland-select, compat) were rebuilt twice bit-identically; `omarchy-desktop` needs `LIVE_UPGRADE=1` (imagemagick is not in the snapshot, gap G13) and is only same-day identical. Report 20 section 5.1 has the numbers.
+- `lock/pkg-content-diff.sh` compares two package files by path/type/mode/size/sha256 and ignores owner/mtime; a pkgrel bump with identical content (the l4t -1 -> -2 case) needs no reinstall of the unchanged files' content beyond the version change.
+- Deployment to a running board uses the repo route of `install_omarchy_desktop.sh` (`/var/lib/xavier-repo`, `repo-add`, then `pacman -U` of the changed packages only; never `-Syu`): REPRODUCE.md section 5.
+- `artifacts.lock` `--write` merges rows by id, so the `reference` rows of the 2026-11-11 rootfs stay beside the new `bit` rows.

@@ -12,7 +12,7 @@ reboot tests of another agent). Claims not run are marked `[INFERENCE]` or liste
 | Question | Answer |
 |---|---|
 | Can the install be rebuilt from a clean checkout? | Yes up to the physical steps: `make fetch alarm-snapshot packages rootfs` on a Linux builder with docker (build-host) produces the package repo and the rootfs tarball from pinned inputs. The flash, the key, the NVMe migration and the boots stay manual (printed by `make flash-plan|image-key|nvme`, REPRODUCE.md). |
-| Are the inputs pinned? | 85 external inputs in `inputs.lock`: 64 `hashed` (sha256 verified by the build), 11 `rev` (git commit), 10 `observed` (hash recorded, producer not bound to it), 0 left `rolling`. The ALARM package set (241) is in `packages-base.lock` with sha256 and is mirrored privately (221 files, 323 MB). |
+| Are the inputs pinned? | 90 external inputs in `inputs.lock`: 69 `hashed` (sha256 verified by the build), 11 `rev` (git commit), 10 `observed` (hash recorded, producer not bound to it), 0 left `rolling`. The ALARM package set (241) is in `packages-base.lock` with sha256 and is mirrored privately (221 files, 323 MB). |
 | Are the outputs bit-for-bit reproducible? | See the table in section 5: packages (measured), stock module tar (measured), rootfs tarball (measured, with the exact list of what differs), stage-2 kernel Image (recorded by the recipe), mainline kernels (pinned, not compared). |
 | What would break a rebuild tomorrow? | Section 4. In order of likelihood: the ALARM mirror dropping a file we depend on (mitigated: private snapshot), NVIDIA's CDN dropping a deb (no mitigation but the cache on build-host), a lost signing key (all kernel hashes change). |
 
@@ -96,6 +96,7 @@ Pin classes (as in `inputs.lock`): **hashed** = the build itself verifies a sha2
 | G10 | `usb`: the serial password and the host keys are random, generated once, kept in `~/xavier-build/usb` | a second key built from scratch has other identities (by design: secrets are not in git) | n/a |
 | G11 | the two flash steps (BSP flash, UEFI) cannot be rebuilt by make | physical | REPRODUCE.md section 3 |
 | G12 | Ansible roles cannot be tested against the real board while it is busy; services/hostname/GPU/Omarchy are outside the container test | check mode on the board is the first real test | run `ansible-playbook site.yml --check --diff` once the board is free |
+| G13 | `omarchy-desktop` needs `imagemagick` at build time (icon thumbnails); it is not in the ALARM snapshot (that holds the rootfs set only) | the package can only be built with `LIVE_UPGRADE=1` against the live mirror; its 36 icon PNGs depend on the imagemagick version, so another day gives other bytes (measured against the installed build) | add imagemagick and its closure to the snapshot lock, or ship the icons pre-rendered; not done |
 
 ## 5. Reproducibility measurements (build-host, 2026-11-12)
 
@@ -117,6 +118,22 @@ Findings during the measurements (all fixed):
 - **G4 happened:** at 13:44 a build of `l4t` against the live mirror failed in the builder: `pacman -S` of its makedepends was refused because the mirror had moved to `openssl 4.1.0` ("breaks libcrypto.so=3-64 required by pacman, sudo, curl, ..."),
   while the same step had worked at 12:15 the same day. `build_packages.sh` now takes `ALARM_SNAPSHOT` (the builder's pacman reads the pinned snapshot, not the mirror); the 11 + 9 package builds above ran that way. The first three
   packages (compat, mise-bin, platform) were built against the live mirror before it moved and were not re-built with the snapshot.
+
+### 5.1 Second round (2026-11-13): the packages that changed after the lock, rebuilt, compared, deployed
+
+Sources changed since `1b16333`: `l4t` (pkgrel 2: `nvfancontrol.service` gets `ConditionKernelVersion=!*xavier*`), `omarchy-jetson-platform` (0.1.0-2), `omarchy-desktop` (0.1.0-4), plus the `l4t-r36` PKGBUILDs (`xavier-userland-select` 1.1.0, `l4t-r36-*`, `cuda-compat-12-6/-12-9`) that were never in the pipeline list. The unchanged `cuda/*`, `gcc12`, `mise-bin` were not rebuilt (their sources have no diff since round 1).
+
+| What | Result |
+|---|---|
+| 18 package files in 6 PKGBUILD dirs (`l4t` 10, `omarchy-jetson-platform`, `l4t-r36/l4t-r36` 4, `xavier-userland-select`, `cuda-compat-12-6`, `cuda-compat-12-9`), built twice from the snapshot, 4 CPUs, 49 min for both runs | **bit-identical 18/18** (`l4t-core` `0c5650d8`, `l4t-nvfancontrol` `987a37ee`, `l4t-init` `a16b01a2`, `l4t-cuda` `35167293`, `l4t-3d-core` `aab87b55`, `l4t-firmware` `fab856cb`, `l4t-nvpmodel` `d7dec4a9`, `l4t-tools` `bb3b3039`, `l4t-jetson-cuda-runtime` `d059c081`, `l4t-3d-core-gl` `b458369d`, platform `47a196c6`, `l4t-r36-core` `5bd0004d`, `-cuda` `4c37d9dd`, `-3d-core` `668b260c`, `-jetson-cuda-runtime` `137fa9f1`, `xavier-userland-select` `0b1869b5`, compat-12-6 `624e2f0e`, compat-12-9 `f8351a2c`) |
+| the same `l4t` -2 files vs an independent build of another agent (DesktopFinish, own XB) | **10/10 byte-identical** |
+| `omarchy-desktop` 0.1.0-4 built twice (needs `imagemagick`, which is not in the snapshot: `LIVE_UPGRADE=1`, 19 min for both runs) | **bit-identical** (`a0811b8d`) on the same day; **but not the same bytes as the installed OmarchyInstall build**: 36 icon PNGs under `usr/share/icons/hicolor/256x256/apps/` differ (another imagemagick), every other path is content-identical (`lock/pkg-content-diff.sh`) |
+| content of the rebuilt packages vs what is installed (`pkg-content-diff.sh`, ignores mtime/owner/`.BUILDINFO`) | `l4t` -1 -> -2: identical for the 9 packages other than `nvfancontrol`; `l4t-r36-*`, `cuda-compat-12-6/-12-9`, `omarchy-jetson-platform`, `xavier-userland-select`: identical to the builds that are installed |
+
+Findings (fixed): `omarchy-desktop/*.patch` are symlinks into `../omarchy/omarchy-lite` and the container copy kept them dangling (`cp -aL` now); the snapshot lacks makedepends that are not in the rootfs set (`imagemagick`): `build_packages.sh` has `LIVE_UPGRADE=1` (no snapshot, `pacman -Syu`) for that one PKGBUILD and the result is marked as same-day only (G13); the `l4t-r36` debs were never in `inputs.lock` (5 rows added, `gen-inputs.sh`/`Makefile` list them now).
+
+Deployed to the running board (kernel `6.18.63-xavier1-gpu`, no reboot), through the route the install script uses: `install -m 644` into `/var/lib/xavier-repo`, `repo-add`, `SHA256SUMS`, the repo db copied to `/var/lib/pacman/sync/xavier-os.db` (what `-Sy` does for this `file://` repo; **no** `-Sy`/`-Syu` of core/extra), then `pacman -U` of the eight installed l4t packages (-1 -> -2). Copied into the repo but **not** reinstalled (identical content): `l4t-nvfancontrol` (same sha as installed), `omarchy-jetson-platform`, the `l4t-r36-*` set, `xavier-userland-select`, `l4t-3d-core-gl`, `cuda-compat-12-6/-12-9`. **Not deployed**: `omarchy-desktop` (the installed OmarchyInstall xz build stays; the repo keeps that file; the new zst differs only in the 36 PNGs), and nothing of kernel/linux/hyprland/cuda. After: `pacman -Qk` of our 23 packages clean (`PKG-01`), `systemctl --failed` empty, `nvfancontrol` inactive with `ConditionResult=no` (not failed), `docker run hello-world` works, `pacman -Dk` clean.
+On stock `5.10.216-tegra` the condition `!*xavier*` is true (the release string has no `xavier`; shell glob check only: the board was not booted to primary). `run_on_board.sh --profile mainline-l4`: 106 pass, 2 FAIL, 13 warn: `PKG-01/-03/-04/-05/-07/-08` and `OMA-15` PASS. The two FAIL (`SVC-03`, `SVC-04`) are nvgpu `sm err state` lines and a `cuda_sanity` core dump from other agents' CUDA replay runs at 22:49 and 23:11-23:13 UTC; the deployment was at 23:30 UTC and no error line follows it. The full-profile run of 21:13 UTC on the previous boot had 0 FAIL. Off-board: `tests/run_tests.sh --no-static` 1680 assertions, 0 failed.
 
 ## 6. Ansible layer: what was verified
 
@@ -169,7 +186,7 @@ check run 2 : xavier-ct : ok=46 changed=0  unreachable=0 failed=0 skipped=12 res
 
 ## 9. Not exercised (explicit)
 
-- **The board was not touched** (busy with the Omarchy install). No `make validate`, no `ansible-playbook` against `xavier`, no `make flash-plan` execution on hardware, no `image-key`, no `nvme`.
+- **The board was not touched in the first round** (it was busy). In the second round (2026-11-13, section 5.1) it was: package files copied, the local repo updated and eight packages upgraded with `pacman -U`; read-only checks and `run_on_board.sh --profile mainline-l4` ran on it. Still not run: `ansible-playbook` against `xavier`, `make flash-plan` on hardware, `image-key`, `nvme`, any reboot.
 - **No kernel was rebuilt.** Kernel rows in `artifacts.lock` are the hashes of existing artifacts (MANIFEST.md, `kernel/out/SHA256SUMS`). The stage-2 5.10.216 bit-identity is the recipe README's
   record, not re-measured here; the mainline kernels were never built twice (G8).
 - **Builder image and day were not varied.** All A/B comparisons use one builder image on one day (2026-11-12); a rebuild with another image or a later day is G3/G4 and was not measured.

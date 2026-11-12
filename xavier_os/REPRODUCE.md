@@ -30,7 +30,7 @@ Secrets stay out of git: the serial-console password (`~/xavier-build/usb/serial
 | 1 | Check the builder | H | `make check-host` | 5 s | no | n/a |
 | 2 | Fetch pinned inputs (NVIDIA debs, ALARM generic tarball, mise, omarchy source) | H | `make fetch` | about 5 min, 3.5 GB | no | delete `$XB/dl` |
 | 3 | Mirror the exact ALARM packages of `packages-base.lock` (221 files, 323 MB) + pacman dbs | H | `make alarm-snapshot` | 1 min download, about 6 min dbs (qemu) | no | delete `$XB/alarm-snapshot` |
-| 4 | Build all PKGBUILDs (l4t, CUDA 12.2 + compat, gcc12, Omarchy layer) with `SOURCE_DATE_EPOCH` | H | `make packages` | see report 20 section 5 (build 1) | no | `make clean` + delete `$XB/repo` |
+| 4 | Build all PKGBUILDs (l4t, l4t-r36, CUDA 12.2 + compat, gcc12, Omarchy layer) with `SOURCE_DATE_EPOCH` | H | `make packages` (`omarchy-desktop` separately: `build_packages.sh` with `LIVE_UPGRADE=1`, imagemagick is not in the snapshot) | see report 20 section 5 and 5.1 | no | `make clean` + delete `$XB/repo` |
 | 5 | Assemble the rootfs tree and tarball from the pinned snapshot | H | `make rootfs` | see report 20 section 5 | no | `make clean` |
 | 6 | Compare the lock with what was built | H | `make verify-lock ROOTFS=$XB/rootfs-tree` | 5 s | no | n/a |
 | 7 | (optional) Kernels | H | `make kernel-stock`, `make kernel-stage2`, `make kernel-mainline KVER=6.18.63 PROFILE=boot` / `gpu` | about 45 / 45 / 28 / 63 min | no | artifacts are files, nothing is installed |
@@ -139,6 +139,23 @@ enabling services, `nv-update-verifier`), the GPU, the real Omarchy install and 
 `make validate` copies `xavier_os/validate/` (owner: BaseValidation) to the board and runs `xavier-validate --profile auto` as root; it is read only. Run it after every
 kernel, package or rootfs change; the JSON result of the Ansible role is kept in `/var/lib/xavier-os/validate/last.json`.
 
+### Deploy rebuilt packages to a running board (no reboot)
+
+Used 2026-11-13 for the `l4t` pkgrel 2 set (report 20 section 5.1). It is the route `scripts/omarchy/install_omarchy_desktop.sh` (`local_repo()`) already uses: the board pulls from `file:///var/lib/xavier-repo`, there is no other repo.
+
+```bash
+# builder: only files whose sha256 matches lock/artifacts.lock; copy them to the board
+# board (sudo):
+install -m 644 <pkg>.pkg.tar.zst /var/lib/xavier-repo/
+(cd /var/lib/xavier-repo && repo-add -q xavier-os.db.tar.zst <pkgs> \
+  && { sha256sum -- *.pkg.tar.*; sha256sum -- xavier-os.db.tar.zst xavier-os.files.tar.zst; } > SHA256SUMS && chmod 644 *)
+install -m 644 /var/lib/xavier-repo/xavier-os.db.tar.zst /var/lib/pacman/sync/xavier-os.db   # refresh only this db: no -Sy, so core/extra stay as they are
+pacman -U --noconfirm --needed /var/lib/xavier-repo/<pkg>.pkg.tar.zst ...                     # only the xavier-os packages whose content changed
+```
+
+Never `pacman -Syu` (full or partial) and never touch kernel, `linux`, hyprland or cuda packages this way. Compare content first with `lock/pkg-content-diff.sh <installed-build> <new-build>` (ignores mtime and owner): a pkgrel bump with identical content only needs the repo and `packages-base.lock` updated. Then `make validate` and `pacman -Qk <our packages>`.
+Not done by this route: `omarchy-desktop` (built with `LIVE_UPGRADE=1`, report 20 G13) and anything that needs a reboot.
+
 ## 6. Monthly bump (kernel and ALARM)
 
 See report 20 section 7 for the full procedure; in short: (1) kernel: change `KVER` pins in `kernel-mainline/versions.env`, fetch + hash, rebuild with the same key, `lock-inputs`, update `artifacts.lock`, boot-test on a spare label, never replace `primary`; (2) ALARM: re-run
@@ -154,3 +171,4 @@ See report 20 section 7 for the full procedure; in short: (1) kernel: change `KV
 | migrated the NVMe | `migrate_nvme_to_arch.sh rollback --boot-only` or `--full` from the key |
 | ran an Ansible role | re-run with the previous variables; `remove_omarchy_desktop.sh`; `stage_mainline_e1.sh unconfig` for the overlay; backups `*.xavier-orig` next to extlinux |
 | staged a kernel | delete `/boot/omarchy/mainline-<KVER>` and `/usr/lib/modules/<krel>` (nothing else references them) and the label |
+| deployed rebuilt packages to the board | `sudo pacman -U /var/lib/xavier-repo/<old-file>` (the previous files stay in the repo directory; the l4t -1 files are still there); never `-Syu` |
