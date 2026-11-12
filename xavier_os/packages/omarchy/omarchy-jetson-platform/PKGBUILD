@@ -15,7 +15,7 @@
 # l4t-init) and /etc/nv_boot_control.conf + nvbootctrl (l4t-tools). Hence the depends.
 pkgname=omarchy-jetson-platform
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Omarchy platform support for the NVIDIA Jetson AGX Xavier: extlinux entries, Tegra udev rules, foreign-package guard'
 arch=('aarch64')
 url='https://github.com/user/xavier'
@@ -45,7 +45,7 @@ source=(
   'omarchy-jetson.sysusers'
   'LICENSE'
 )
-sha256sums=('3dfef3dc332270cfb7fcf70b29900beb22f484f37ccc556f23a74e8742c52263'
+sha256sums=('0f03d87a8cf405fc2d39f524905ea84cc36115888bd459237546c9cc9a95c921'
             '6239f516d4e51db3901e6cba9afaa902f7d38aabd37ef977e740349820cd2e00'
             'fe8b0b17c4dff7a493c07cc663f2d0866971bc8e2088c0a10e9d173eb5e9d545'
             '07fc1ba18dbcdfc82741929e256196100235c5f5d10ddbd87f8ac5d87c933c2d'

@@ -528,7 +528,11 @@ verify_entry() { # INDEX
   else
     note "$label: no INITRD line (fine only for a kernel with its root filesystem driver built in)"
   fi
-  if [[ ${opt_append[i]} == *'${cbootargs}'* ]]; then ok "$label: APPEND carries \${cbootargs}"; else bad "$label: APPEND lacks \${cbootargs}"; fi
+  # the xavier mainline entries (apply_extlinux_label.sh: L1-L4, LINUX under /boot/omarchy/mainline-*/) deliberately omit ${cbootargs}: the NVIDIA
+  # firmware arguments (kernel-dtb based, tegra-bpmp/ACPI hints for NVIDIA's 5.10 kernel) are not wanted by the mainline kernel; they carry their own root=
+  if [[ ${opt_append[i]} == *'${cbootargs}'* ]]; then ok "$label: APPEND carries \${cbootargs}"
+  elif [[ ${opt_linux[i]} == /boot/omarchy/mainline-*/* ]]; then note "$label: mainline entry (${opt_linux[i]}): no \${cbootargs} by design"
+  else bad "$label: APPEND lacks \${cbootargs}"; fi
   if [[ ${opt_append[i]} == *root=* ]]; then ok "$label: APPEND has root="; else bad "$label: APPEND has no root="; fi
 }
 

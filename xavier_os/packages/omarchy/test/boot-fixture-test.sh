@@ -119,6 +119,20 @@ cp "$tmp/image.bak" "$payload/Image"
 check_not "verify fails for something that is not an arm64 Image" jb verify
 cp "$tmp/image.bak" "$payload/Image"
 check "verify passes again after restoring" jb verify
+# xavier mainline entries (apply_extlinux_label.sh, L1-L4) carry no ${cbootargs}: verify must accept them, and still reject any other entry without it
+mkdir -p "$fx/boot/omarchy/mainline-6.18.63-gpu" "$fx/boot/omarchy/other"
+make_image "$fx/boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu" ml
+make_dtb "$fx/boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb" ml
+cp "$fx/boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu" "$fx/boot/omarchy/other/Image"
+cp "$fx/boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb" "$fx/boot/omarchy/other/dtb"
+cp "$ex" "$tmp/ex.bak"
+printf '\nLABEL arch-mainline-L4\n      LINUX /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu\n      FDT /boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb\n      APPEND root=PARTUUID=a0000000-0000-4000-8000-000000000012 rw rootwait\n' >>"$ex"
+check "verify accepts a mainline entry without \${cbootargs}" jb verify
+cp "$tmp/ex.bak" "$ex"
+printf '\nLABEL not-mainline\n      LINUX /boot/omarchy/other/Image\n      FDT /boot/omarchy/other/dtb\n      APPEND root=PARTUUID=a0000000-0000-4000-8000-000000000012 rw rootwait\n' >>"$ex"
+check_not "verify still rejects another entry without \${cbootargs}" jb verify
+cp "$tmp/ex.bak" "$ex"
+rm -rf "$fx/boot/omarchy/mainline-6.18.63-gpu" "$fx/boot/omarchy/other"
 mv "$fx/etc/nv_boot_control.conf" "$tmp/nbc"
 check_not "verify fails without /etc/nv_boot_control.conf" jb verify
 mv "$tmp/nbc" "$fx/etc/nv_boot_control.conf"
