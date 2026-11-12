@@ -31,3 +31,5 @@ nvgpu third-party/nv-nvgpu-0006-nvgpu-safe-u64-multiplication-helper.patch
 nvgpu third-party/nv-nvgpu-0007-nvgpu-safe-u64-arithmetic-error-helpers.patch
 nvgpu third-party/nv-nvgpu-0008-nvgpu-check-ltc-arithmetic-and-u64-subtraction.patch
 nvidia-oot 0200-nvhost-ctrl-legacy-syncpt-node.patch
+nvidia-oot 0300-tegra-drm-skip-engines-param.patch
+nvidia-oot 0301-tegra-drm-engines-guard-devfreq-rate-table.patch

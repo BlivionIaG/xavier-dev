@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs inside the xavier-mainline-build container (build.sh mounts /work/{src,tree,out}, /kernel-mainline ro).
 #   container-build.sh prep|config|kernel|package|oot|ootpackage|all
-# Env: KVER (required) PROFILE=boot|gpu (default boot) VARIANT(e.g. e2: extra series.<profile>-<variant>, own tree/out) PATCHES=series|none JOBS FRAGMENTS(optional list) TEGRA_ONLY=1|0 TRIM_DGPU=1|0 CONFIG_ONLY USB_BUILTIN_FW=1|0
+# Env: KVER (required) PROFILE=boot|gpu (default boot) VARIANT(e.g. e2: extra series.<profile>-<variant>, own tree/out) PATCHES=series|none JOBS FRAGMENTS(optional list) TEGRA_ONLY=1|0 TRIM_DGPU=1|0 CONFIG_ONLY USB_BUILTIN_FW=1|0 OOT_DISPLAY=1 (ootpackage: also the display set)
 #   boot: mainline host1x/tegra-drm, no OOT (E1/E2 boot + display bring-up). gpu: OOT owns host1x/tegra-drm (E3+ CUDA).
 set -euo pipefail
 K=/kernel-mainline
@@ -162,9 +162,10 @@ oot() {
   timed oot-modules oot_make modules -j"$JOBS" 2>&1 | tee "$OUT/oot-build.log"; return "${PIPESTATUS[0]}"
 }
 
-# dependency closure (OOT modules only) of the compute roots, by `modinfo -F depends`; prints the .ko paths
+# dependency closure (OOT modules only) of the compute roots plus the extra roots in "$@", by `modinfo -F depends`; prints the .ko paths
 oot_compute_set() {
-  local st=$1 ko n d seen=" " todo=(nvgpu nvmap nvidia host1x host1x-fence host1x-nvhost nvhwpm governor-pod-scaling); declare -A path
+  local st=$1; shift
+  local ko n d seen=" " todo=(nvgpu nvmap nvidia host1x host1x-fence host1x-nvhost nvhwpm governor-pod-scaling "$@"); declare -A path
   while IFS= read -r ko; do n=$(basename "$ko" .ko); path[${n//_/-}]=$ko; done < <(find "$st" -name '*.ko')
   while [ ${#todo[@]} -gt 0 ]; do
     n=${todo[0]}; todo=("${todo[@]:1}")
@@ -175,34 +176,53 @@ oot_compute_set() {
   done
 }
 
-# Two tarballs: "oot-modules" = compute set (E3: what CUDA needs; no tegra-drm/nvidia-drm/nvidia-modeset, no camera/CAN/T234 modules
-# that could autoload by DT compatible); "oot-modules-all" = everything that built (all OOT modules, for reference/E3b display).
-ootpackage() {
-  local st=/work/tree/oot-stage-$TAG ct=/work/tree/oot-stage-compute-$TAG; rm -rf "$st" "$ct"; mkdir -p "$st" "$ct"
-  oot_make modules_install -j"$JOBS" MODLIB="$st/lib/modules/$KREL" INSTALL_MOD_PATH="$st" INSTALL_MOD_STRIP=1 > "$OUT/oot-install.log" 2>&1
-  find "$st" -name '*.ko' | sort > "$OUT/oot-modules.list"
-  local ko; while IFS= read -r ko; do install -D -m644 "$ko" "$ct/${ko#"$st"/}"; done < <(oot_compute_set "$st")
-  find "$ct" -name '*.ko' | sort > "$OUT/oot-modules-compute.list"
+# Pack one OOT module set: oot_pack <set dir> <tarball name> <suffix of the depmod report file ("" or -display)>.
+# merged tree (kernel modules + this OOT set): depmod it so the OOT tarball carries modules.dep/alias/symbols/softdep that cover
+# BOTH sets; extract the kernel modules tarball first and the OOT tarball over it, no depmod needed on the board.
+oot_pack() {
+  local ct=$1 tarball=$2 sfx=$3
   local tarflags=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP")
-  # merged tree (kernel modules + compute OOT set): depmod it so the OOT tarball carries modules.dep/alias/symbols/softdep that cover
-  # BOTH sets; extract the kernel modules tarball first and the OOT tarball over it, no depmod needed on the board.
   local m=/work/tree/abi-$TAG; rm -rf "$m"; mkdir -p "$m"
   zstd -dc "$OUT/xavier-mainline-$PROFILE-modules-$KREL.tar.zst" | tar -C "$m" -xf -
   tar -C "$ct" -cf - lib | tar -C "$m" -xf -
   cat "$B/Module.symvers" $(find "$O" -name Module.symvers) > "$m/all.symvers"
   # ABI check the way the kernel does it at load time: depmod -e -E <all Module.symvers> (CRC + unknown symbols)
-  local rc=0; depmod -b "$m" -e -E "$m/all.symvers" "$KREL" > "$OUT/oot-depmod.txt" 2>&1 || rc=$?
-  echo "depmod -e -E (kernel + compute OOT set): rc=$rc, $(grep -c . "$OUT/oot-depmod.txt") messages (must be 0)" | tee "$OUT/oot-modinfo.txt"
+  local rc=0; depmod -b "$m" -e -E "$m/all.symvers" "$KREL" > "$OUT/oot-depmod$sfx.txt" 2>&1 || rc=$?
+  echo "depmod -e -E (kernel + $tarball): rc=$rc, $(grep -c . "$OUT/oot-depmod$sfx.txt") messages (must be 0)" | tee -a "$OUT/oot-modinfo.txt"
   depmod -b "$m" "$KREL"
   local md=$m/lib/modules/$KREL f
   for f in modules.dep modules.dep.bin modules.alias modules.alias.bin modules.symbols modules.symbols.bin modules.softdep modules.devname; do
     [ -e "$md/$f" ] && { install -D -m644 "$md/$f" "$ct/lib/modules/$KREL/$f"; }
   done
-  tar "${tarflags[@]}" -C "$ct" -cf - lib | zstd -19 -T0 -q -f -o "$OUT/xavier-mainline-$PROFILE-oot-modules-$KREL.tar.zst"
+  tar "${tarflags[@]}" -C "$ct" -cf - lib | zstd -19 -T0 -q -f -o "$OUT/$tarball"
+  rm -rf "$m"
+}
+
+# Tarballs: "oot-modules" = compute set (E3: what CUDA needs; no tegra-drm/nvidia-drm/nvidia-modeset, no camera/CAN/T234 modules
+# that could autoload by DT compatible); "oot-modules-all" = everything that built (all OOT modules, for reference);
+# OOT_DISPLAY=1 adds "oot-modules-display" = compute set + tegra-drm (display + render node on the OOT host1x, E4) + its closure and the
+# tegra_wmark devfreq governor that the engine drivers of tegra-drm need (MODULE_SOFTDEP, not in `depends`). Extract kernel modules, then it.
+ootpackage() {
+  local st=/work/tree/oot-stage-$TAG ct=/work/tree/oot-stage-compute-$TAG dt=/work/tree/oot-stage-display-$TAG; rm -rf "$st" "$ct" "$dt"; mkdir -p "$st" "$ct"
+  [ "${OOT_DISPLAY:-0}" != 1 ] || [ "${OOT_COMPUTE_ONLY:-0}" != 1 ] || { echo "OOT_DISPLAY=1 needs the full OOT build (OOT_COMPUTE_ONLY unset)" >&2; return 2; }
+  oot_make modules_install -j"$JOBS" MODLIB="$st/lib/modules/$KREL" INSTALL_MOD_PATH="$st" INSTALL_MOD_STRIP=1 > "$OUT/oot-install.log" 2>&1
+  find "$st" -name '*.ko' | sort > "$OUT/oot-modules.list"
+  local ko; while IFS= read -r ko; do install -D -m644 "$ko" "$ct/${ko#"$st"/}"; done < <(oot_compute_set "$st")
+  find "$ct" -name '*.ko' | sort > "$OUT/oot-modules-compute.list"
+  : > "$OUT/oot-modinfo.txt"
+  oot_pack "$ct" "xavier-mainline-$PROFILE-oot-modules-$KREL.tar.zst" ""
+  if [ "${OOT_DISPLAY:-0}" = 1 ]; then
+    mkdir -p "$dt"
+    while IFS= read -r ko; do install -D -m644 "$ko" "$dt/${ko#"$st"/}"; done < <(oot_compute_set "$st" tegra-drm tegra-wmark)
+    find "$dt" -name 'tegra-drm.ko' | grep -q . || { echo "OOT_DISPLAY=1: tegra-drm.ko did not build/install" >&2; return 1; }
+    find "$dt" -name 'tegra_wmark.ko' | grep -q . || { echo "OOT_DISPLAY=1: tegra_wmark.ko did not build/install" >&2; return 1; }
+    find "$dt" -name '*.ko' | sort > "$OUT/oot-modules-display.list"
+    oot_pack "$dt" "xavier-mainline-$PROFILE-oot-modules-display-$KREL.tar.zst" "-display"
+  fi
+  local tarflags=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP")
   tar "${tarflags[@]}" -C "$st" -cf - lib | zstd -19 -T0 -q -f -o "$OUT/xavier-mainline-$PROFILE-oot-modules-all-$KREL.tar.zst"
   (cd "$OUT" && sha256sum xavier-mainline-"$PROFILE"-oot-modules-*"$KREL".tar.zst > SHA256SUMS.oot)
   "$K/check-modules.sh" "$B" "$st/lib/modules/$KREL" "$KREL" | tee -a "$OUT/oot-modinfo.txt"
-  rm -rf "$m"
 }
 
 case ${1:-all} in

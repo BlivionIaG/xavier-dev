@@ -156,3 +156,24 @@ Files: `nvidia-oot/drivers/gpu/host1x-nvhost/{Makefile,nvhost.c}` (explicit `mod
 `docs/research/omarchy-port/23-nvhost-ctrl.md`. Verified (6.18.63-gpu): applies with zero fuzz on the pristine files; compiles with the E3
 Kbuild flags (`-Werror`); the signed module passes the merged `depmod -e -E` (0 messages); only `host1x-nvhost.ko` differs from the E3
 tarball (`-nvhost1` tarball, report 23 section 7). **Not run on hardware** and not tried on the 7.3 series.
+
+## `0300-tegra-drm-skip-engines-param.patch`, `0301-tegra-drm-engines-guard-devfreq-rate-table.patch` (in `series`, boot-safety additions, not API drift)
+
+Purpose: the OOT `tegra-drm` (HDMI + render node on the OOT host1x, so that display and nvgpu CUDA share one kernel, report 24) has never run on
+T194 with mainline BPMP/MC/ICC, and its `host1x` device only registers once **every** client the DT lists has probed. The OOT driver lists more
+clients than the in-tree one (NVENC, NVJPG, OFA, a virtual engine) and the engines carry OOT-only probe code (`clk_set_rate(ULONG_MAX)`,
+interconnect, devfreq with the `tegra_wmark` governor, `host1x_actmon_register`). One failing engine therefore hides the display and the render
+node silently, and a hang in an engine's rate-table loop would block the boot with nobody at the board. Both patches only touch
+`drivers/gpu/drm/tegra/`:
+
+| patch | file(s) | effect |
+|---|---|---|
+| 0300 | `drm.c` | read-only module parameter `skip_engines` (set at `modprobe`): `0` all clients the DT lists (default, behaviour unchanged), `1` without NVENC/NVJPG/OFA/virtual engine (the clients the in-tree driver does not have), `2` display only (also without VIC and NVDEC). Filters both the host1x subdev list (`host1x_drm_subdevs_filtered`) and the platform drivers registered (the engines are the last entries of `drivers[]`: VIC, NVDEC, NVENC, NVJPG, OFA, virtual engine) |
+| 0301 | `vic.c`, `nvdec.c`, `nvenc.c`, `nvjpg.c` | `*_devfreq_init()` builds an OPP table with `while (rate <= max_rate) { dev_pm_opp_add(...); rate += margin; }` from three `clk_round_rate()` calls: a negative errno (huge unsigned value) or `margin == 0` never terminates. Reject min/max errors, `max < min`, `margin == 0`, `margin > max` with `-EINVAL` and a `bad clock rate table` message; the probe then fails cleanly and `skip_engines` is the way around it |
+
+The DRM syncpoint/fence ioctls that the R36.5.2 `libnvrm_host1x` DRM backend uses (`DRM_TEGRA_SYNCPOINT_{ALLOCATE,FREE,WAIT}`,
+`/dev/host1x-fence`) need no engine. The `xavier-gpu-load` loader of `scripts/usb/stage_mainline_e4.sh` loads `tegra-drm`, waits for
+`/dev/dri/renderD*`, and on timeout unloads and retries with `skip_engines=1`, then `2`. Verified (6.18.63-gpu, build-host): both patches apply with
+zero fuzz on the pristine `3428d019` files (docker `patch -p1 -F0`); the full OOT build (96 modules) has 0 `error:` lines; the signed
+`tegra-drm.ko` carries `parm=skip_engines`; `depmod -e -E` of the display set against the kernel gives 0 messages (`../../MANIFEST.md` 5d).
+**Not run on hardware** (that is the E4 boot).
