@@ -126,3 +126,19 @@ port on 7.x; on 6.18 it builds.
 ### R39.2.1 trial
 
 nvgpu R39.2.1 compiles clean (0 errors, 896 objects) on 6.18.63; R39 nvidia-oot fails only in Realtek wifi/BT, nvvse and one nvethernet file (not needed); details and open items in `../../MANIFEST.md` section 7.
+
+## `0100-fw-nvgpu-request-firmware-from-kworker.patch` (optional, NOT in `series`)
+
+First GV11B power-on on 6.18 fails with `loading /lib/firmware/gv11b/fecs.bin failed with error -40` (ELOOP) although the blob exists
+(E3, report 21). Root cause and the QEMU reproduction are in `docs/research/omarchy-port/22-nvgpu-firmware-eloop.md`: nvgpu powers the GPU
+on inside `open()` (`gk20a_ctrl_dev_open` -> `gk20a_busy`), `request_firmware()` runs nested path lookups that inherit and accumulate the
+outer lookup's `nameidata.total_link_count`, every search path crosses the `/lib` -> `usr/lib` symlink, and the 40-symlink budget
+(`MAXSYMLINKS`) is spent after about five blobs (same code in 6.18.63 and 7.3.4).
+
+The preferred fix needs no rebuild: boot with `firmware_class.path=/usr/lib/firmware` (or write it to
+`/sys/module/firmware_class/parameters/path` before the GPU is opened). The patch makes nvgpu independent of the rootfs layout instead: it
+runs the `request_firmware[_direct]()` call on a kworker (no outer lookup, so the count starts at 0 for every blob). One file
+(`nvgpu/drivers/gpu/nvgpu/os/linux/firmware.c`, +49/-4), byte-identical base in the 6.18.63 build tree (sha256 `67fd72db...b38d9`; none of
+the 30 series patches touches it). Verified: applies with zero fuzz on the pristine OE4T `3428d019` file and compiles with the exact Kbuild
+command of the 6.18.63-gpu build (`os/linux/.firmware.o.cmd`). To use it, append `nvgpu 0100-fw-nvgpu-request-firmware-from-kworker.patch`
+to `series` (after the `nv-nvgpu-0008` line) and rebuild `nvgpu.ko`; `series` is deliberately unchanged here.
