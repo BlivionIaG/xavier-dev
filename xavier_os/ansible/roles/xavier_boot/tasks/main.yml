@@ -73,7 +73,9 @@
   loop_control:
     label: "{{ item.target }}"
   register: xavier_boot_dry
-  changed_when: "'dry run, would change' in xavier_boot_dry.stdout"
+  # check mode has not staged the kernel files yet, so the script refuses (rc 1): that run would change the block once the files exist
+  changed_when: "'dry run, would change' in xavier_boot_dry.stdout or (ansible_check_mode and xavier_boot_dry.rc != 0)"
+  failed_when: xavier_boot_dry.rc != 0 and not ansible_check_mode
   check_mode: false
   when: xavier_boot_ext.stat.exists
 

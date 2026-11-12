@@ -55,7 +55,7 @@ ct "$fixture"
 
 run_pb() { # extra ansible-playbook args (--check --diff) ; the recap line lands in the log
   docker exec -i "$name" bash -euo pipefail -c "cd /work/ansible && ANSIBLE_CONFIG=/work/ansible/ansible.cfg ansible-playbook -i inventory/hosts.yml \
-    -e xavier_hosts=xavier_container -e @/work/extra.yml $* site.yml --tags base,network,boot,cuda 2>&1" | tee "/tmp/xavier-ansible-$name.log" | grep -E 'xavier-ct *:|fatal|FAILED|ERROR' || true
+    -e xavier_hosts=xavier_container -e xavier_os_dir=/xavier_os -e @/work/extra.yml $* site.yml --tags base,network,boot,cuda 2>&1" | tee "/tmp/xavier-ansible-$name.log" | grep -E 'xavier-ct *:|fatal|FAILED|ERROR' || true
 }
 recap() { grep -E 'xavier-ct *:' "/tmp/xavier-ansible-$name.log" | tail -1; }
 changed() { recap | sed -E 's/.*changed=([0-9]+).*/\1/'; }

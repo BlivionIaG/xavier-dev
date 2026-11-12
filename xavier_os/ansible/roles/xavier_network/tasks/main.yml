@@ -72,6 +72,7 @@
     src: /etc/systemd/system/xavier-emc-pin.service
     dest: /etc/systemd/system/multi-user.target.wants/xavier-emc-pin.service
     state: link
+    force: true   # check mode has not written the unit yet; `stage_mainline_e1.sh config` creates the same symlink
 
 - name: Remove the scratch directory
   ansible.builtin.file:
