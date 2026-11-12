@@ -15,6 +15,7 @@ board.
 - Scripts: [`scripts/`](./scripts/)
 - Modern stack upgrade plan: [`docs/projects/xavier-modern-stack.md`](./docs/projects/xavier-modern-stack.md)
 - **`xavier_lite/`** — W4A16 inference server (current focus, see below)
+- Feature matrix (what works, what is broken, what is untested) and CUDA status: [`docs/status/FEATURES.md`](./docs/status/FEATURES.md), [`docs/status/cuda.md`](./docs/status/cuda.md); replayable CUDA suite: [`xavier_os/validate/cuda-extended/`](./xavier_os/validate/cuda-extended/README.md)
 
 ## Current state
 

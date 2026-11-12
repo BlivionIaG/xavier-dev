@@ -1,0 +1,335 @@
+# Xavier feature matrix (single source of truth)
+
+State as of **2026-11-12** (board `xavier-board`, Jetson AGX Xavier 32 GB, Arch Linux ARM + Omarchy on NVMe).
+Default boot entry `arch-mainline-L4` = mainline **6.18.63-xavier1-gpu** + out-of-tree NVIDIA R36.5 GPU stack (display + CUDA + Hyprland on the LG TV);
+fallbacks `primary` (stock 5.10.216-tegra) and `arch-usb` (rescue key), both chosen from the serial menu only (ADR 0013).
+User directive: stabilise 6.18 LTS first (no 7.x). **CUDA is a required feature** (details per library: [`cuda.md`](./cuda.md)).
+
+## Counts (rows by status, 160 rows, 2026-11-12)
+
+| WORKS | WORKS-WITH-CAVEAT | BROKEN | NOT-TESTED | NOT-PLANNED | Total |
+|---|---|---|---|---|---|
+| 57 | 38 | 8 | 41 | 16 | 160 |
+
+BROKEN rows: `D06` (software-only desktop), `C06` (ufw cannot load rules), `X03` (no host firewall), `X08` (5.10 security debt), `CU11` (no cuDNN/TensorRT), `CU21` (**CMA exhaustion, open**), `CU22` (CUDA on L1/L2, by design), `CU26` (`xavier_lite`).
+
+**Top 10 to fix, by impact** (the first is new and unresolved):
+
+1. `CU21` CMA exhaustion: CmaFree fell to 7 MB of 512 MB, Hyprland could not allocate swapchains, the TV degraded; ReplayTests found display modesets leak the swapchain buffers permanently (kernel-side), CUDA costs a one-time 37 MiB at the first context and nothing else (measured); only a reboot recovers CMA.
+2. `K08` + `C06`/`X03`: the `-xavier2-gpu` kernel (Docker/iptables symbols, ufw) is not yet booted; until then no host firewall and Docker ports bypass it.
+3. `CU11` cuDNN/TensorRT absent (no CUDA 12 build for JetPack 5): PyTorch / ONNX GPU convolutions are blocked (`CU24`).
+4. `C04` GPU inside containers: no `nvidia-container-toolkit`, `daemon.json` untouched.
+5. `C02`/`V05` Docker after a reboot, and a Docker check in the validation suite, never run.
+6. `B11`/`B09` cold boot without the USB key and hang recovery are unproven (rescue depends on the key).
+7. `D06` desktop renders on the CPU (llvmpipe), GPU idle for the desktop.
+8. `CU04` managed-memory prefetch/advise return error 101 (`CUDX-04` WARN).
+9. `R05`/`K10` mainline kernel and OOT module sets are not reproducible/signed by the pipeline yet.
+10. `X01`/`X02`/`X07` hardening debt accepted or open: sysctl drop-in missing, ssh password auth on, mitigations unverified.
+
+**Top 10 never tested:** `V06` 24 h soak / update drill / security audit; `B11` cold boot without USB; `C02` Docker after reboot; `C04` CUDA in containers; `CU23` CUDX suite on `primary`; `CU24` PyTorch/ONNX/OpenCV; `O13` `omarchy-update` end to end; `M03` weekly security-update timer; `S04` NVMe throughput on mainline; `D07` hardware video decode/encode (also `P05`/`CU18` MAXN: not approved).
+
+## How to read / how to update
+
+* One row = one feature. **Status** is one of: `WORKS` (done, evidence cited), `WORKS-WITH-CAVEAT` (works, a named limitation or known defect remains), `BROKEN`
+  (does not work or is an open defect/risk), `NOT-TESTED` (no evidence either way, or planned and not built), `NOT-PLANNED` (deliberately out of scope, no hardware, or superseded).
+* **Where**: `primary` = stock 5.10.216-tegra, `L4` = default mainline entry, `L2` = display-only mainline (no CUDA, label still in the menu), `rescue` = `arch-usb`, `both` = primary and L4.
+* **How tested** names the check id (`BOOT-04`, `CUDX-13`, `AL13`, `S06` ...), report section, date and the numbers. Check ids come from
+  `xavier_os/validate/catalogue.tsv` (139 ids), `xavier_os/validate/cuda-extended/catalogue.tsv` (`CUDX-01..25`, replay: [`README`](../../xavier_os/validate/cuda-extended/README.md)),
+  the desktop sweep (`sweep_desktop.sh` ids such as `S06`, `K11`) and the per-boot checks (`check_l4_*.sh`, `AL01..AL15`, `G1..G4`).
+* Every statement without a measurement is marked `[INFERENCE]` or the row is `NOT-TESTED`. A stale document never overrides a newer one: order of authority is
+  report 26/27 + ADR 0013 > report 25 > report 24 > 21-23 > older (see "Stale or contradicted documents" at the end).
+* **Rule: a status changes only with a cited check or report** (a validation JSON, a report section, or a file in [`cuda-evidence/`](./cuda-evidence/)). Update the row, its date
+  and the counts above in the same commit; keep failures as failures. New checks get new ids; old ids never change meaning.
+* Replay: `xavier_os/validate/run_on_board.sh` (139 base checks, newest results in `docs/research/benchmarks/validation/`) and `xavier_os/validate/cuda-extended/run.sh` (CUDA).
+
+Newest validation runs used here: L4 TV-on boot [`20261112T211343Z`][VAL-L4] = 109 pass / 0 fail / 12 warn / 1 skip; primary [`20261112T185945Z`][VAL-PRI] = 106 pass / 0 fail / 12 warn / 2 skip;
+L4 G4 default boot `20261112T202104Z` = 106 / 1 (BOOT-02, baseline was stale, since fixed) / 14 / 1. CUDA suite on L4 today: [`cuda-evidence/`](./cuda-evidence/).
+Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BOOT-16`, `GPU-20..23` are `planned` rows for the retired L3 label; the L4 CUDA gate is `check_l4_boot.sh` + `CUDX-*`.
+
+## 1. Boot & firmware (incl. base identity)
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| B01 | Unattended boot into L4 (DEFAULT label, 3.0 s menu, no key) | WORKS | L4 | G4: 6/6 unattended boots, desktop 136036-136043 colours, CUDA PASS, 0 failed units, ssh 54-61 s; G3: 10/10 warm reboots; `BOOT-02` PASS (TV-boot run); `KERN-12` 22.49 s (limit 90) | A hanging/panicking L4 hangs every boot: recovery = cold power cycle + build-host serial key `0` (see B09) | [R26 §10.4-10.5][R26], [ADR 0013][ADR13], [VAL-L4] |
+| B02 | extlinux menu: 5 labels (`primary`, `arch-usb`, L1, L2, L4), TIMEOUT 30, DEFAULT L4 | WORKS | both | `BOOT-01` `BOOT-03` `BOOT-06` `BOOT-07` `BOOT-14` PASS; `set_default_label.sh` restore round trip byte-identical; 10-label limit of L4TLauncher documented | `set_default_label.sh` is the only tool that may change DEFAULT; L4TLauncher has no fallback to a next label | [R26 §10.3, §2.4][R26], [ADR 0013][ADR13] |
+| B03 | `primary` stock 5.10.216-tegra (serial-menu fallback) | WORKS | primary | G1 S4 + G2 return, run `20261112T185945Z` 106 pass / 0 fail; `BOOT-04` stock Image/initrd hash-stable (29ba7487../b9001f2e..) | Only selectable with the build-host serial key within 3.0 s | [R26 §10.3][R26], [VAL-PRI] |
+| B04 | `arch-usb` rescue key (kernel 5.10.216, root `/dev/sda1`) | WORKS | rescue | G2: digit 1 boots, verifier rc 0, counter 3, ssh 51 s; `BOOT-07` `BOOT-08` `BOOT-12` `STOR-09` | Key must stay plugged for the `BOOT-12` check; udiskie mounts it RW in the session (harmless) | [R26 §10.3][R26], [ADR 0006][ADR06] |
+| B05 | Mainline L1 (boot profile, no GPU, serial) and L2 (boot profile + display, no CUDA) labels | WORKS-WITH-CAVEAT | L2 | Booted E1 (2026-11-11 22:16, 13.4 s kernel + 27 s userspace, `tainted`=0) and E2a (10 criteria PASS, 10-min soak); `BOOT-03` `BOOT-06` list them | Labels kept for rollback but not booted since L4 became DEFAULT; on L2 any `cuInit` crashes (no nvgpu) | [R14][R14], [R15][R15], [R25 §3 F1][R25] |
+| B06 | L3 label (`arch-mainline-L3`, gpu kernel before display) | NOT-PLANNED | - | `BOOT-16` and `GPU-20..23` are `planned` rows that never ran; L3 and L4 share `/boot/omarchy/mainline-6.18.63-gpu/`, only L4 label exists | Superseded by L4 (ADR 0013); catalogue rows are stale: owner BaseValidation/Main | [R24 §5][R24], [R26 §10.5][R26] |
+| B07 | Boot-chain retry counter (`SR_RF` 0x0C39041C) and `nvbootctrl verify` | WORKS | both | `UEFI-01` `UEFI-05` `UEFI-06` PASS; measured counter 2 before / 3 after `verify` on L4; 22/22 `l4_cycle.sh` guards read 3; fixture 66 + 26 checks | Counter is unreadable by any supported interface (Option R `retry_counter_read.sh` is the workaround); four unverified starts lock the board; R35.6.5 firmware identity with public tags is `[INFERENCE]` | [R26 §0-§6, §10.1-10.2][R26], [ADR 0013][ADR13] |
+| B08 | `efi=noruntime` behaviour on mainline (efivars empty, `nvbootctrl dump-slots-info` cannot read slots) | WORKS-WITH-CAVEAT | L4 | `UEFI-04` PASS; `nv-update-verifier` still runs (414 ms) and exits 0; `UEFI-02` `UEFI-03` are stock-only (PASS on primary) | Slot status cannot be inspected from mainline; UEFI runtime services without `efi=noruntime` (E1b) never tested (B10) | [R14 §7.3][R14], [R26 §4.2][R26] |
+| B09 | Hang recovery: cold power cycle + UEFI menu repair (ESC, Device Manager, NVIDIA Configuration, OS chain A status = Normal) | NOT-TESTED | L4 | Never needed (0 hangs in 22 boots of the G1-G4 budget); needs a person at the barrel plug | Single point of failure by design (ADR 0013); kexec trampoline (Option D) not built | [ADR 0013][ADR13], [R26 §9.3, §10.3][R26] |
+| B10 | UEFI runtime services without `efi=noruntime` (E1b) and efivar access from mainline | NOT-TESTED | L4 | Needs a separate approval; may hang | Consequence today: efivarfs empty on mainline | [R14 §7.6][R14] |
+| B11 | Cold boot of the NVMe Arch without the USB key; S8 retirement of the stale eMMC Ubuntu `APP` copy | NOT-TESTED | L4 | All reboots so far were warm; ADR 0011 S8 waits for this and a 14-day soak | eMMC `/dev/mmcblk0p1` still carries the old Ubuntu + edited extlinux; which APP UEFI reads is `[INFERENCE]` NVMe | [ADR 0011][ADR11], [ADR 0013][ADR13] |
+| B12 | Root on NVMe `APP` (ext4, PARTUUID 0622fda8.., UEFI-safe features), fstab, no stale labels | WORKS | both | `BOOT-08` `BOOT-09` `BOOT-10` `BOOT-11` `BOOT-13` PASS (L4 and primary) | `orphan_file` feature present: stock 5.10 does not process it (use e2fsprogs >= 1.47 for fsck, ADR 0007) | [VAL-L4], [ADR 0007][ADR07] |
+| B13 | Boot images hash-stable and module trees installed | WORKS | both | `BOOT-04` `BOOT-05` `BOOT-15` PASS | Hashes in `baselines/common.json` must follow the staged kernel (the `-xavier2-gpu` build changes them) | [VAL-L4] |
+| B14 | Boot without initramfs (L4TLauncher + extlinux, root driver built in); Plymouth | NOT-PLANNED | both | `B02` sweep item NA | Design decision | [R25 §2.4][R25] |
+| B15 | `/dev/mem` access limited to `nvbootctrl` (one 32-bit word); reading the whole page 0xc390000 **hung the board** once (primary) | WORKS-WITH-CAVEAT | primary | R25 §8.2 incident; `retry_counter_read.sh` strace: 1 `openat`, 1 `mmap` 4096 @0xc390000, no read/write | NEVER scan that page; only `nvbootctrl` may touch it | [R25 §8.2][R25], [R26 §3.1][R26] |
+| B16 | GPU firmware blobs (gv11b, 15 files from `l4t-firmware` 35.6.5) | WORKS | L4 | 0 load failures on every L4 boot; `firmware_class.path=/usr/lib/firmware` | Redistribution licence is `[INFERENCE]` (private repack only, never published) | [R24 §2][R24], [R11 §1.3][R11] |
+| B17 | UEFI Secure Boot / fuse burning | NOT-TESTED | - | `SecureBoot=0 SetupMode=1`; Secure Boot planned 3-5 pd, fuses rejected (irreversible) | Planned after module signing + lockdown | [R12 §3.2][R12] |
+| B18 | Base identity: hostname, Arch ARM os-release, user `user` + sudoers, ssh host key, machine-id, sshd, time sync, locale | WORKS | both | `IDENT-01` `IDENT-02` `IDENT-03` `IDENT-04` `IDENT-05` `IDENT-06` `IDENT-07` `IDENT-08` `IDENT-09`, `KERN-13` PASS in both newest runs | `ID=omarchy` vs validators handled by the check (report 18 #10) | [VAL-L4], [VAL-PRI] |
+| B19 | Base system health: failed units, journal/kernel error budgets, core dumps | WORKS-WITH-CAVEAT | both | `SVC-01` `SVC-02` `SVC-03` `SVC-04` `SVC-06` `SVC-07` PASS; `SVC-05` WARN: 10 unknown journal warnings on L4 (`systemd-sysctl: Couldn't write 'bbr'` ...), 2 on primary (zram `crypto-zstd`) | `tcp_bbr` not available on L4 (`[INFERENCE]` from the message); 4 known journal errors per L4 boot (eqosw EMEM decode, gkr-pam, bpf-restrict-fs, duplicate fcitx name) | [VAL-L4], [R26 §10.4][R26] |
+
+## 2. Kernel
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| K01 | Mainline 6.18.63-xavier1-gpu (LTS, EOL Dec 2028) with OOT host1x/nvmap/nvgpu/tegra-drm | WORKS | L4 | `KERN-01` `KERN-02` `KERN-03` `KERN-04` `KERN-13` PASS; taint 4096 (OOT signed modules) accepted; 0 oops/BUG on every L4 boot | Single maintainer of 60+ carried NVIDIA patches (R11 R9); R39.2.1 nvgpu rebase is the exit route (not done) | [R24 §1][R24], [R26 §10.4][R26] |
+| K02 | Stock 5.10.216-tegra | WORKS-WITH-CAVEAT | primary | `KERN-01` PASS, run 106 pass; PSI off (`KERN-08` WARN) | 5.10 EOL projected Dec 2026; 6,142 CVEs affect it (X09) | [VAL-PRI], [R12][R12] |
+| K03 | Module signing enforced (`MODULE_SIG_FORCE`), OOT set signed | WORKS | L4 | `KERN-05` PASS (sig_enforce=Y, signer "Xavier mainline module signing") | Signing key exists once, on build-host: rebuilds elsewhere will not load | [R14 §1][R14], [VAL-L4] |
+| K04 | cgroup v2, namespaces, BPF/BTF, PSI | WORKS | L4 | `KERN-06` `KERN-07` `KERN-08` `KERN-10` PASS on L4 | PSI is off on 5.10 (`KERN-08` WARN, systemd-oomd cannot work there) | [VAL-L4], [VAL-PRI] |
+| K05 | zram with zstd | WORKS-WITH-CAVEAT | L4 | `KERN-09` WARN: zram0 uses `lzo-rle` (`ZRAM_BACKEND_ZSTD` unset); primary also lzo-rle | Fix is in the next kernel fragment (`-xavier2`, not built/booted): owner DisplayCuda | [R25 §2.4][R25], [R27 §2][R27] |
+| K06 | Kernel lockdown | WORKS-WITH-CAVEAT | L4 | `KERN-11` WARN: lockdown = none | `lockdown=integrity` blocked until `nvbootctrl` no longer needs `/dev/mem` (plan: 2-3 pd root-only driver) | [R12 §3.2][R12] |
+| K07 | Kernel log noise: `tegra-mc eqosw EMEM address decode error` (1x/boot), `bpf-restrict-fs` link failure, `mmc0 CQE recovery` (1x), `regulatory.db` missing | WORKS-WITH-CAVEAT | L4 | `SVC-03` `SVC-04` allowlisted; identical in all G3/G4 boots | Unexplained but constant; EQOS stale DMA from UEFI is `[INFERENCE]` | [R14 §7.5][R14], [R26 §10.4][R26] |
+| K08 | Next kernel `6.18.63-xavier2-gpu`: Docker/iptables symbol block (39) + `ZRAM_BACKEND_ZSTD` + MAC patch | NOT-TESTED | - | `CONFIG_ONLY=1 ./build.sh all` resolves 492/492 symbols (R27); being built on build-host, not booted | Costs TV-machine boots to stage (new label L5); unblocks ufw (C06) and zram zstd (K05) | [R27 §1, §3, §6][R27] |
+| K09 | Kernel 7.x (7.3.4 canary artifacts exist) | NOT-PLANNED | - | User directive 2026-11-12: stabilise 6.18 first | `DEFAULT_KVER=7.3.4` in `versions.env` was flagged for re-decision | [R12 §0][R12] |
+| K10 | Mainline kernel image reproducibility (build twice) | NOT-TESTED | build-host | Only the stock 5.10 stage-2 recipe was rebuilt bit-identically | See P03 | [R20][R20] |
+
+## 3. CPU, power, thermal
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| P01 | CPU: 8 Carmel cores online, `schedutil`, max 2265.6 MHz | WORKS | L4 | `PWR-06` PASS (0-7 on mainline; stock MODE_15W_DESKTOP has 4 cores 0-3) | 8 vs 4 cores: CPU benchmarks are not comparable between entries | [R14 §7.3][R14], [VAL-L4] |
+| P02 | EMC (DRAM) pinned at 1331.2 MHz (`xavier-emc-pin.service`) | WORKS | L4 | `PWR-02` `PWR-03` PASS; 10-min soak stable; live toggle 1600 -> 1065.6 -> 1331.2 read back exactly | No EMC scaling on mainline (CPU OPP tables missing from DT); 2133 MHz/MAXN not approved; ICC floors exercised only down to 1065.6 MHz | [R15 §14.2][R15] |
+| P03 | GPU clock cap 318.75..675.75 MHz (udev rule -> `xavier-gpu-cap` at first GPU open) | WORKS | L4 | Evidence: `xavier-gpu-cap status` GPU_CAP=yes (2026-11-12, see `cuda-evidence/`); `CUDX-22` | Cap is a limit vs stock 1377 MHz; devfreq node `17000000.gpu` appears only after the first GPU open | [R24 §1][R24], [`cuda.md`](./cuda.md) |
+| P04 | nvpmodel power modes | WORKS-WITH-CAVEAT | primary | `PWR-01` `PWR-08` PASS on primary (MODE_15W_DESKTOP, GPU max 675750000) | No nvpmodel interface on mainline (`nvpmodel.service` fails, tolerated by `SVC-01`); MAXN/jetson_clocks never approved | [VAL-PRI], [R14 §7.3][R14] |
+| P05 | MAXN / max clocks | NOT-TESTED | both | Not approved by the user | Stock MAXN reference 277/13.7 tok/s is research only | [R11 §2.3][R11] |
+| P06 | Thermal zones and fan | WORKS | L4 | `PWR-04` `PWR-05` `PWR-07` PASS (3 zones < 70 C, pwm-fan cooling device); under llama-bench max 46.5 C, fan state 1 of 3; `CUDX-23` | `nvfancontrol` disabled on `*xavier*` kernels (R35 daemon aborted `__stpcpy_chk`), fan via kernel cooling device, no tach readout; sustained worst-case thermal soak (S5, 24 h) not run | [R25 §8, §9.2][R25] |
+| P07 | `tegrastats` as the GPU monitor (no nvidia-smi/NVML on Tegra) | WORKS | L4 | `CUDX-17` PASS 2026-11-12: prints RAM, CPU per core, `GR3D_FREQ`, `AUX/CPU/GPU@C`; report 16 predicted it would be unavailable on mainline: refuted | Power rails read `GPU 0mW/0mW` (no INA3221 mapping), see `cuda-evidence/` | [`cuda.md`](./cuda.md) |
+| P08 | RTC (max77686, max77620) | WORKS | L4 | Registered (E1) | Watchdog `/dev/watchdog*` exists but is not exercised | [R14 §7.3][R14] |
+| P09 | Suspend / hibernate / lid | NOT-PLANNED | both | `X02` NA (no suspend support on the devkit under this kernel) | - | [R25 §2.3][R25] |
+
+## 4. Storage
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| S01 | NVMe KIOXIA EXCERIA G2 500 GB, PCIe Gen3 x4 | WORKS | both | `STOR-01` `STOR-02` PASS (critical_warning 0, media_errors 0, used 0 %, 49 C), `STOR-03` smartctl PASSED, `STOR-04` fs clean, `STOR-08` ext4 rw | 90 unsafe shutdowns (89 at migration, +1; from earlier hard power-offs `[INFERENCE]`): re-check if it keeps rising | [VAL-L4], [HWNVME] |
+| S02 | Free space, TRIM, LLM model store | WORKS | both | `STOR-05` 387.7 GiB free, `STOR-07` fstrim.timer enabled, `STOR-06` 6 `.gguf` files in `/mnt/llm-models` (L4) | - | [VAL-L4] |
+| S03 | No filesystem/block errors in the kernel log | WORKS | both | `STOR-10` PASS | - | [VAL-L4] |
+| S04 | NVMe throughput on mainline | NOT-TESTED | L4 | Enumeration and link only; no I/O benchmark on 6.18 | - | [R14 §7.3][R14] |
+| S05 | SATA (Marvell 88SE9171 on PCIe C1) | NOT-TESTED | L4 | Enumerates only | Never exercised | [R14 §7.3][R14] |
+| S06 | eMMC | NOT-TESTED | both | Holds bootloader/ESP and the stale Ubuntu APP copy; CQE recovery once at probe | S8 step in ADR 0011 | [ADR 0011][ADR11] |
+| S07 | Backup restore (Ubuntu archive on build-host) | NOT-TESTED | - | A restore from the archive was never performed (kept >= 14 days) | - | [ADR 0011][ADR11] |
+| S08 | USB key detection and `ARCH-ROOT` label | WORKS | both | `STOR-09` PASS | - | [VAL-L4] |
+
+## 5. Network
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| N01 | eth0 (dwmac, Marvell 88E1510) 1 Gbps full duplex, DHCP 192.0.2.11, default route, DNS | WORKS | both | `NET-01` `NET-02` `NET-04` `NET-05` `NET-06` PASS; ssh reachable 54-61 s after every reboot | Only link up and DHCP; throughput not benchmarked | [VAL-L4], [R26 §10.3][R26] |
+| N02 | Board MAC 00:00:5e:00:53:01 | WORKS-WITH-CAVEAT | both | `NET-03` PASS (assign type 3) | Mainline ignores the DT MAC; held by `10-eth0.link` in userspace; kernel patch xavier-0001 only in the unbuilt `-xavier2` | [R15 §3][R15] |
+| N03 | Listener allowlist | WORKS | both | `NET-08` PASS (6 listeners) | - | [VAL-L4] |
+| N04 | USB device-mode networking (`l4tbr0`, 198.51.100.0/24) | NOT-TESTED | both | `NET-07` `USB-03` PASS (UDC 3550000.usb registered), no function ever used | Not packaged on Arch | [R13 §5.2][R13] |
+| N05 | Wi-Fi / Bluetooth | NOT-PLANNED | both | `NW05` `NW06` NA: no hardware | - | [R25 §2.3][R25] |
+| N06 | NetworkManager panel (Omarchy Super+Ctrl+N) | NOT-PLANNED | both | `NW05` NA; networkd owns eth0 on purpose; first-run Wi-Fi toast patched (patch 0012) | - | [R25 §7][R25] |
+
+## 6. Display
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| D01 | HDMI scanout on the LG TV SSCR2 via OOT tegra-drm (1920x1080@60 managed default) | WORKS | L4 | `DISP-01` `DISP-02` `DISP-03` `DISP-04` `DISP-05` `DISP-06` `DISP-07` `DISP-08` PASS (EDID 256 B, 51 modes); TV-on boot screenshot 212 665 colours, idle CPU 4 % | tegra DRM is `card1` with the TV on, `card0` with it off (scripts must glob); `video=HDMI-A-1:e` force kept; no human visual confirmation recorded `[INFERENCE: grim screenshots only]` | [R25 §11][R25], [VAL-L4] |
+| D02 | TV-off desktop (forced connector, 1024x768) | WORKS-WITH-CAVEAT | L4 | Autoload boot 2026-11-12; EDID 0 B (`DISP-06` WARN then) | Hides real hotplug state | [R25 §9.1][R25] |
+| D03 | 4K (3840x2160@60/@30) | WORKS-WITH-CAVEAT | L4 | Applied temporarily: active mode, idle CPU 3 %, 44 168 colours | Interactive load at 4K not measured; CPU rendering at 4K was 96 % of all cores under animation (report 10/18); 1080p stays default | [R25 §11.3][R25] |
+| D04 | Hotplug after boot | WORKS-WITH-CAVEAT | L4 | `echo detect \| sudo tee .../status` then `hyprctl reload` re-read EDID (256 B, 51 modes) | A real replug was never done; ELD may stay invalid without a modeset | [R25 §11][R25] |
+| D05 | DisplayPort, 4K120, HDMI CEC | NOT-TESTED | L4 | DP-1/DP-2 disconnected; 4K120 modes listed only | - | [R15 §14.5][R15] |
+| D06 | GPU-accelerated desktop (GV11B render via Mesa/EGL, Chromium GPU compositing) | BROKEN | L4 | Renderer is CPU llvmpipe (LLVM 23.1.4); `renderD128` is the tegra display node, not the GPU; Xwayland glamor disabled | Needs an open render stack (R11 M2/M3, > 12 months) or nvidia-drm path (E3b/X4, not started) | [R11 §4][R11], [R25 §5][R25] |
+| D07 | HW video decode/encode (NVDEC/NVENC/NVJPG/VIC) | NOT-TESTED | L4 | `X05` NA; engines bind (`skip_engines=0`), actmon `-19` warnings benign, no firmware requests seen | wf-recorder uses CPU h264 | [R24 §6.1][R24] |
+| D08 | SDDM greeter / autologin into Omarchy | WORKS | L4 | `OMA-11` `B03` PASS (greeter 40 s, Hyprland up 33 s); no SDDM/DRM race (critical chain checked) | Greeter Hyprland logs a harmless `hyprland-update-screen` SIGSEGV | [R25 §3 F4, §9.1][R25] |
+
+## 7. Desktop (Omarchy 4.5.0 base, package `omarchy-desktop` 0.1.0-4, Hyprland 0.57.2)
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| O01 | Omarchy installed, Hyprland session, shell (bar, dock, notifications) | WORKS | L4 | `OMA-01` `OMA-02` `OMA-06` `OMA-16` PASS (`OMA-06` = no failed user units); sweep L4 final run: 136 results = 115 PASS, 14 NA, 1 SKIP, 6 FAIL (all classified) | Software rendering only (D06); Hyprland idle 3 % of 8 cores at 1080p | [R25 §9.6][R25], [VAL-L4] |
+| O02 | Omarchy install/lock reproducibility on the board | WORKS | L4 | `OMA-04` `OMA-15` PASS: 911 installed packages equal the lock, config sha256 locked; rerun of the install script = 0 changes | `lock/` refresh for platform 0.1.0-2/-4 owned by ReproPipeline | [R25 §7-8][R25], [VAL-L4] |
+| O03 | Jetson defaults: software-render env, monitor block, repo order, quickshell, modules-cleanup mask | WORKS | L4 | `OMA-07` `OMA-08` `OMA-09` `OMA-10` `OMA-12` `OMA-13` `OMA-14` PASS | Patches 0007-0012 are upstream-PR candidates, none filed | [R25 §4, §7][R25] |
+| O04 | Hyprland config verification (`--verify-config`) | WORKS-WITH-CAVEAT | both | `OMA-03` SKIP (opt-in): exits 139 whenever the config uses `hl.timer` (upstream hyprwm/Hyprland#16591); real session unaffected | Draft upstream report exists, a human must post it | [R25 §3 F5][R25] |
+| O05 | Real input path (ydotool/uinput): shortcuts, menus, Chromium, Nautilus, terminals, btop | WORKS | L4 | Sweep K01-K25, 73 Omarchy menu sub-items open/close, reversible settings apply and restore | `OM02` `OM09` were script bugs (fixed, not rerun); `wtype` modifier chords do not trigger binds (F8, not investigated) | [R25 §2.1, §9.6][R25] |
+| O06 | Chromium 156 (llvmpipe), web apps, TUIs, nvim, portals, clipboard, fonts, OCR | WORKS | L4 | `chromium1.png`, sweep groups C/A/H | No GPU compositing; Spotify has no aarch64 package | [R25 §2.2][R25] |
+| O07 | Screenshot and screen recording, themes, video wallpaper | WORKS | L4 | `omarchy-capture-screenshot`, wf-recorder (CPU h264 1080p); Nord/Catppuccin/Tokyo Night ~2 s each; `owe-render` works without OWE_* vars on L4 | No HW encode; 94 MB intro videos package not installed | [R25 §2.2, §8][R25] |
+| O08 | Lock screen with real PAM, idle lock | WORKS | L4 | `L01`-`L03` PASS; idle lock fired after 300 s | Unlock test used a temporary pam_permit stand-in (restored, cmp-verified) | [R25 §2.3, §8][R25] |
+| O09 | Time/weather/reminders, notifications | WORKS | L4 | `WR01`-`WR08` PASS (reminder fired after 57 s) | Weather needs internet (wttr.in) | [R25 §9.6][R25] |
+| O10 | Screensaver | WORKS-WITH-CAVEAT | L4 | `SC01` `SC05` `SC07` PASS; `SC06` FAIL was a script bug (fixed, PASS on rerun) | Standalone it sometimes exits at once; CPU cost reported as 4 % and 39 % of 8 cores in different runs (unreconciled) | [R25 §9.6][R25] |
+| O11 | Dictation (superwhisper) | WORKS-WITH-CAVEAT | L4 | `VO01`-`VO05` inventory PASS | No microphone: recording/transcription NOT-TESTED; offline mode needs ARMv8.2 dot-product CPU (`superwhisper doctor` WARN) | [R25 §9.6][R25] |
+| O12 | Nautilus file manager | WORKS-WITH-CAVEAT | L4 | `FM01` `FM03` `FM04` `FM05` PASS; `FM02` FAIL: `omarchy-launch-nautilus-cwd` opens Home beside a scripted foot | Unresolved: retest with an interactive shell | [R25 §9.6, §10.4][R25] |
+| O13 | `omarchy-update` / `pacman -Syu` end to end | NOT-TESTED | L4 | Dry run on a db copy: 72 packages (no kernel/firmware/l4t/cuda in the set); never executed; `PKG-06` counts pending updates | Partial-upgrade guard `OMARCHY_ALLOW_DIRECT_PACMAN`; update drill S6 not run | [R25 §2.4][R25] |
+| O14 | `remove_omarchy_desktop.sh` | NOT-TESTED | L4 | Passed in an Arch ARM aarch64 container on build-host (13/13 checks, 9 defects fixed) but never on the board | Hook `05-omarchy-passwordless-revoke` aborts under qemu-user (stubbed) | [R25 §9.7][R25] |
+| O15 | Snapshots (snapper/Limine), power panel, brightness, fingerprint, printing | NOT-PLANNED | both | `X01`-`X05` `K23` NA: ext4, no battery, no hardware | - | [R25 §9.6][R25] |
+| O16 | Docker TUI launcher (`omarchy-launch-docker-tui`) | NOT-TESTED | L4 | Needs a polkit agent; `lazydocker` itself renders against the daemon | See C03 | [R27 §5][R27] |
+
+## 8. Audio
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| A01 | HDA (tegra-hda) + APE sound cards enumerate | WORKS | both | `AUD-01` `AUD-03` PASS | - | [VAL-L4] |
+| A02 | HDMI audio to the TV: valid ELD, PipeWire HDMI sink, tone playback | WORKS-WITH-CAVEAT | L4 | `AUD-02` PASS (`LG TV SSCR2`); `pw-play --target ...HDMI3__sink` 440 Hz 5 s exit 0, ALSA stream RUNNING | **Audibility not confirmed by a human**; default sink is the stereo fallback; ELD invalid when the TV is off or plugged late | [R25 §11.2][R25] |
+| A03 | Analog (rt5659 / APE) output and microphone | NOT-TESTED | L4 | Only the APE stereo-fallback sink exists; no microphone (`VO04` NA) | - | [R25 §9.6][R25] |
+
+## 9. Input
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| I01 | Physical USB keyboard and mouse | NOT-TESTED | both | `USB-02` WARN "no mouse"; board has only gpio-keys; USB HID built in (`USB_HID=y`) but never exercised with a device | Plug a keyboard/mouse and rerun `USB-02` + sweep `I02` | [R25 §2.1][R25], [VAL-L4] |
+| I02 | Synthetic input (uinput/ydotool) | WORKS | L4 | Whole sweep K/M/S groups | Test tool, not a feature for users | [R25 §2.1][R25] |
+| I03 | Touch, webcam, FIDO2, Bluetooth HID | NOT-PLANNED | both | `X03` NA: no hardware | - | [R25 §9.6][R25] |
+
+## 10. USB
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| U01 | xHCI host (480 / 5 Gbps), USB storage (rescue key) | WORKS | both | `USB-01` `USB-04` PASS; key at 5 Gbps | - | [VAL-L4] |
+| U02 | USB device mode (tegra-xudc) and USB-C role switching | NOT-TESTED | both | `USB-03` PASS only proves a UDC is registered | No gadget/function ever configured on mainline | [R14 §7.3][R14] |
+
+## 11. Containers
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| C01 | Docker 29.9.3 (containerd 2.4.2, runc 1.5.2, compose 5.7.0, buildx 0.38.2) via `xavier-dockerd` + nftables backend | WORKS | L4 | `docker-l4-test.txt` 8/8 PASS 2026-11-12T21:40Z (hello-world, pull, DNS, egress, published port on 127.0.0.1 and LAN, build, compose); fixture `test_e4_fixture.sh` 197/197 | Needs `net.ipv4.ip_forward=1` (set by the wrapper) | [R27 §1, §5][R27] |
+| C02 | Docker after a reboot (docker.socket activation, ip_forward, desktop/GPU unaffected) | NOT-TESTED | L4 | "First boot after change" never run; no Docker check in `xavier_os/validate` yet | Add to the L4 profile once a boot proves it (BaseValidation) | [R27 §6][R27] |
+| C03 | Sudoless docker (`docker` group) | NOT-TESTED | L4 | User decision pending: group is root-equivalent (`SEC-08` expects it absent) | - | [R27 §5][R27] |
+| C04 | GPU / CUDA in containers (nvidia-container-toolkit, `--runtime nvidia`, `--gpus`) | NOT-TESTED | L4 | Not installed, `daemon.json` untouched; path in [`cuda.md`](./cuda.md) | A package must merge the nvidia runtime entry into `/etc/docker/daemon.json`; mount `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/nvgpu/igpu0/*`, `/dev/dri/renderD128`, `/dev/host1x-fence` | [R27 §6][R27] |
+| C05 | `daemon.json` log limits / dns / bip (Omarchy reference) | NOT-TESTED | L4 | Not applied: container logs grow unbounded | Package should own the file | [R27 §6][R27] |
+| C06 | ufw / host firewall | BROKEN | L4 | Kernel cannot load ufw rules (comment, multiport, recent, REJECT fail: 20 of 32 probed iptables shapes) | Works only with the `-xavier2` kernel (K08); Docker published ports bypass ufw either way | [R27 §2, §6][R27] |
+| C07 | Podman / iptables-legacy | NOT-PLANNED | - | Rejected in R27, podman never tried | - | [R27 §3][R27] |
+| C08 | Docker on `primary` (5.10) | NOT-TESTED | primary | The Ubuntu-era daemon had `default-runtime: nvidia`; nothing re-measured on Arch | - | [R13 §5.2][R13] |
+
+## 12. Security & hardening
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| X01 | Sysctl hardening (`kptr_restrict`, `dmesg_restrict`, `unprivileged_bpf_disabled`, sysrq, perf, ptrace, protected links, user namespaces) | WORKS-WITH-CAVEAT | both | `SEC-01` `SEC-10` WARN on L4 (kptr_restrict=0, sysrq=1, no `90-xavier-hardening.conf`); `SEC-02` `SEC-03` PASS on L4, `SEC-03` WARN on primary; `SEC-04` (user-namespace policy recorded) PASS on both | File `/etc/sysctl.d/90-xavier-hardening.conf` planned (P0-2 in report 12 §8) | [R12 §6.2][R12], [VAL-L4] |
+| X02 | ssh authentication | WORKS-WITH-CAVEAT | both | `SEC-05` WARN: password authentication on = accepted risk (user declined hardening 2026-11-11) | Plan: drop-in `50-xavier.conf` | [R12 §6.4][R12] |
+| X03 | Host firewall | BROKEN | both | `SEC-06` WARN: no ufw, empty nftables; LAN services reachable, global IPv6 addresses present | Accepted risk; needs K08 | [R27 §6][R27] |
+| X04 | Device-node exposure | WORKS-WITH-CAVEAT | L4 | `SEC-07` WARN: `/dev/host1x-fence` 0666 (OOT devnode), `v4l2-nvenc`, `vhost-*`; GPU nodes root:video 0660 | Plan: `cuda` group + DeviceAllow | [R24 §3.2][R24], [R12 §6.1][R12] |
+| X05 | Privilege model | WORKS-WITH-CAVEAT | both | `SEC-08` `SEC-11` : NOPASSWD sudo for `user` (accepted, user grant 2026-08-05); `video` group present | - | [VAL-L4] |
+| X06 | CVE watch (arch-audit, security-update timer, KEV matching) | NOT-TESTED | both | `SEC-09` WARN: not implemented | Planned P0-5/P1-1 | [R12 §6.5][R12] |
+| X07 | Mitigations and CPU hardening (KPTI/spectre on Carmel, init_on_alloc, KFENCE) | NOT-TESTED | L4 | `fragments/40-hardening.config` landed per R16 (check-config 452 symbols) but runtime state not measured; whether 6.18 forces KPTI on Carmel is unchecked | - | [R16 §1][R16], [R13 §5.1][R13] |
+| X08 | Security debt of 5.10.216 | BROKEN | primary | 6,142 CVEs affect it, 2,059 never fixed, 9 CISA KEV (computed from vulns.git 2026-11-11) | Cannot be caught up; use L4 by default | [R12 §2.1][R12] |
+| X09 | Security of 6.18.63 + OOT NVIDIA code | WORKS-WITH-CAVEAT | L4 | 110 open CVEs on 6.18.63 (computed, only 44 of the 6,142 still affect it) | NVIDIA nvmap/nvgpu/nvhost CVE-parity audit and ioctl fuzz (5-8 pd) not done; CUDA 12.2 never receives fixes | [R12 §2.2, §3.1][R12] |
+| X10 | Module signing / lockdown / Secure Boot chain | WORKS-WITH-CAVEAT | L4 | `KERN-05` PASS; `KERN-11` WARN none; Secure Boot off | See K06, B17 | [R12 §3][R12] |
+
+## 13. Packaging & reproducibility
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| R01 | Package database health, signing, forbidden packages, held packages, locks on disk | WORKS | both | `PKG-01` `PKG-02` `PKG-04` `PKG-05` `PKG-07` `PKG-08` PASS | - | [VAL-L4] |
+| R02 | Reference rootfs lock equals installed set | WORKS-WITH-CAVEAT | both | `PKG-03` WARN: `l4t-nvfancontrol` installed 35.6.5-2 vs lock -1; `PKG-06` counts pending updates | ReproPipeline is rebuilding the l4t `-2` packages and locks | [R25 §9.2][R25] |
+| R03 | Source pins and package builds | WORKS | build-host | `make fetch` 57/57 pins verified; 23/23 packages built twice bit-identical | `l4t-r36` packages (core/cuda/3d-core) are not bit-reproducible | [R20][R20] |
+| R04 | Rootfs tarball | WORKS-WITH-CAVEAT | build-host | Two builds: 11 of 69,530 paths differ (random keyring, hostid, java cacerts, ldconfig cache): content-reproducible, not bit | Documented class `content` | [R20][R20] |
+| R05 | Mainline kernel/modules/OOT sets reproducible and signed | NOT-TESTED | build-host | Built once; not built twice; signing key held once | Key custody (YubiKey subkey) planned | [R20][R20], [R12 §6.6][R12] |
+| R06 | Ansible/provisioning container test | WORKS-WITH-CAVEAT | build-host | Passes; does not cover systemd units, hostname, GPU/CUDA install, Omarchy install | - | [ADR 0012][ADR12] |
+| R07 | Private l4t/CUDA repacks (never published) | WORKS-WITH-CAVEAT | build-host | sha256-pinned from NVIDIA apt; NVIDIA CDN has no retention, licence forbids redistribution | Single fragile upstreams (ALARM, NVIDIA CDN) | [ADR 0012][ADR12] |
+
+## 14. Validation suite
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| V01 | `xavier-validate` base catalogue (139 ids, 6 profiles) | WORKS | both | Fixture run: 1469 assertions passed, 0 failed (`tests/run_tests.sh --no-static`); real runs: L4 109/0/12/1, primary 106/0/12/2 | `GPU-*` rows are stock-only, `GPU-06` is opt-in; `BOOT-16`/`GPU-20..23` are stale `planned` rows | [R25 §8.1][R25], [VAL-L4], [VAL-PRI] |
+| V02 | CUDA extended suite `CUDX-01..25` (new) | WORKS-WITH-CAVEAT | both | Off-board `tests/selftest.sh` 201 assertions held, 0 failed; board 2026-11-12 `CUDX-01..24`: run 3 = 23 PASS / 1 WARN (`CUDX-04`) / 0 FAIL; post-reboot per-check run = 22 PASS / 1 WARN / 1 FAIL (`CUDX-21`): [`cuda-evidence/`](./cuda-evidence/) | `CUDX-25` not run as a judged check on the board; first run on `primary` not done (no boots allowed); `ReplayTests` wires it into `run_on_board.sh` / Makefile | [README](../../xavier_os/validate/cuda-extended/README.md) |
+| V03 | Per-boot guards (`check_l4_boot.sh`, `check_l4_autoload.sh` AL01-AL15) | WORKS | L4 | 22/22 guards read counter 3; autoload 13 PASS / 0 FAIL on every boot | - | [R26 §10.1][R26] |
+| V04 | Desktop sweep (`sweep_desktop.sh`) | WORKS-WITH-CAVEAT | L4 | 136 results: 115 PASS, 14 NA, 1 SKIP, 6 FAIL (classified: script bugs fixed except FM02) | `FM02` open; `OM02` `OM09` fixed, not rerun | [R25 §9.6][R25] |
+| V05 | Docker check in the validation suite | NOT-TESTED | L4 | Not implemented | Owner BaseValidation (R27 §6) | [R27 §6][R27] |
+| V06 | S5 24 h soak, S6 update drill, S7 security audit | NOT-TESTED | L4 | Not run | Needed before calling the OS "stable" | [Charter][CHARTER] |
+
+## 15. Upgrades & maintenance
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| M01 | Rollback by serial menu (primary / arch-usb) | WORKS | both | G2: arch-usb and return to primary, counter 3; restore of DEFAULT byte-identical | Needs build-host serial key | [R26 §10.3][R26] |
+| M02 | Kernel update procedure (`xavier-l4t-boot update`, arch + arch-prev labels) | NOT-TESTED | L4 | Planned in report 12 §6.5; not built | - | [R12 §6.5][R12] |
+| M03 | Weekly `xavier-security-update.timer` with snapper snapshot | NOT-TESTED | L4 | Not implemented; ext4 has no snapshots (`omarchy-snapshot create` exits 1) | - | [R12 §6.5][R12], [R25][R25] |
+| M04 | Firmware: R35.7 / JetPack 5.1.8 | NOT-TESTED | primary | Board runs R35.6.5; sublevel content unverified | ADR on flashing R35.7 pending | [R12 §2.2][R12] |
+| M05 | Ubuntu retirement (S8) | NOT-TESTED | - | See B11 | - | [ADR 0011][ADR11] |
+
+## 16. Open GPU stack research (nothing run on hardware unless stated)
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| G01 | Vulkan on the stock Tegra ICD (llama.cpp Vulkan vs CUDA 12.2) | WORKS-WITH-CAVEAT | primary | E0 2026-11-11: Qwen3-8B Q4_K_M tg128 6.85 vs 9.07 tok/s (75.5 %), pp512 53.4 vs 150.9 (35 %); output identical to CUDA | No cooperative matrix; not run on L4 | [BENCH-VK], [R11 §2.3][R11] |
+| G02 | NVK (Mesa) over nvgpu (`nvkmd_nvgpu`) | NOT-TESTED | - | Mock only; M2b 25-45 pd | Tegra marked not conformant upstream | [R11 §2][R11], [ADR 0010][ADR10] |
+| G03 | nouveau GV11B | NOT-PLANNED | - | Patches compile on 6.18.63/7.3.4 only; 120-300 pd, no firmware licence answer | Does not fit 12 months | [R11 §1][R11] |
+| G04 | Open CUDA layer (cubin shim on NVK, M4) | NOT-PLANNED | - | Not started; 65-140 pd | PyTorch/cuBLAS/cuDNN not feasible | [R11 §3][R11] |
+| G05 | NVIDIA open-gpu-kernel-modules / Nova | NOT-PLANNED | - | Turing+ only (needs GSP) | - | [R11 §1.4][R11] |
+| G06 | R35 libcuda on an R36 nvgpu | NOT-PLANNED | - | NO-GO analysis (four ioctl sizes change); superseded by the R36.5.2 userland that works on L4 | - | [R13 §4][R13] |
+
+## 17. Remote desktop & remote access
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| RD01 | ssh | WORKS | both | `IDENT-06` PASS | Password auth on (X02) | [VAL-L4] |
+| RD02 | VNC (`omarchy-remote-vnc`, wayvnc on a unix socket) | WORKS-WITH-CAVEAT | L2 | `OMA-05` PASS (files present); RFB 3.8 handshake + one 1920x1080 framebuffer update via `ssh -L` on L2 | Not re-run on L4; no interactive client test | [R25 §2.3][R25] |
+| RD03 | RDP / Sunshine / other remote-display | NOT-TESTED | L4 | Not evaluated | - | - |
+
+## 18. Gaming and other features (not planned)
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| Z01 | Steam / Proton / GPU-accelerated games | NOT-PLANNED | - | No GPU render stack (D06); aarch64 | - | [R11 §4][R11] |
+| Z02 | Camera (argus/V4L2 capture), DLA, PVA, OFA | NOT-TESTED | - | Nodes never exercised | Not needed for the stated goals | [R13 §4][R13] |
+| Z03 | Spotify, Signal, 1Password launchers | NOT-PLANNED | - | Spotify has no aarch64 package; lazydocker/Signal/1Password install on first launch (not run) | - | [R25 §2.2][R25] |
+
+## 19. CUDA / GPU compute (required feature; per-library detail in [`cuda.md`](./cuda.md))
+
+| ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
+|---|---|---|---|---|---|---|
+| CU01 | CUDA 12.2.140 toolkit: `nvcc` for sm_72 (host g++-12) | WORKS | both | `CUDX-01` PASS (14 programs build, SASS present), `GPU-08`; 2026-11-12 | Rolling Arch gcc/glibc can break the host-compiler pin; first build 35-90 s per program (cache with `CUDX_CACHE`) | [cuda.md §3](./cuda.md), `cuda-evidence/run3-*` |
+| CU02 | Driver + runtime + device properties (R36.5.2 libcuda driver 12060, runtime 12020, `Xavier` sm 7.2, 8 SMs, 31120 MiB) | WORKS | L4 | `CUDX-02` PASS; primary reports driver 12020 via `cuda-compat-12-2` (`GPU-03` PASS) | Use `xavier-cuda-env`, not `cuda-12.2-env` ("double free" abort, R26 §10.2); `sm_khz` reports 1377000 kHz regardless of the cap | [cuda.md §1-2](./cuda.md), [R26][R26] |
+| CU03 | Streams, events, priorities | WORKS | L4 | `CUDX-03` PASS | - | `cuda-evidence/run3-*` |
+| CU04 | Unified (managed) memory | WORKS-WITH-CAVEAT | L4 | `CUDX-04` WARN: `cudaMemPrefetchAsync` and `cudaMemAdvise(PreferredLocation)` return error 101; `concurrentManagedAccess=0` | Data movement works, hints do not; code must not rely on prefetch | [cuda.md §2-3](./cuda.md) |
+| CU05 | CUDA graphs | WORKS | L4 | `CUDX-05` PASS (1005 us/launch vs 894 us plain streams) | No benefit on tiny graphs | `cuda-evidence/run3-*` |
+| CU06 | Cooperative groups (grid sync) | WORKS | L4 | `CUDX-06` PASS | - | `cuda-evidence/run3-*` |
+| CU07 | NVRTC + driver API (cubin and PTX JIT) | WORKS | L4 | `CUDX-07` PASS | - | `cuda-evidence/run3-*` |
+| CU08 | Volta tensor cores (HMMA, WMMA) | WORKS | L4 | `CUDX-08` PASS (80 HMMA in SASS); fp16 cuBLAS 1.39 TFLOPS (`CUDX-13`) | Do not build llama.cpp with `GGML_CUDA_FORCE_MMQ` (-40 % pp) | [cuda.md §4](./cuda.md) |
+| CU09 | cuBLAS / cuBLASLt 12.2.5.6 | WORKS | L4 | `CUDX-13` PASS (GemmEx/Hgemm/batched/Lt diff 0), `GPU-05` primary | Only 12.2.5.6 has Volta SASS (190 sm_72 members); >= 12.4 ARCH_MISMATCH | [cuda.md §3](./cuda.md) |
+| CU10 | cuFFT 11.0.8, cuRAND 10.3.3, cuSPARSE 12.1.2, cuSOLVER 11.5.2 | WORKS | L4 | `CUDX-09` `CUDX-10` `CUDX-11` `CUDX-12` PASS | NPP, nvJitLink, CUPTI, NVTX present but not exercised | `cuda-evidence/run3-*` |
+| CU11 | cuDNN and TensorRT | BROKEN | both | `CUDX-16` PASS = absent; stock cuDNN 8.6 / TRT 8.5.2 are CUDA 11.4 only | Blocks GPU PyTorch/ONNX convolutions; no CUDA-12 cuDNN for JetPack 5 | [cuda.md §3](./cuda.md) |
+| CU12 | compute-sanitizer 2023.2.2 / cuda-gdb / cuobjdump / nvdisasm | WORKS-WITH-CAVEAT | L4 | `CUDX-14` PASS (memcheck finds the planted OOB write), `CUDX-15` PASS (version only) | No debug session run; each trapped kernel logs an nvgpu `[ERR] sm err state` line (expected); racecheck/synccheck not run | [cuda.md §2](./cuda.md) |
+| CU13 | Nsight Systems / Compute / nvprof | NOT-TESTED | L4 | Binaries absent on L4 | Needed to explain the small `fa=0` llama.cpp gap | [cuda.md §3](./cuda.md) |
+| CU14 | `tegrastats` as the GPU monitor (no NVML / `nvidia-smi`) | WORKS-WITH-CAVEAT | L4 | `CUDX-17` PASS: GR3D_FREQ, temps, rails | `GPU 0mW/0mW` (no GPU rail mapping); `nvidia-smi`/NVML are NOT-PLANNED (do not exist on Tegra) | `cuda-evidence/run3-*` |
+| CU15 | Multi-process GPU sharing and CUDA next to the Hyprland session | WORKS-WITH-CAVEAT | L4 | `CUDX-18` 2 x 295 (2 x 305) verified passes; `CUDX-21` PASS at 22:35 (18 probes <= 221 ms) but **FAIL at 22:51** after the warm reboot (4 of 8 probes failed, max 5043 ms) | Time-sliced; the CUDX-21 failure's cause is not established (Hyprland after repeated modesets, or concurrent board use) | `cuda-evidence/run3-*`, `post-reboot-cma-per-test-logs.txt` |
+| CU16 | 16 GiB device memory stress on the shared DRAM | WORKS | L4 | `CUDX-19` PASS twice (16.00 GiB in 4.12 s / 4.17 s, 0 mismatches, peak 65.7 % / 66.5 % RAM); CmaFree 137212 kB at start, at peak and after free | Does not touch CMA (measured); never run it concurrently with display modesets on a starved pool | [cuda.md §5, §8](./cuda.md) |
+| CU17 | llama.cpp CUDA 12.2 (Qwen3-8B Q4_K_M) | WORKS | both | `CUDX-20` PASS: L4 pp512 149.59 / tg128 8.77 (gate 141.79 / 8.25); primary 151.22 / 9.07 | L4 is 1.1 % / 3.3 % below primary | [cuda.md §4](./cuda.md), `GPU-05` |
+| CU18 | GPU frequency cap = stock MODE_15W_DESKTOP (318.75..675.75 MHz, EMC 1331.2) | WORKS | L4 | `CUDX-22` PASS; udev rule fires at the first GPU open | MAXN / `jetson_clocks` / nvpmodel not approved: `NOT-TESTED`; CUDA reports the max clock regardless | [cuda.md §6](./cuda.md), [R24][R24] |
+| CU19 | Temperature under CUDA load | WORKS | L4 | `CUDX-23` PASS: peak 46 C (ceiling 70) | Fan via kernel `pwm-fan`; no 24 h soak (V06) | `cuda-evidence/run3-*` |
+| CU20 | Kernel log clean during CUDA work | WORKS-WITH-CAVEAT | L4 | `CUDX-24` PASS after fixing a suite false positive (run 1 FAIL: sanitizer-trap `nvgpu [ERR] sm err state`) | Any GPU exception of a user program is logged as `[ERR]` | `cuda-evidence/run1-*`, `run2-*` |
+| CU21 | **CMA exhaustion: CmaFree 7 MB of 512 MB, Hyprland `CREATE_DUMB` ENOMEM (2026-11-12 22:14 UTC)** | BROKEN | L4 | Post-reboot experiment 22:46-22:52 (CmaFree read around each of 24 CUDX checks, one at a time): 0 MiB change for every check including the 16 GiB stress, except the **first CUDA context of the boot: -37 MiB once** (170 -> 133 MiB, cause of that one sample unproven). ReplayTests' bisect: every display modeset to a different size permanently leaks the swapchain buffers (1080p -> 4K30 -96 MiB, 4K -> 1080p -24 MiB, -> 720p -11 MiB) = a kernel-side leak that alone exhausts the pool | Open defect, display-side (modeset leak) plus a one-time 37 MiB at first CUDA open; the original incident's exact cause is not provable (no CmaFree record before 22:36); only a reboot restores CMA; `CUDX-25` (new) was not run as a judged check | `cuda-evidence/cma-exhaustion-20261112T2240Z.txt`, `cuda-evidence/post-reboot-cma-*`, [cuda.md §8](./cuda.md) |
+| CU22 | CUDA on L1/L2 (mainline profile without nvgpu) | BROKEN | L2 | Every `cuInit` crashes (report 25 F1) | By design; L4 is the CUDA entry | [R25][R25] |
+| CU23 | CUDA on `primary` with the CUDX suite | NOT-TESTED | primary | Suite never run there (no boots allowed); `GPU-03..05`, llama-bench 151.22 / 9.07 pass | Thresholds for primary are `[INFERENCE]` | [cuda.md §1](./cuda.md) |
+| CU24 | PyTorch, ONNX Runtime, OpenCV CUDA | NOT-TESTED | - | Nothing run | PyTorch needs cuDNN (CU11) | [cuda.md §3](./cuda.md) |
+| CU25 | vLLM, TensorRT-LLM | NOT-PLANNED | - | sm_80+ / NVML needed | Use llama.cpp | [cuda.md §3](./cuda.md) |
+| CU26 | `xavier_lite` W4A16 paged-attention server | BROKEN | host | Host-tested; `HAS_KERNELS` is always False | Its README claims are unsupported | [cuda.md §3](./cuda.md) |
+| CU27 | CUDA 12.4+ toolkit / userland (`R36_CUDA_COMPAT` = 12.6 or 12.9) | NOT-TESTED | - | Only `native` measured; 12.6 libcuda reports driver 12060 and runs the 12.2 toolkit | cuBLAS >= 12.4 has no Volta SASS; 13.x cannot target sm_72 | [cuda.md §3](./cuda.md) |
+| CU28 | Stock GPU catalogue ids `GPU-01`..`GPU-08`, `GPU-20`..`GPU-23` | WORKS-WITH-CAVEAT | primary | `GPU-01` `GPU-02` `GPU-03` `GPU-04` `GPU-05` `GPU-07` `GPU-08` PASS on primary (`20261112T185945Z`; `GPU-08` = nvcc V12.2.140; `GPU-05` notes `cuobjdump` missing there); `GPU-06` opt-in, SKIP; `GPU-20` `GPU-21` `GPU-22` `GPU-23` are stale `planned` rows of the retired L3 label | Not selected on L4: `CUDX-*` and `check_l4_boot.sh` cover L4 | [VAL-PRI] |
+
+## Stale or contradicted documents (do not trust over the rows above)
+
+* `docs/projects/omarchy-xavier.md` charter status block (2026-11-11): says L3-L6 not started and Ubuntu DEFAULT; superseded by ADR 0011 and ADR 0013.
+* ADR 0002 and the modern-stack plan: "`nvidia.ko` hardcodes CUDA 11.4 / OE4T has no Xavier support" is refuted (ADR 0002 errata, ADR 0004, ADR 0008); `xavier-modern-stack.md` status line still says "Phase 1 in progress".
+* `docs/research/llm-inference.md`: "CUDA 12.6 baked in" for the primary image is wrong (toolkit is 12.2.140; only the R36.5.2 libcuda reports 12.6).
+* `xavier_lite` README Phase 1/3 and its performance claims: host-tested only, `HAS_KERNELS` is always False, the kernels do not exist (see `cuda.md`).
+* `docs/setup/runbook`-style docs still describing r35.6.1 reflash / Ubuntu / JetPack 4.3 fallback (reverting sections) are obsolete.
+* Report 14 predicted `nv-update-verifier` would be skipped under `efi=noruntime` (it runs) and report 15 predicted `card0` (actual `card1` with the TV on); report 12 says the stock cmdline has `nospectre_bhb` (report 13 measured it has not); report 16 predicted `tegrastats` is unavailable on mainline (it works, `CUDX-17`).
+* ADR 0005 header and ADR 0009 ladder text still say Ubuntu stays DEFAULT / only L1 executed.
+
+[VAL-L4]: ../research/benchmarks/validation/20261112T211343Z-6.18.63-xavier1-gpu-mainline-l4-tv-boot.json
+[VAL-PRI]: ../research/benchmarks/validation/20261112T185945Z-5.10.216-tegra-primary-post-df.json
+[BENCH-VK]: ../research/benchmarks/vulkan-vs-cuda-xavier-20261111.md
+[HWNVME]: ../research/hardware-nvme.md
+[CHARTER]: ../projects/omarchy-xavier.md
+[R11]: ../research/omarchy-port/11-open-gpu-stack.md
+[R12]: ../research/omarchy-port/12-security-posture.md
+[R13]: ../research/omarchy-port/13-board-probe-x1.md
+[R14]: ../research/omarchy-port/14-e1-mainline-boot.md
+[R15]: ../research/omarchy-port/15-e2-prep.md
+[R16]: ../research/omarchy-port/16-e3-nvgpu-plan.md
+[R20]: ../research/omarchy-port/20-reproducibility.md
+[R24]: ../research/omarchy-port/24-display-plus-cuda.md
+[R25]: ../research/omarchy-port/25-omarchy-full-sweep.md
+[R26]: ../research/omarchy-port/26-retry-counter.md
+[R27]: ../research/omarchy-port/27-docker-kernel.md
+[ADR06]: ../decisions/0006-arch-usb-boot-phase-c.md
+[ADR07]: ../decisions/0007-ext4-csum-seed-uefi.md
+[ADR10]: ../decisions/0010-native-open-gpu-stack.md
+[ADR11]: ../decisions/0011-retire-ubuntu-2004.md
+[ADR12]: ../decisions/0012-reproducible-os-pipeline.md
+[ADR13]: ../decisions/0013-default-boot-entry-policy.md
