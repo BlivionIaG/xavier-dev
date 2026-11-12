@@ -10,20 +10,24 @@
 #   sudo bash e4_collect.sh --backend nvhost     run the CUDA parts with the render nodes hidden (xavier-nvrm-backend nvhost) and put the DRM backend back
 #                                                  afterwards: CHANGES STATE temporarily (udev rule + trigger); default is the backend the system has now
 #   sudo bash e4_collect.sh --dry-run ...        print what would run, run nothing
+#   sudo bash e4_collect.sh --stabilization      + the 6.18.63-xavier2-gpu (L5, report 28) checks: config symbols, release, PSI, BBR, zram zstd, iptables_probe.sh (netns)
+#   sudo bash e4_collect.sh --docker             + docker_check.sh --expect-backend iptables (hello-world, NAT, published port, build, compose; pulls busybox/hello-world)
 # Env: E3_SANITY_BIN / E3_SANITY_SRC / E3_ENV / EXPECT_EMC / LLAMA_BENCH as in e3_collect.sh; E3_COLLECT (path of e3_collect.sh, default next to this script)
 # Missing tools are "n/a", never an error; nothing is written except /var/tmp/e4-* and /tmp/e4-*; no password, key or token is read.
 # Reference (stock kernel, MODE_15W_DESKTOP, EMC pinned): llama-bench pp512 151.22 / tg128 9.07; pass >= 95 % (pp >= 143.7, tg >= 8.62).
 set -euo pipefail
 
-CUDA=0 BENCH= LB=${LLAMA_BENCH:-} BACKEND= DRY=0
+CUDA=0 BENCH= LB=${LLAMA_BENCH:-} BACKEND= DRY=0 STAB=0 DOCKER=0
 while (($#)); do
   case $1 in
     --cuda) CUDA=1 ;;
+    --stabilization) STAB=1 ;;
+    --docker) DOCKER=1; STAB=1 ;;
     --bench) BENCH=${2:?--bench MODEL}; shift ;;
     --llama-bench) LB=${2:?--llama-bench PATH}; shift ;;
     --backend) BACKEND=${2:?--backend drm|nvhost}; shift; [[ $BACKEND == drm || $BACKEND == nvhost ]] || { echo "e4_collect.sh: --backend drm|nvhost" >&2; exit 2; } ;;
     --dry-run) DRY=1 ;;
-    -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "e4_collect.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -177,6 +181,36 @@ if ((CUDA)); then
   else pf "L4-e GPU cap (after CUDA)" FAIL "no devfreq node after the CUDA runs"; fi
 fi
 
+# ---- stabilization kernel (report 28): what the 6.18.63-xavier2-gpu config adds over xavier1; read-only except a netns probe and (--docker) containers -------
+if ((STAB)); then
+  sec "stabilization kernel checks (report 28)"
+  cfgz=/proc/config.gz; miss=""
+  if [[ -r $cfgz ]]; then
+    for s in CONFIG_PSI=y CONFIG_TCP_CONG_BBR=m CONFIG_ZRAM_BACKEND_ZSTD=y CONFIG_NETFILTER_XTABLES_LEGACY=y CONFIG_NETFILTER_XT_TARGET_MASQUERADE=m CONFIG_NETFILTER_XT_MATCH_COMMENT=m CONFIG_IP_NF_TARGET_REJECT=m CONFIG_NFT_COMPAT=m CONFIG_BLK_DEV_THROTTLING=y CONFIG_CGROUP_NET_PRIO=y; do
+      zcat "$cfgz" | grep -qx "$s" || miss+="$s "
+    done
+    [[ -z $miss ]] && pf "S-a config symbols" PASS "PSI, BBR, ZRAM zstd, XTABLES_LEGACY, MASQUERADE, comment, REJECT, NFT_COMPAT, BLK_DEV_THROTTLING, CGROUP_NET_PRIO" || pf "S-a config symbols" FAIL "missing: $miss"
+  else pf "S-a config symbols" INFO "/proc/config.gz not readable"; fi
+  [[ $KREL == *-xavier2-gpu ]] && pf "S-b release" PASS "$KREL" || pf "S-b release" FAIL "$KREL is not *-xavier2-gpu (wrong entry booted?)"
+  [[ -r /proc/pressure/memory ]] && pf "S-c PSI" PASS "$(head -n1 /proc/pressure/memory)" || pf "S-c PSI" FAIL "/proc/pressure/memory missing"
+  if ((DRY)); then echo "(dry run: would modprobe tcp_bbr, read zram algorithm, run iptables_probe.sh${DOCKER:+, docker_check.sh})"
+  else
+    if modprobe tcp_bbr 2>/dev/null && grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control; then pf "S-d BBR" PASS "bbr available; current $(cat /proc/sys/net/ipv4/tcp_congestion_control)"
+    else pf "S-d BBR" FAIL "bbr not selectable"; fi
+    if [[ -r /sys/block/zram0/comp_algorithm ]]; then grep -q '\[zstd\]' /sys/block/zram0/comp_algorithm && pf "S-e zram" PASS "zstd" || pf "S-e zram" FAIL "$(cat /sys/block/zram0/comp_algorithm)"
+    else pf "S-e zram" INFO "no /dev/zram0 (zram-generator not active)"; fi
+    if [[ -f $HERE/iptables_probe.sh ]]; then
+      pout=$(bash "$HERE/iptables_probe.sh" 2>&1 || true); printf '%s\n' "$pout"
+      grep -q ' 0 FAIL' <<<"$pout" && pf "S-f iptables-nft rules" PASS "$(tail -n1 <<<"$pout")" || pf "S-f iptables-nft rules" FAIL "$(grep -c '^FAIL' <<<"$pout") rule shapes rejected"
+    else pf "S-f iptables-nft rules" INFO "iptables_probe.sh not next to this script"; fi
+    if ((DOCKER)); then
+      if [[ -f $HERE/docker_check.sh ]]; then
+        dout=$(bash "$HERE/docker_check.sh" --expect-backend iptables 2>&1 || true); printf '%s\n' "$dout"
+        grep -q ' 0 FAIL' <<<"$dout" && pf "S-g docker" PASS "$(tail -n1 <<<"$dout")" || pf "S-g docker" FAIL "$(grep '^FAIL' <<<"$dout" | head -n3 | tr '\n' ';')"
+      else pf "S-g docker" INFO "docker_check.sh not next to this script"; fi
+    fi
+  fi
+fi
 sec "summary"
 echo "checks: $PASSN PASS, $FAILN FAIL (INFO lines are observations). Evidence dir: $OUTD (only when --cuda ran strace)"
 ((FAILN == 0))
