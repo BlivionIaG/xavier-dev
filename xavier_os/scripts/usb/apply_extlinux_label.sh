@@ -350,6 +350,9 @@ verify_add() {
         if [[ $TARGET == mainline-l3 && ${lab_append[found]} != *modprobe.blacklist=*nvgpu* ]]; then
           echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack (modprobe.blacklist=...nvgpu...)"; fail=1
         fi
+        if [[ $TARGET == mainline-l4 && ( ${lab_append[found]} != *modprobe.blacklist=*nvgpu* || ${lab_append[found]} != *modprobe.blacklist=*tegra_drm* ) ]]; then
+          echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack and tegra_drm (modprobe.blacklist=...nvgpu...tegra_drm...)"; fail=1
+        fi
         ;;
     esac
   fi
@@ -416,10 +419,21 @@ cmd_add() {
     [[ ${lab_names[i]} != "$LABEL_NAME" ]] || die "label $LABEL_NAME already exists outside the managed block (hand-edited?): not adding a duplicate"
   done
   ((${#lab_names[@]} < MAX_LABELS)) || die "already $MAX_LABELS labels"
-  local block content
+  local block content line in=0
   block=$(render_block)
-  content=$(printf '%s\n' "${base_lines[@]}")   # command substitution drops trailing blank lines
-  printf '%s\n\n%s\n' "$content" "$block" >"$NEW"
+  if ((block_present)); then
+    # an existing managed block is replaced where it stands: re-appending moved it behind the other managed blocks on every run, so `add` was
+    # idempotent only for the last block (found by the Ansible container test, ADR 0012)
+    : >"$NEW"
+    for line in "${lines[@]}"; do
+      if [[ $line == "$BEGIN_PREFIX"* ]]; then printf '%s\n' "$block" >>"$NEW"; in=1; continue; fi
+      if ((in)); then [[ $line == "$END_PREFIX"* ]] && in=0; continue; fi
+      printf '%s\n' "$line" >>"$NEW"
+    done
+  else
+    content=$(printf '%s\n' "${base_lines[@]}")   # command substitution drops trailing blank lines
+    printf '%s\n\n%s\n' "$content" "$block" >"$NEW"
+  fi
   commit "$NEW" verify_add
 }
 
