@@ -25,14 +25,17 @@ cleanup() { ((keep)) || docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 mounts=(-v "$xo:/xavier_os:ro")
 [[ -d $MAINLINE_OUT ]] && ((kernels)) && mounts+=(-v "$MAINLINE_OUT:/artifacts:ro")
-docker run -d --rm=false --name "$name" --platform linux/arm64 --cpus 1 --memory 3g --security-opt label=disable "${mounts[@]}" "$BUILDER" sleep 3600 >/dev/null
+docker run -d --rm=false --name "$name" --platform linux/arm64 --cpus "${CT_CPUS:-1}" --memory 3g --security-opt label=disable "${mounts[@]}" "$BUILDER" sleep 3600 >/dev/null
 ct() { docker exec -i "$name" bash -euo pipefail -c "$1"; }
 ok() { echo "PASS  $*"; }
 bad() { echo "FAIL  $*"; exit 1; }
 
 echo "== 1. toolchain in the container"
-ct 'pacman -Syu --noconfirm --needed ansible-core sudo openssh nvme-cli zram-generator iproute2 python git zstd tar >/tmp/pacman.log 2>&1 || { tail -20 /tmp/pacman.log; exit 1; }
-    ansible-playbook --version | head -1; pacman -Q sudo openssh nvme-cli zram-generator iproute2 python git | tr "\n" ";"; echo
+ct 'pacman -Syu --noconfirm --needed sudo openssh nvme-cli zram-generator iproute2 python git zstd tar >/tmp/pacman.log 2>&1 || { tail -20 /tmp/pacman.log; exit 1; }
+    # ansible-core: the version pinned in ansible/requirements.txt (the lock), installed into a venv, NOT the rolling pacman package
+    pin=$(sed -n "s/^ansible-core==\\([0-9.]*\\).*/\\1/p" /xavier_os/ansible/requirements.txt)
+    python -m venv /opt/ansible-venv && /opt/ansible-venv/bin/pip install --quiet "ansible-core==$pin" >/tmp/pip.log 2>&1 || { tail -20 /tmp/pip.log; exit 1; }
+    /opt/ansible-venv/bin/ansible-playbook --version | head -1; pacman -Q sudo openssh nvme-cli zram-generator iproute2 python git | tr "\n" ";"; echo
     mkdir -p /work && cp -a /xavier_os/ansible /work/ansible && cd /work/ansible && rm -rf .cache'
 
 fixture='mkdir -p /boot/extlinux /boot/omarchy/mainline-6.18.63 /usr/lib/systemd/system /var/lib/xavier-os
@@ -54,18 +57,21 @@ touch /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1 /boot/omarchy/mainlin
 ct "$fixture"
 
 run_pb() { # extra ansible-playbook args (--check --diff) ; the recap line lands in the log
-  docker exec -i "$name" bash -euo pipefail -c "cd /work/ansible && ANSIBLE_CONFIG=/work/ansible/ansible.cfg ansible-playbook -i inventory/hosts.yml \
+  docker exec -i "$name" bash -euo pipefail -c "export PATH=/opt/ansible-venv/bin:\$PATH; cd /work/ansible && ANSIBLE_CONFIG=/work/ansible/ansible.cfg ansible-playbook -i inventory/hosts.yml \
     -e xavier_hosts=xavier_container -e xavier_os_dir=/xavier_os -e @/work/extra.yml $* site.yml --tags base,network,boot,cuda 2>&1" | tee "/tmp/xavier-ansible-$name.log" | grep -E 'xavier-ct *:|fatal|FAILED|ERROR' || true
 }
 recap() { grep -E 'xavier-ct *:' "/tmp/xavier-ansible-$name.log" | tail -1; }
 changed() { recap | sed -E 's/.*changed=([0-9]+).*/\1/'; }
 failed() { recap | sed -E 's/.*failed=([0-9]+).*/\1/'; }
+chtasks() { awk '/^(TASK|RUNNING HANDLER) \[/ { t = $0 } /^changed:/ { print t }' "/tmp/xavier-ansible-$name.log" | LC_ALL=C sort -u; }
 
 # run-time variables (site data a real run supplies with -e @local.yml): labels, a dummy public key, the real kernel artifacts when present
 {
   echo "xavier_boot_extlinux: /boot/extlinux/extlinux.conf"
   echo "xavier_boot_labels:"
   for t in mainline-l1 mainline-l2; do echo "  - {target: $t, partuuid: a0000000-0000-4000-8000-000000000012}"; done
+  echo "xavier_uid: 1500   # the builder image already owns UID 1000 (user 'builder'); the board uses 1000"
+  echo "xavier_cuda_install_missing: false   # the [xavier-os] repo is not mounted in the container; the role only reports what it would install"
   echo "xavier_authorized_keys:"
   echo "  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAM test@example"
 } >"/tmp/xavier-extra-$name.yml"
@@ -92,9 +98,17 @@ rm -f "/tmp/xavier-extra-$name.yml"
 
 echo "== 2. check, apply, re-apply, re-check"
 run_pb "--check --diff" >/dev/null
+chtasks >"/tmp/xavier-chk-$name.txt"
 echo "check run 1 : $(recap)"; [[ $(failed) = 0 ]] && ok "check mode ran without failures" || { tail -60 "/tmp/xavier-ansible-$name.log"; bad "check mode failed"; }
 run_pb "" >/dev/null
+chtasks >"/tmp/xavier-app-$name.txt"
 echo "apply 1     : $(recap)"; [[ $(failed) = 0 && $(changed) -gt 0 ]] && ok "first apply converged ($(changed) changes)" || { tail -80 "/tmp/xavier-ansible-$name.log"; bad "first apply failed or changed nothing"; }
+echo "-- check-vs-apply: tasks reported changed by check run 1 but not by apply 1 (false predictions; must be none):"
+LC_ALL=C comm -23 "/tmp/xavier-chk-$name.txt" "/tmp/xavier-app-$name.txt" | sed 's/^/   /' || true
+[[ -z $(LC_ALL=C comm -23 "/tmp/xavier-chk-$name.txt" "/tmp/xavier-app-$name.txt") ]] && ok "every change predicted by check mode happened in apply" || bad "check mode predicted changes that apply did not make"
+echo "-- tasks changed by apply 1 and not predicted by check run 1 (check-mode blind spots, informational):"
+LC_ALL=C comm -13 "/tmp/xavier-chk-$name.txt" "/tmp/xavier-app-$name.txt" | sed 's/^/   /' || true
+echo "-- $(wc -l <"/tmp/xavier-chk-$name.txt") tasks predicted, $(wc -l <"/tmp/xavier-app-$name.txt") changed by apply"
 run_pb "" >/dev/null
 echo "apply 2     : $(recap)"; [[ $(failed) = 0 && $(changed) = 0 ]] && ok "second apply changed nothing (idempotent)" || { grep -B1 -A6 'changed:' "/tmp/xavier-ansible-$name.log" | head -60; bad "second apply not idempotent"; }
 run_pb "--check --diff" >/dev/null

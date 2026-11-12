@@ -21,6 +21,7 @@
     owner: root
     group: root
     mode: "0644"
+    unsafe_writes: "{{ xavier_in_container }}"   # /etc/hostname is a docker bind mount: rename(2) onto it fails; atomic replace everywhere else
 
 - name: Running hostname
   ansible.builtin.hostname:
@@ -34,6 +35,7 @@
     regexp: '^127\.0\.1\.1\s'
     line: "127.0.1.1 {{ xavier_hostname }}"
     create: true
+    unsafe_writes: "{{ xavier_in_container }}"   # /etc/hosts is a docker bind mount: rename(2) onto it fails; atomic replace everywhere else
     owner: root
     group: root
     mode: "0644"

@@ -16,9 +16,11 @@
     msg: "missing from the system: {{ xavier_cuda_missing }} (installed from [xavier-os] with pacman -S --needed)"
   when: xavier_cuda_missing | length > 0
 
-- name: The local [xavier-os] repository is configured
+- name: The local [xavier-os] repository is configured (grep; rc 1 = absent, only fatal when this run would install)
   ansible.builtin.command: grep -q '^\[xavier-os\]' /etc/pacman.conf
+  register: xavier_cuda_repo
   changed_when: false
+  failed_when: xavier_cuda_repo.rc > 1 or (xavier_cuda_repo.rc == 1 and xavier_cuda_install_missing and not ansible_check_mode)
   check_mode: false
   when: xavier_cuda_missing | length > 0
 

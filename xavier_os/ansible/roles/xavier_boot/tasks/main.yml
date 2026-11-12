@@ -85,6 +85,7 @@
     --kdir {{ item.item.kdir | default(xavier_boot_kdir) }} --krel {{ item.item.krel | default(xavier_boot_krel) }}
     {{ ("--extra-args '" ~ item.item.extra_args ~ "'") if item.item.extra_args is defined else "" }}
     {{ ("--extlinux " ~ xavier_boot_extlinux) if xavier_boot_extlinux != "/boot/extlinux/extlinux.conf" else "" }}
+    {{ "--no-device-check" if xavier_in_container else "" }}
   loop: "{{ xavier_boot_dry.results | default([]) | selectattr('changed') | list }}"
   loop_control:
     label: "{{ item.item.target }}"
