@@ -13,7 +13,7 @@ It is the desktop sibling of `../omarchy/omarchy-lite` (headless server edition)
 
 ## Patch series
 
-`0001`-`0004` are omarchy-lite's, **shared by symlink** (`../omarchy/omarchy-lite/`): the `aarch64-jetson` platform, the edition and server guards, the lite package name. `0005`-`0011` are this edition's:
+`0001`-`0004` are omarchy-lite's, **shared by symlink** (`../omarchy/omarchy-lite/`): the `aarch64-jetson` platform, the edition and server guards, the lite package name. `0005`-`0012` are this edition's:
 
 | Patch | What | Origin |
 |---|---|---|
@@ -24,6 +24,7 @@ It is the desktop sibling of `../omarchy/omarchy-lite` (headless server edition)
 | `0009-jetson-pacman-repository-order` | `default/pacman/aarch64-jetson/`: Arch Linux ARM first, from Omarchy's current mirror, Omarchy last | ours, Jetson policy |
 | `0010-jetson-no-nvidia-driver-step` | `install/hardware/nvidia.sh` stops on a Jetson (lspci matches the PCIe root ports) | ours, upstreamable |
 | `0011-jetson-session-client-gl-env` | On a Jetson, `LIBGL_ALWAYS_SOFTWARE=1` for everything Hyprland starts (the shell, terminals), added at `hyprland.start` once its own renderer exists: Hyprland needs `MESA_LOADER_DRIVER_OVERRIDE=kms_swrast` and breaks with `LIBGL_ALWAYS_SOFTWARE`, its clients crash (Quickshell loop) without it | ours, Jetson-specific (measured on the board, report 18) |
+| `0012-first-run-network-without-networkmanager` | First-run "Setup Wi-Fi" step asks the kernel for a route (not `nm-online`) when NetworkManager is not the active manager: on a networkd machine the toast fired forever and held every later first-run prompt | upstream candidate (generic: any networkd/iwd machine; report 25) |
 
 ## Repository order and the Hyprland version
 

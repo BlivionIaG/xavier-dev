@@ -27,7 +27,7 @@
 #   /etc/systemd/system-preset/00-xavier-omarchy.preset   keeps `systemctl preset-all` from enabling NetworkManager, ufw, ... here
 #   /etc/systemd/system/sddm.service.d/10-xavier-mainline.conf   ConditionKernelVersion=*xavier* (SDDM only on the mainline kernel)
 #   /etc/xdg/uwsm/env.d/50-xavier-jetson      MESA_LOADER_DRIVER_OVERRIDE=kms_swrast on *xavier* kernels (without it Hyprland aborts: no GPU Mesa driver)
-#   /etc/sddm.conf.d/20-xavier-greeter.conf   the same variable for the SDDM greeter compositor (GreeterEnvironment)
+#   /etc/sddm.conf.d/20-xavier-greeter.conf   the SDDM greeter: Mesa override for its compositor only, LIBGL_ALWAYS_SOFTWARE=1 for the Qt greeter (it crashed on logout otherwise)
 #   /etc/sddm.conf.d/20-xavier-autologin.conf (only --autostart l2)         autologin of --user into the omarchy session
 #   systemctl enable sddm.service (only --autostart l2); systemctl mask linux-modules-cleanup.service (it deletes the other
 #                                             kernel's /usr/lib/modules tree)
@@ -66,6 +66,14 @@ APP_DEV=/dev/nvme0n1p1                                  # the NVMe root: the onl
 # omarchy-desktop). The first repository wins for a bare name, so the bare name would pick Arch Linux ARM's older one and make
 # the transaction unsatisfiable (found 2026-11-12: quickshell 0.3.2-1 vs >= 0.3.2.r7).
 PINNED_FROM_OMARCHY=(quickshell)
+# Packages this machine wants that Omarchy's package set does not name (report 25): smartmontools (NVMe health: the validation
+# storage check reports n.a. without it), strace (the debug tool the bring-up used; kept on purpose, not by accident), ydotool
+# (synthetic keyboard/mouse input over uinput: the board's only input device may be gpio-keys, so the desktop is proven with it).
+EXTRA_PACKAGES=(smartmontools strace ydotool)
+# tpm2-tss ships /etc/tpm2-tss/fapi-profiles/*.json as backup files; the Arch Linux ARM image carried the pre-4.2 defaults, so every
+# upgrade left a .pacnew. These are the sha256 of the known-stale (unmodified-default) copies: only a file with exactly that digest
+# is replaced by its .pacnew (the Xavier has no TPM, nothing can depend on the profile contents).
+PACNEW_STALE_SHA256=(7f0a1d5529f987faf93be4baae05bf02f2619dbda4a9499b664c9cef46318e85 b13a1027cd41dc4dcef1b7dc326021421cfd2789a453807e20393374aac0f428)
 MARK='managed by install_omarchy_desktop.sh'
 
 while (($#)); do
@@ -309,6 +317,8 @@ packages() {
   act pm -S --needed $(cat "$list")
   cp "$list" "$STATE_DIR/package-set.txt" 2>/dev/null || true
   rm -f "$list"
+  say "extra packages: ${EXTRA_PACKAGES[*]}"
+  act pm -S --needed "${EXTRA_PACKAGES[@]}"
 }
 
 # ---- 6. board overlay ---------------------------------------------------------------------------------------------------------
@@ -346,13 +356,27 @@ EOF
 # Jetson AGX Xavier on the mainline kernel (tegra-drm): the GV11B has no Mesa driver. Without this, Mesa's EGL fails
 # "DRI2: failed to create screen" on the KMS device and Hyprland aborts at start.
 case "\$(uname -r)" in
-  *xavier*) export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast ;;
+  *xavier*)
+    export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+    # owe-render (the video wallpaper renderer) opens mpv with every hwdec interop: the "cuda" one dlopens the stock-kernel
+    # L4T libcuda, whose NvRmGpuLibOpen dereferences NULL when there is no nvgpu (SIGSEGV, report 25). No hardware decode exists
+    # on a CPU-rendered desktop anyway.
+    export OWE_HWDEC=no
+    export OWE_MPV_OPTIONS=gpu-hwdec-interop=no
+    ;;
 esac
 EOF
   write_managed /etc/sddm.conf.d/20-xavier-greeter.conf 644 <<EOF
-# $MARK (report 18). The SDDM greeter compositor (start-hyprland --config /usr/share/sddm/hyprland.lua) needs the Mesa override.
+# $MARK (reports 18 and 25). The SDDM greeter is two processes that need opposite Mesa settings on the tegra-drm device (same split as
+# the session, patch 0011): the compositor (start-hyprland --config /usr/share/sddm/hyprland.lua) needs MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+# and breaks with LIBGL_ALWAYS_SOFTWARE; the Qt greeter (sddm-greeter-qt6) gets the render node and SIGSEGVs in dri2_query_image under the
+# override (measured: after every logout the login screen died), and works with LIBGL_ALWAYS_SOFTWARE=1. GreeterEnvironment reaches both,
+# so the compositor command removes the software variable and sets the override for itself only.
 [General]
-GreeterEnvironment=MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1
+
+[Wayland]
+CompositorCommand=env -u LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE=kms_swrast start-hyprland -- --config /usr/share/sddm/hyprland.lua
 EOF
   # the unit that deletes /usr/lib/modules/<kernel> trees it does not own would remove the other kernel's modules
   if [[ $(systemctl is-enabled linux-modules-cleanup.service 2>/dev/null || true) != masked ]] &&
@@ -361,6 +385,30 @@ EOF
   else
     say "keep   linux-modules-cleanup.service masked/absent"
   fi
+  # weekly TRIM for the NVMe root (the image ships fstrim.timer disabled)
+  if [[ $(systemctl is-enabled fstrim.timer 2>/dev/null || true) != enabled ]]; then
+    act systemctl enable fstrim.timer
+  else
+    say "keep   fstrim.timer enabled"
+  fi
+  # stale tpm2-tss profile copies: replace by the .pacnew (known-stale digests only; the old copy is kept under STATE_DIR)
+  local pn old sum k stale
+  for pn in /etc/tpm2-tss/fapi-profiles/*.json.pacnew; do
+    [[ -e $pn ]] || continue
+    old=${pn%.pacnew}
+    sum=$(sha256sum "$old" 2>/dev/null | cut -d' ' -f1)
+    stale=0
+    for k in "${PACNEW_STALE_SHA256[@]}"; do [[ $sum == "$k" ]] && stale=1; done
+    if ((stale)); then
+      if ((DRY)); then say "DRY-RUN: would replace $old by $pn (old copy to $STATE_DIR/pacnew-old/)"; continue; fi
+      install -d "$STATE_DIR/pacnew-old"
+      cp -a "$old" "$STATE_DIR/pacnew-old/"
+      mv -f "$pn" "$old"
+      say "merged $pn into $old (stale default; old copy in $STATE_DIR/pacnew-old/)"
+    else
+      warn "$pn left for review: $old is not a known-stale default"
+    fi
+  done
   if [[ $AUTOSTART == l2 ]]; then
     write_managed /etc/sddm.conf.d/20-xavier-autologin.conf 644 <<EOF
 # $MARK (report 18). Log $TARGET_USER straight into the Omarchy session; SDDM itself only runs on the mainline kernel.
@@ -374,6 +422,43 @@ EOF
     if [[ $(systemctl is-enabled sddm.service 2>/dev/null || true) == enabled ]]; then act systemctl disable sddm.service; CHANGED=1; else say "keep   sddm.service not enabled"; fi
   fi
   if ((CHANGED && !DRY)); then systemctl daemon-reload; fi
+}
+
+# ---- 6b. upstream install/config scripts (a vetted subset) ---------------------------------------------------------------------
+# Upstream's image builder runs install/config/all.sh; this installer did not, and the sweep (report 25) found what that costs:
+# no /etc/pam.d/omarchy-lock-password (the Quickshell lock screen refuses to lock: "missing-pam"), no Chromium initial_preferences
+# (the "Chromium Additional Terms of Service" dialog on first start), no browser policy directory. These are idempotent, so they
+# run every time; "wrote" is logged only when the digest of the files they own changed. Deliberately NOT run: increase-lockout-limit
+# (sed on system-auth/sddm-autologin: a bad edit there breaks autologin or ssh), docker (no-op), locale/language (the image already
+# has en_US.UTF-8), snapper (ext4 root, no btrfs), enable-services and firewall (NetworkManager/ufw/docker/cups would take over eth0).
+UPSTREAM_CONFIG=(theme-system browser-policy lockscreen-pam ssh-command-path ssh-keepalive)
+upstream_config_state() { # digest of every file the vetted scripts own
+  local f
+  {
+    for f in /etc/pam.d/omarchy-lock-password /usr/lib/chromium/initial_preferences /etc/security/pam_env.conf \
+             /etc/ssh/ssh_config.d/20-omarchy-keepalive.conf /usr/share/icons/Yaru/scalable/actions/go-previous-symbolic.svg; do
+      if [[ -e $f || -L $f ]]; then printf '%s %s\n' "$f" "$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1 || true)"; fi
+    done
+    if [[ -d /etc/chromium/policies/managed ]]; then find /etc/chromium/policies/managed -type f -exec sha256sum {} + 2>/dev/null || true; fi
+  } | sort | sha256sum | cut -d' ' -f1
+}
+upstream_config() {
+  say "== upstream install/config subset (${UPSTREAM_CONFIG[*]})"
+  local s before after
+  if ((DRY)); then
+    for s in "${UPSTREAM_CONFIG[@]}"; do say "DRY-RUN: would run /usr/share/omarchy/install/config/$s.sh"; done
+    return 0
+  fi
+  [[ -d /usr/share/omarchy/install/config ]] || die "/usr/share/omarchy/install/config missing: omarchy-desktop is not installed"
+  before=$(upstream_config_state)
+  for s in "${UPSTREAM_CONFIG[@]}"; do
+    [[ -f /usr/share/omarchy/install/config/$s.sh ]] || die "upstream install/config/$s.sh not found"
+    env OMARCHY_PATH=/usr/share/omarchy OMARCHY_INSTALL=/usr/share/omarchy/install OMARCHY_INSTALL_USER="$TARGET_USER" \
+      PATH=/usr/share/omarchy/bin:/usr/local/sbin:/usr/local/bin:/usr/bin bash -euo pipefail -c \
+      'source "$1"' _ "/usr/share/omarchy/install/config/$s.sh" || die "install/config/$s.sh failed (see $LOG)"
+  done
+  after=$(upstream_config_state)
+  if [[ $before == "$after" ]]; then say "keep   upstream config files (digest unchanged)"; else say "wrote  upstream config files (lock-screen PAM, Chromium preferences/policy, ssh defaults)"; fi
 }
 
 # ---- 7. user layer ------------------------------------------------------------------------------------------------------------
@@ -492,6 +577,7 @@ local_repo
 sync_and_keyring
 packages
 overlay
+upstream_config
 user_layer
 record
 BOOT_AFTER=$(boot_digest)

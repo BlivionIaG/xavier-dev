@@ -7,7 +7,7 @@
 # and README.md here.
 #
 # Same construction as ../omarchy/omarchy-lite: the pinned upstream release plus
-# a patch series (0001-0004 are omarchy-lite's, shared by symlink; 0005-0011 are
+# a patch series (0001-0004 are omarchy-lite's, shared by symlink; 0005-0012 are
 # this edition's), replacing upstream's `omarchy` + `omarchy-settings` pair,
 # because upstream's settings payload carries Limine, plymouth and mkinitcpio
 # assumptions that are unsafe on an L4TLauncher machine.
@@ -15,7 +15,7 @@
 # Versioning: pkgver is OUR version, not upstream's.
 pkgname=omarchy-desktop
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 _upstream=4.5.0
 _commit=ac2690cd7be4f47e4a255f5e2e78d904d436b068
 pkgdesc='Omarchy desktop (Hyprland, Quickshell, SDDM) for Jetson AGX Xavier: CPU-rendering defaults, no Limine/plymouth/mkinitcpio payload'
@@ -125,6 +125,7 @@ source=(
   '0009-jetson-pacman-repository-order.patch'
   '0010-jetson-no-nvidia-driver-step.patch'
   '0011-jetson-session-client-gl-env.patch'
+  '0012-first-run-network-without-networkmanager.patch'
   '80-omarchy-desktop.preset'
   'omarchy-remote-vnc'
   'omarchy-remote-vnc.service'
@@ -142,6 +143,7 @@ sha256sums=('9e50de71792bff128070905a48258171e5a482c540f515e96ced30a50f88ddc6'
             '0d5f8bbb058ea54a44410223fffadca635fa3494b3b734d65f40c6a263a563eb'
             'f86637f97532a82f04b6103439c425c8101ab0a27f6c88f3b0a1502b60a56cd5'
             'e5dff72c78763fe364a076ada71c2096fc7432316eff1b6ffc4f851f557a4176'
+            '6cf61bbce13e47a47ddecb5e2ce93cafa2adecdc4b7af554f9b344d55d6006fa'
             'd7d6d10234a8556bd9cbdf4e118a2e502bf68f6ec74a667a58167b10bd2cecbc'
             'e89867f3cdcb0aa1dd5651000976029d43375852ee197cc5b39be61ec3e56f8b'
             '74b917498ffe133f601eb9758e5646af073828761f3020a5e3669c24be701316'

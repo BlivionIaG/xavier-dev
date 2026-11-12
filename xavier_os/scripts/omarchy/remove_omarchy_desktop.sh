@@ -115,6 +115,20 @@ for f in /etc/systemd/system-preset/00-xavier-omarchy.preset /etc/systemd/system
 done
 if ((!DRY)); then rmdir /etc/systemd/system/sddm.service.d /etc/sddm.conf.d /etc/xdg/uwsm/env.d /etc/xdg/uwsm 2>/dev/null || true; systemctl daemon-reload; fi
 
+# ---- 3b. files of the upstream install/config subset (install_omarchy_desktop.sh upstream_config) -------------------------------------
+say "== 3b. upstream config subset (lock-screen PAM, Chromium preferences/policy, ssh defaults)"
+if [[ -f /etc/pam.d/omarchy-lock-password ]] && grep -q 'pam_faillock.so authsucc' /etc/pam.d/omarchy-lock-password; then act rm -f /etc/pam.d/omarchy-lock-password; fi
+if [[ -f /usr/lib/chromium/initial_preferences ]] && grep -q '"require_eula":false' /usr/lib/chromium/initial_preferences; then act rm -f /usr/lib/chromium/initial_preferences; fi
+for f in /etc/chromium/policies/managed/omarchy.json /etc/chromium/policies/managed/color.json /etc/ssh/ssh_config.d/20-omarchy-keepalive.conf; do
+  if [[ -f $f ]]; then act rm -f "$f"; fi
+done
+if ((!DRY)); then rmdir /etc/chromium/policies/managed /etc/chromium/policies /etc/opt/chrome/policies /etc/opt/edge/policies /etc/brave/policies 2>/dev/null || true; fi
+if grep -q '^# Omarchy: give SSH commands' /etc/security/pam_env.conf 2>/dev/null; then
+  if ((DRY)); then say "DRY-RUN: would drop the Omarchy PATH block from /etc/security/pam_env.conf"; else
+    awk '/^# Omarchy: give SSH commands/{skip=2} skip>0{skip--; next} {print}' /etc/security/pam_env.conf >/tmp/.xo-pamenv.$$ && cat /tmp/.xo-pamenv.$$ >/etc/security/pam_env.conf; rm -f /tmp/.xo-pamenv.$$
+  fi
+fi
+
 # ---- 4. Omarchy keys (needs the keyring package's file, so before the packages go) ---------------------------------------------------
 say "== 4. Omarchy keys"
 if [[ -f /usr/share/pacman/keyrings/omarchy.gpg ]]; then
