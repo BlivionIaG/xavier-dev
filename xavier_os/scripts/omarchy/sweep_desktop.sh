@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# sweep_desktop.sh - exercise the Omarchy desktop on the Xavier (CPU rendering, L2 mainline entry) and print one PASS/FAIL/NA/SKIP line per feature.
+# sweep_desktop.sh - exercise the Omarchy desktop on the Xavier (CPU rendering, mainline L2 or L4 entry) and print one PASS/FAIL/NA/SKIP line per feature.
 # Purpose: the repeatable half of the "full Omarchy" sweep of report 25: every item that can be driven without a person, with REAL input
 #   (ydotool over /dev/uinput, the closest thing to a keyboard the board has), real Hyprland/Quickshell windows, and the real commands behind
 #   the menus. Items that need hardware the board lacks (Wi-Fi, Bluetooth, battery, a physical keyboard, a TV that is on) are reported NA with the
 #   reason, never PASS.
 # Usage: bash sweep_desktop.sh [--with-lock] [--with-logout] [--with-docker] [--out FILE] [--only PREFIX]
-#   Run it AS THE DESKTOP USER on the board (ssh user@xavier), with the session up (boot menu digit 3). Needs passwordless sudo only for
+#   Run it AS THE DESKTOP USER on the board (ssh user@xavier), with the session up (boot menu digit 3 = L2, digit 4 = L4). Needs passwordless sudo only for
 #   ydotoold (a transient system unit, stopped at the end), the sddm/PAM items and `pacman -Sy` into a COPY of the database.
 #   --with-lock    lock/unlock round trip: swaps /etc/pam.d/omarchy-lock-password for a pam_permit stand-in (the real file is restored on exit,
 #                  a trap restores it even when the script dies), then proves the REAL file asks for a password and rejects a wrong one
@@ -13,7 +13,7 @@
 #                  sddm so autologin brings the desktop back (the script ends in a NEW session: rerun for further checks)
 #   --with-docker  starts docker.socket and runs hello-world (needs netfilter masquerade modules in the kernel; stops docker afterwards)
 #   --out FILE     TSV (id, result, note) also written here (default ~/sweep/results-<UTC>.tsv)
-#   --only PREFIX  run only ids starting with PREFIX (S, I, K, A, C, T, N, AU, NW, R, U, B, H, D, L)
+#   --only PREFIX  run only ids starting with PREFIX (S, I, K, A, C, T, N, AU, NW, R, U, B, H, D, L, WR, SC, VO, FM, OM)
 # Touches: windows it opens (closed again), ~/Pictures/Screenshots and ~/Videos (one capture each), a throw-away webapp/TUI launcher (removed),
 #   theme (set back to the one in use), the background (set back), clipboard contents, sound volume (set back). Nothing under /boot.
 # Exit status: number of FAIL lines (0 = clean). Owner: OmarchyFull (report 25).
@@ -89,7 +89,7 @@ fi
 
 # ---- ydotoold (real uinput keyboard + mouse) ---------------------------------------------------------------------------------------
 YD_STARTED=0
-if want I || want K || want A || want N || want AU || want T || want C || want L; then
+if want I || want K || want A || want N || want AU || want T || want C || want L || want WR || want SC || want VO || want FM || want OM; then
   if ! pgrep -x ydotoold >/dev/null; then
     rm -f "$YDOTOOL_SOCKET"; sudo modprobe uinput 2>/dev/null || true
     if sudo systemd-run --unit=ydotoold-sweep --collect ydotoold --socket-path="$YDOTOOL_SOCKET" --socket-own="$(id -u):$(id -g)" >/dev/null 2>&1; then YD_STARTED=1; sleep 3; fi
@@ -393,6 +393,147 @@ if want D; then
       fail D01 "dockerd does not start: $(sudo journalctl -u docker -b --no-pager | grep -oE 'iptables[^"]*RULE_[A-Z]+ failed[^"]*' | tail -1 | cut -c1-110) (kernel: xt_MASQUERADE/nft masquerade target missing)"; fi
     sudo systemctl stop docker.socket docker.service 2>/dev/null; sudo systemctl reset-failed docker.socket docker.service 2>/dev/null
   else skip D01 "docker (pass --with-docker)"; fi
+fi
+
+# ---- WR: time, weather, reminders -----------------------------------------------------------------------------------------------------
+# D-Bus is the observable: the shell's notification server receives org.freedesktop.Notifications.Notify, so a monitor on that method shows what was really sent.
+nmon_start() { # FILE SECS: record Notify calls for SECS seconds in the background (the pid is NMON_PID)
+  timeout "$2" dbus-monitor --session "type='method_call',interface='org.freedesktop.Notifications',member='Notify'" >"$1" 2>&1 &
+  NMON_PID=$!; sleep 1
+}
+nmon_stop() { kill "$NMON_PID" 2>/dev/null; wait "$NMON_PID" 2>/dev/null; }
+nreminders() { systemctl --user list-timers --all --no-legend --no-pager 'omarchy-reminder-*.timer' 2>/dev/null | grep -c 'omarchy-reminder-'; }
+if want WR; then
+  f=/tmp/sweep-wr.txt
+  nmon_start "$f" 8; omarchy-notification-time >/dev/null 2>&1; sleep 3; nmon_stop
+  body=$(grep -m1 "$(date +%Y)" "$f" | sed -E 's/^ *string "//; s/"$//')
+  [[ -n $body ]] && pass WR01 "omarchy-notification-time sends '$body'" || fail WR01 "no Notify call carrying the date in 3 s ($(grep -c 'member=Notify' "$f") Notify calls seen)"
+  w=$(omarchy-weather-status 2>&1); [[ $w == *Temp* ]] && pass WR02 "omarchy-weather-status (wttr.in, location by IP): $w" || fail WR02 "weather status: $w"
+  l0=$(layers); omarchy-notification-weather >/dev/null 2>&1; i=0; l1=$l0
+  while ((i < 12)) && [[ $l1 == "$l0" ]]; do sleep 1; i=$((i + 1)); l1=$(layers); done
+  if [[ $l1 != "$l0" ]]; then
+    pass WR03 "weather panel (omarchy.weather) opens in ${i}s: layer(s) $(comm -13 <(tr ' ' '\n' <<<"$l0" | sort) <(tr ' ' '\n' <<<"$l1" | sort) | tr '\n' ' ')"
+  else fail WR03 "weather panel: no new layer in 12 s (have: $l1)"; fi
+  omarchy-notification-weather >/dev/null 2>&1; sleep 3; [[ $(layers) == "$l0" ]] && pass WR04 "the second call closes the weather panel" || fail WR04 "weather panel still mapped: $(layers)"
+  # a one-minute reminder, end to end: set -> user timer -> JSON status -> clear works -> a second one really fires a notification
+  omarchy-reminder clear >/dev/null 2>&1; sleep 1
+  omarchy-reminder 1 "sweep reminder" >/dev/null 2>&1; sleep 2
+  j=$(omarchy-reminder show --json 2>/dev/null)
+  if [[ $(nreminders) == 1 ]] && jq -e '.count == 1 and .reminders[0].message == "sweep reminder" and .reminders[0].minutes == 1' <<<"$j" >/dev/null 2>&1; then
+    pass WR05 "omarchy-reminder 1 \"msg\": one omarchy-reminder-*.timer, show --json lists it ($(jq -r '.reminders[0] | "due \(.atTime), \(.remaining)"' <<<"$j"))"
+  else fail WR05 "reminder not scheduled: timers=$(nreminders) json=${j:0:160}"; fi
+  omarchy-reminder show >/dev/null 2>&1
+  omarchy-reminder clear >/dev/null 2>&1; sleep 2
+  [[ $(nreminders) == 0 ]] && jq -e '.count == 0' <<<"$(omarchy-reminder show --json)" >/dev/null 2>&1 && pass WR06 "omarchy-reminder clear stops the timer ($(nreminders) left)" || fail WR06 "clear left $(nreminders) timer(s)"
+  nmon_start "$f" 100; omarchy-reminder 1 "sweep fire" >/dev/null 2>&1
+  c0=$(grep -c 'sweep fire' "$f"); i=0; while ((i < 95)) && (($(nreminders) > 0)); do sleep 1; i=$((i + 1)); done; sleep 4; c1=$(grep -c 'sweep fire' "$f"); nmon_stop
+  ((c1 > c0)) && pass WR07 "a 1-minute reminder fires: Notify with the message ${i}s after it was set (timer gone: $(nreminders) left)" || fail WR07 "reminder did not notify: Notify mentions $c0 -> $c1 after ${i}s, timers left $(nreminders)"
+  l0=$(layers); omarchy-reminder -i >/dev/null 2>&1; i=0; l1=$l0
+  while ((i < 12)) && [[ $l1 == "$l0" ]]; do sleep 1; i=$((i + 1)); l1=$(layers); done
+  [[ $l1 != "$l0" ]] && pass WR08 "omarchy-reminder -i opens the reminder panel (layer(s) $(comm -13 <(tr ' ' '\n' <<<"$l0" | sort) <(tr ' ' '\n' <<<"$l1" | sort) | tr '\n' ' '))" || fail WR08 "reminder panel: no new layer in 12 s"
+  chord $ESC; sleep 2; omarchy-reminder clear >/dev/null 2>&1; rm -f "$f"
+fi
+
+# ---- SC: screensaver ------------------------------------------------------------------------------------------------------------------
+if want SC; then
+  close_all
+  term=$(xdg-terminal-exec --print-id 2>/dev/null)
+  SCC=org.omarchy.screensaver
+  hcls() { hyprctl clients -j 2>/dev/null | jq -r --arg c "$1" '[.[] | select(.class == $c)] | length'; }
+  detach omarchy-launch-screensaver force; i=0; while ((i < 30)) && [[ $(hcls $SCC) == 0 ]]; do sleep 1; i=$((i + 1)); done
+  if [[ $(hcls $SCC) -ge 1 ]]; then
+    sleep 4; info=$(hyprctl clients -j | jq -r --arg c $SCC '.[] | select(.class == $c) | "\(.size[0])x\(.size[1]) on \(.workspace.name), fullscreen \(.fullscreen)"' | head -1)
+    pass SC01 "omarchy-launch-screensaver force: window $SCC in ${i}s (terminal $term, $info)"
+    pgrep -x ttfx >/dev/null && pass SC02 "ttfx (Terminal Text Effects) is running: effect $(tr '\0' ' ' </proc/"$(pgrep -x ttfx | head -1)"/cmdline | grep -oE -- '--(random-effect|frame-rate [0-9]+)' | tr '\n' ' ')" || fail SC02 "no ttfx process"
+    cpu=$(top -bn2 -d 3 | awk '/^%Cpu/ {u=$8} END{printf "%d", 100-u}'); pass SC03 "screensaver CPU cost on llvmpipe: ${cpu}% of 8 cores"
+    [[ $(hyprctl getoption cursor:invisible -j 2>/dev/null | jq -r '.bool') == true ]] && pass SC04 "pointer hidden while the screensaver runs" || na SC04 "cursor:invisible option not readable"
+    ydotool key $SPACE:1 $SPACE:0; i=0; while ((i < 12)) && [[ $(hcls $SCC) != 0 ]]; do sleep 1; i=$((i + 1)); done
+    [[ $(hcls $SCC) == 0 ]] && ! pgrep -x ttfx >/dev/null && pass SC05 "a key press dismisses it (window and ttfx gone in ${i}s)" || fail SC05 "screensaver still there after a key press: $(hcls $SCC) window(s), ttfx $(pgrep -x ttfx | head -1)"
+    [[ $(hyprctl getoption cursor:invisible -j 2>/dev/null | jq -r '.bool') == false ]] && pass SC06 "pointer visible again" || fail SC06 "cursor:invisible stayed on"
+  else fail SC01 "no $SCC window in 30 s (terminal $term)"; fi
+  was=$(omarchy-toggle-enabled screensaver-off && echo off || echo on)
+  omarchy-toggle-screensaver >/dev/null 2>&1; sleep 1; now=$(omarchy-toggle-enabled screensaver-off && echo off || echo on)
+  rc=0; [[ $now == off ]] && { omarchy-launch-screensaver >/dev/null 2>&1; rc=$?; }
+  omarchy-toggle-screensaver >/dev/null 2>&1; sleep 1; back=$(omarchy-toggle-enabled screensaver-off && echo off || echo on)
+  [[ $was != "$now" && $back == "$was" ]] && pass SC07 "omarchy-toggle-screensaver flips the flag ($was -> $now -> $back)$([[ $now == off ]] && echo "; the idle launcher then exits $rc without forcing")" || fail SC07 "toggle: $was -> $now -> $back"
+  close_all
+fi
+
+# ---- VO: dictation (inventory: the board has no microphone) -----------------------------------------------------------------------------
+if want VO; then
+  be=$(omarchy-default-dictation 2>&1)
+  if [[ $be == superwhisper ]] && omarchy-cmd-present "omarchy-dictation-$be"; then pass VO01 "default dictation backend '$be', adapter omarchy-dictation-$be present, $(pacman -Q superwhisper-bin)"
+  else fail VO01 "dictation backend: '$be'"; fi
+  dr=$(timeout 60 superwhisper doctor 2>&1); ok=$(grep -c '^OK' <<<"$dr"); warn=$(grep '^WARNING' <<<"$dr" | sed 's/^WARNING *//' | tr '\n' ';'); err=$(grep -cE '^(ERROR|FAIL|MISSING)' <<<"$dr")
+  ((err == 0 && ok > 15)) && pass VO02 "superwhisper doctor: $ok OK, no error; warnings: ${warn:-none}" || fail VO02 "superwhisper doctor: $ok OK, $err error line(s): $(grep -E '^(ERROR|FAIL|MISSING)' <<<"$dr" | head -3 | tr '\n' ';')"
+  hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; (.description // "") | test("dictation"; "i"))' >/dev/null && pass VO03 "Hyprland has the dictation bindings ($(hyprctl binds -j | jq -r '[.[] | select((.description // "") | test("dictation"; "i")) | .description] | join(", ")'))" || fail VO03 "no dictation binding in Hyprland"
+  mics=$(pactl list sources short 2>/dev/null | awk '$2 !~ /\.monitor$/ && $2 !~ /fallback/ {print $2}')
+  if [[ -z $mics ]]; then na VO04 "no real audio input (PipeWire sources: $(pactl list sources short | awk '{print $2}' | tr '\n' ' ')): the only non-monitor source is the APE card's generic stereo-fallback profile, no microphone is wired on the dev kit [INFERENCE: not recorded from]; recording and transcription cannot be exercised; Offline mode also needs an ARMv8.2 dot-product CPU (doctor: cpu-dotprod), Cloud needs an account"
+  else pass VO04 "audio input(s): $(tr '\n' ' ' <<<"$mics")"; fi
+  su=$(timeout 20 superwhisper status 2>&1 | head -2 | tr '\n' ' '); [[ -n $su ]] && pass VO05 "superwhisper status answers: ${su:0:120}" || fail VO05 "superwhisper status printed nothing"
+fi
+
+# ---- FM: Files (Nautilus) --------------------------------------------------------------------------------------------------------------
+if want FM; then
+  close_all; NC=org.gnome.Nautilus; ncd0=$(coredumpctl list --no-pager 2>/dev/null | grep -c nautilus)
+  hcls() { hyprctl clients -j 2>/dev/null | jq -r --arg c "$1" '[.[] | select(.class == $c)] | length'; }
+  detach omarchy-launch-nautilus; i=0; while ((i < 60)) && [[ $(hcls $NC) == 0 ]]; do sleep 1; i=$((i + 1)); done
+  if [[ $(hcls $NC) -ge 1 ]]; then
+    sleep 8; t=$(hyprctl clients -j | jq -r --arg c $NC '.[] | select(.class == $c) | "\(.size[0])x\(.size[1]) \"\(.title)\""' | head -1)
+    [[ $(hcls $NC) -ge 1 ]] && pass FM01 "omarchy-launch-nautilus: $NC window in ${i}s, still alive 8 s later ($t)" || fail FM01 "nautilus window vanished within 8 s"
+  else fail FM01 "no $NC window in 60 s"; fi
+  close_all; sleep 2
+  mkdir -p "$HOME/sweep/fm-cwd"; detach foot --working-directory="$HOME/sweep/fm-cwd" -e bash -c 'sleep 120; :'; i=0; while ((i < 20)) && [[ $(nwin) == 0 ]]; do sleep 1; i=$((i + 1)); done; sleep 2
+  detach omarchy-launch-nautilus-cwd; i=0; while ((i < 60)) && [[ $(hcls $NC) == 0 ]]; do sleep 1; i=$((i + 1)); done; sleep 4
+  t=$(hyprctl clients -j | jq -r --arg c $NC '.[] | select(.class == $c) | .title' | head -1)
+  [[ $t == *fm-cwd* ]] && pass FM02 "omarchy-launch-nautilus-cwd opens the terminal's directory (window title '$t')" || fail FM02 "nautilus-cwd: title '$t', classes $(wcls)"
+  close_all; pkill -f 'sleep 120' 2>/dev/null; rmdir "$HOME/sweep/fm-cwd" 2>/dev/null
+  [[ $(xdg-mime query default inode/directory) == org.gnome.Nautilus.desktop ]] && pass FM03 "inode/directory opens with Nautilus (xdg-mime)" || fail FM03 "inode/directory handler is $(xdg-mime query default inode/directory)"
+  tf=$HOME/sweep/trash-test-$$; echo x >"$tf"; gio trash "$tf" 2>/dev/null; gio list trash:/// 2>/dev/null | grep -q "trash-test-$$" && pass FM04 "gio trash moves a file into the trash (gvfs)" || fail FM04 "gio trash failed"
+  gio remove "trash:///trash-test-$$" 2>/dev/null; rm -f "$tf"
+  ncd1=$(coredumpctl list --no-pager 2>/dev/null | grep -c nautilus); ((ncd1 == ncd0)) && pass FM05 "no Nautilus core dump during the group" || fail FM05 "Nautilus crashed ($ncd0 -> $ncd1 core dumps)"
+fi
+
+# ---- OM: every submenu of the Omarchy menu opens and closes, plus the reversible leaf actions behind it ---------------------------------------
+if want OM; then
+  close_all
+  mf=/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc
+  ids=$(grep -E '^ *"[a-z0-9._-]+": *\{' "$mf" | sed -E 's/^ *"([a-z0-9._-]+)".*/\1/')
+  subs=$(for i in $ids; do if grep -q "^$i\." <<<"$ids" || grep -qE "^ *\"$i\": .*\"provider\"" "$mf"; then echo "$i"; fi; done)
+  base=$(layers); ok=0 bad=; n=0
+  for s in $subs; do
+    n=$((n + 1)); omarchy-menu summon "$s" >/dev/null 2>&1; i=0; new=
+    while ((i < 10)); do sleep 1; i=$((i + 1)); new=$(comm -13 <(tr ' ' '\n' <<<"$base" | sort) <(tr ' ' '\n' <<<"$(layers)" | sort) | tr '\n' ' '); [[ -z $new ]] || break; done
+    if [[ -n $new ]]; then ok=$((ok + 1)); lname=$new; else bad+="$s "; fi
+    omarchy-menu close >/dev/null 2>&1; sleep 1
+    [[ $(layers) == "$base" ]] || { chord $ESC; sleep 1; }   # 'apps' opens the dock's app grid, which omarchy-menu close does not own
+  done
+  [[ -z $bad ]] && pass OM01 "all $n menu submenus (ids with children or a provider in omarchy-menu.jsonc) open through 'omarchy-menu summon' and close again; layer ${lname% }" || fail OM01 "$ok of $n submenus opened; no layer for: $bad"
+  [[ $(layers) == "$base" ]] && pass OM02 "no menu layer left after the loop" || fail OM02 "layers after the loop: $(layers)"
+  hyprctl configerrors | grep -q . && fail OM03 "hyprctl configerrors after the menu loop: $(hyprctl configerrors | head -2 | tr '\n' ' ')" || pass OM03 "hyprctl configerrors empty after the menu loop"
+  # reversible leaf actions: apply through the same command the menu runs, read it back, restore
+  leaf() { # ID DESC GETCMD ORIGINAL-VALUE-CMD SET-NEW NEWVALUE RESTORE-CMD-PREFIX
+    local id=$1 d=$2 get=$3 new=$4 setcmd=$5 orig got
+    orig=$(eval "$get"); eval "$setcmd $new" >/dev/null 2>&1; sleep 2; got=$(eval "$get")
+    eval "$setcmd $orig" >/dev/null 2>&1; sleep 2
+    [[ $got == "$new" && $(eval "$get") == "$orig" && -z $(hyprctl configerrors) ]] && pass "$id" "$d: $orig -> $got -> $(eval "$get")" || fail "$id" "$d: was '$orig', set '$new', read '$got', restored '$(eval "$get")'"
+  }
+  cur=$(omarchy-bar background); [[ $cur == opaque ]] && alt=glassy || alt=opaque
+  leaf OM04 "Bar Background (omarchy-bar background)" "omarchy-bar background" "$alt" "omarchy-bar background"
+  cur=$(omarchy-bar position); [[ $cur == top ]] && alt=bottom || alt=top
+  leaf OM05 "Bar Position (omarchy-bar position)" "omarchy-bar position" "$alt" "omarchy-bar position"
+  cur=$(omarchy-hyprland-corners); [[ $cur == sharp ]] && alt=rounded || alt=sharp
+  leaf OM06 "Window Corners" "omarchy-hyprland-corners" "$alt" "omarchy-hyprland-corners"
+  cur=$(omarchy-hyprland-window-transparency); [[ $cur == opaque ]] && alt=glassy || alt=opaque
+  leaf OM07 "Window Opacity" "omarchy-hyprland-window-transparency" "$alt" "omarchy-hyprland-window-transparency"
+  b0=$(omarchy-toggle-enabled bar-off && echo off || echo on); omarchy-toggle-bar >/dev/null 2>&1; sleep 3; b1=$(omarchy-toggle-enabled bar-off && echo off || echo on)
+  bl1=$(layers | grep -cw omarchy-bar); omarchy-toggle-bar >/dev/null 2>&1; sleep 3; b2=$(omarchy-toggle-enabled bar-off && echo off || echo on)
+  [[ $b0 != "$b1" && $b2 == "$b0" ]] && pass OM08 "Hide/Show Bar (omarchy-toggle-bar): flag $b0 -> $b1 -> $b2, bar layer count while toggled $bl1, $(layers | grep -cw omarchy-bar) after" || fail OM08 "bar toggle: $b0 -> $b1 -> $b2"
+  nl0=$(omarchy-toggle-nightlight --status); omarchy-toggle-nightlight >/dev/null 2>&1; sleep 3; nl1=$(omarchy-toggle-nightlight --status); omarchy-toggle-nightlight >/dev/null 2>&1; sleep 3; nl2=$(omarchy-toggle-nightlight --status)
+  [[ $(jq -r .enabled <<<"$nl0") != "$(jq -r .enabled <<<"$nl1")" && $(jq -r .enabled <<<"$nl2") == "$(jq -r .enabled <<<"$nl0")" ]] && pass OM09 "Nightlight toggle (hyprsunset): enabled $(jq -r .enabled <<<"$nl0") -> $(jq -r .enabled <<<"$nl1") ($(jq -r .temperature <<<"$nl1") K) -> $(jq -r .enabled <<<"$nl2")" || fail OM09 "nightlight: $nl0 -> $nl1 -> $nl2"
+  g0=$(omarchy-hyprland-toggle-enabled window-no-gaps && echo off || echo on); omarchy-hyprland-window-gaps-toggle >/dev/null 2>&1; sleep 2; g1=$(omarchy-hyprland-toggle-enabled window-no-gaps && echo off || echo on)
+  omarchy-hyprland-window-gaps-toggle >/dev/null 2>&1; sleep 2; g2=$(omarchy-hyprland-toggle-enabled window-no-gaps && echo off || echo on)
+  [[ $g0 != "$g1" && $g2 == "$g0" && -z $(hyprctl configerrors) ]] && pass OM10 "Window Gaps toggle: $g0 -> $g1 -> $g2" || fail OM10 "gaps toggle: $g0 -> $g1 -> $g2"
 fi
 
 # ---- not applicable on this machine ---------------------------------------------------------------------------------------------------

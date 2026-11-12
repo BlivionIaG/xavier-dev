@@ -183,9 +183,9 @@ transaction), the fix installs only the names that are not installed (`install_m
 
 ### 8.1 Validation profile `mainline-l4` (xavier_os/validate, Main authorised the edit)
 
-Added: profile id (lib.sh), detection (a `*-gpu` kernel with `video=HDMI-A-1` on the cmdline is L4, L3 otherwise), `baselines/mainline-l4.json` (cmdline measured on the board),
+Added: profile id (lib.sh), detection (a `*-gpu` kernel with the `tegra_drm` modprobe blacklist on the cmdline is L4, L3 otherwise: the first version keyed on `video=HDMI-A-1`, which goes away when the TV is on), `baselines/mainline-l4.json` (cmdline measured on the board),
 fixtures + test profile, OMA-03 comment/messages corrected (cause is `hl.timer`, not IPC binding), OMA-10 expects the new greeter split, OMA-11 accepts L4.
-`tests/run_tests.sh --no-static`: **1469 assertions passed, 0 failed** (6 profiles; shellcheck not run locally). The profile has **not been run on the board yet** (the board hung, below).
+`tests/run_tests.sh --no-static`: **1469 assertions passed, 0 failed** (6 profiles; shellcheck not run locally). First board run: section 9.3 (it found five suite bugs, all fixed).
 
 ### 8.2 Retry-counter probe: what was learned, and the hang
 
@@ -200,18 +200,86 @@ fixtures + test profile, OMA-03 comment/messages corrected (cause is `hl.timer`,
   count read there is 2 when the L4 verify reset it and 1 when it did not (never 0); only then (2) two consecutive L4 boots, each verified, and back to primary. Reading the count needs the register
   address of `SR_RF` (not found: `nvbootctrl` computes it per chip).
 
-### 8.3 State of the board at the end of this pass  (**needs a cold power cycle**)
+### 8.3 State of the board after this pass
 
-* The board is **hung on primary** (5.10.216-tegra, up about 3 minutes, `nvbootctrl verify` had been run by hand just before: rc 0). Cold power-cycle (unplug and replug the barrel plug) recovers it:
-  primary is DEFAULT and a cold cycle clears the retry scratch count.
-* `nv-update-verifier.service` is **MASKED** on the NVMe root (I masked it from L4 so that primary's auto-verify would not hide the counter). **After the cold cycle run first:
-  `sudo systemctl unmask nv-update-verifier.service && sudo nvbootctrl verify`**. Until then every primary boot decrements the retry count without resetting it (three boots = recovery).
-* `GPU_AUTOLOAD=yes` is set in `/etc/xavier/gpu.conf` (L4 label and overlay still staged; only boots of L4 are affected). The autoload boot itself has NOT been tested.
-* Boots used in this pass: 1 (L4 -> primary, a warm reboot without menu key).
+* Back on primary (5.10.216-tegra), `nv-update-verifier.service` unmasked and run by the unit itself at boot (journal 18:57:34), `nvbootctrl verify` rc 0 by hand, slot A `RootfsStatusSlotA` data `00000000`, both slots `normal`, `run_on_board.sh --profile primary`: see 9.4.
+* `GPU_AUTOLOAD=yes` is set in `/etc/xavier/gpu.conf` and **was proven by a plain L4 boot** (section 9.1). The L4 label is still not the DEFAULT.
 
-## 9. Still to do (needs the board)
+## 9. Final pass on L4 (DesktopFinish): autoload, validation, the remaining desktop items
 
-1. Cold power cycle, unmask the verifier (above), `nvbootctrl verify`, primary validation (`run_on_board.sh --profile primary`, slot A `00000000`).
-2. GPU_AUTOLOAD boot of L4: stack and CUDA without manual loading, SDDM/Hyprland ordering against the DRM device, `nv-update-verifier` result; run `run_on_board.sh --profile mainline-l4` there.
-3. Counter evidence for DEFAULT=L4 (protocol in 8.2), then the `set-default` change; consecutive-L4 reboot loop.
-4. Refresh `xavier_os/lock/omarchy-desktop-pkglist.txt` with `lock_omarchy_desktop.sh` (the deployed state is 0.1.0-4 + platform 0.1.0-2); HDMI audio and 4K with the TV on.
+Boots used in this pass: **1 L4 boot** (primary -> menu digit 4 -> L4 -> warm reboot without key -> primary), never two non-primary boots in a row, no `/dev/mem` access of any kind
+(only `nvbootctrl` itself touched it, on primary and L4).
+Evidence: `25-evidence/l4-1-autoload.tsv`, `l4-1-evidence.txt`, `l4-1-e4.txt`, `l4-1-nvfan.txt`, `l4-3-sweep.tsv`, `l4-1-{sc,fm,vo}.tsv`;
+validation JSON/TXT in `docs/research/benchmarks/validation/` (`*mainline-l4.*`, `*mainline-l4-run2.*`, `*primary-post-df.*`).
+
+### 9.1 GPU_AUTOLOAD boot: PASS (`xavier_os/scripts/omarchy/check_l4_autoload.sh`, 15 lines, 0 FAIL)
+
+* Nothing was loaded by hand. Serial log: `Initialized tegra 1.0.99 for drm` at 22.35 s, login prompt at about 32 s. `xavier-gpu-load.service` ran 21.7..22.6 s (0.87 s), journal `GPU stack loaded` then `tegra-drm up with skip_engines=0`;
+  host1x, host1x_fence, host1x_nvhost, nvmap, nvgpu, tegra_wmark, tegra_drm loaded; `/dev/dri/card0`, `renderD128`, `/dev/nvhost-ctrl`, `/dev/nvmap`, `/dev/nvgpu/igpu0/ctrl` present.
+* **No SDDM/DRM race**: `systemd-analyze critical-chain sddm.service` is `sddm.service @11.576s <- xavier-gpu-load.service @10.683s +869ms` (userspace times), sddm started 22.60 s after kernel start (loader finished 22.58 s),
+  NRestarts 0, Hyprland up 33 s after boot. The existing `Before=display-manager.service sddm.service` is enough: no drop-in was needed.
+* Also on that boot: no failed system unit, no core dump, dmesg without oops/BUG/call trace/nvgpu or tegra-drm errors, taint 4096 (out-of-tree modules), `nv-update-verifier.service` ran at boot (414 ms; section 9.5).
+* CUDA at the GPU cap (`e4_collect.sh --cuda --bench`): **34 PASS, 0 FAIL**; devfreq 318.75..675.75 MHz after the run; vector add, SGEMM (cuBLAS), unprivileged CUDA; llama-bench Qwen3-8B Q4_K_M -fa 1:
+  **pp512 148.69 (98.3 % of 151.22), tg128 8.71 (96.0 % of 9.07)** with Hyprland running.
+* The TV is **off**: `/sys/class/drm/card0-HDMI-A-1/status` reads `connected` only because `video=HDMI-A-1:e` forces it; `edid` is 0 bytes, the 5 modes (1024x768 first) are the kernel's defaults, Hyprland runs at 1024x768 (the 1920x1080 custom mode needs an EDID-less fallback).
+  **Decision data for the label (not changed):** keep `video=HDMI-A-1:e` until a boot with the TV on shows `edid` > 0 bytes with the force removed; the force hides the hotplug state (no real `status`), so a TV that is on at boot but not detected cannot be told from one that is off.
+  When the label changes, `baselines/mainline-l4.json` `kernel.cmdline_expect` must change with it (profile detection already ignores `video=`).
+
+### 9.2 F9: `nvfancontrol` aborts on the `*-gpu` kernels, fixed in the package (`l4t-nvfancontrol` 35.6.5-2)
+
+* Cause (gdb on the L4 core, objdump): `__stpcpy_chk` <- `libjetsonpower.so` <- `init_libjetsonpower` <- `main`. On `*-gpu` kernels `xavier-userland-select` puts the R36 userland first in ld.so, so the R35 daemon loads the **R36**
+  `libjetsonpower.so`; its parser `strtok`s each line of the R35 `/etc/nvpower/libjetsonpower/jetsonpower_t194.conf` and `stpcpy`s the first token into a 64-byte stack buffer; the first line
+  (`all:all:GPU:igpu0:CURR_FREQ:/sys/kernel/debug/clk/gpcclk/clk_rate`) is 65 characters: `*** buffer overflow detected ***`, SIGABRT, 5 restarts, unit failed (it also happened on the 13:11, 15:19, 17:10 boots).
+  Reproduced on this boot (`25-evidence/l4-1-nvfan.txt`): `/usr/bin/nvfancontrol` under the R36 order exits 134. With the R35 lib dir first it runs but its inputs do not exist (`/sys/devices/platform/pwm-fan/hwmon/hwmon0`, `/sys/devices/platform/39c0000.tachometer` ENOENT).
+* Fix = **deliberate disable on mainline**: `ConditionKernelVersion=!*xavier*` in the unit (the same glob as the SDDM drop-in); the unit is `inactive` (ConditionResult=no), not `failed`. Why not force the R35 lib: the daemon's inputs only exist on the
+  NVIDIA kernel (zones `thermal_fan_est`, hwmon `pwm_tach`; mainline has `cpu-/gpu-/aux-thermal`, hwmon `pwmfan`, no tach driver) and the in-kernel pwm-fan cooling device already runs the fan (cooling state 0..1 of 3 at 41-46 C on L4; two controllers would fight over pwm1).
+  Package rebuilt on build-host (all ten l4t packages are at pkgrel 2 because a split package has one pkgrel); installed on primary (unit active, ConditionResult=yes) and added to the board's local repo.
+  Validation: PWR-05 on mainline profiles requires the pwm-fan cooling device and a non-failed unit; `mainline-l4` no longer allows the unit to fail and requires `xavier-gpu-load.service`.
+* Follow-up for Main/ReproPipeline (not mine): `lock/artifacts.lock` still lists the l4t `35.6.5-1` rows and `packages-base.lock` (PKG-03 WARN) names `l4t-nvfancontrol 35.6.5-1`; rebuild all l4t at -2 (`build-host:~/xavier-build/DesktopFinish/l4t/xb/repo`) and run `make lock-artifacts`.
+* Side effect of my own repro: the SIGABRT left one `coredumpctl` line (no core file, `ulimit -c 0`) at 18:35:41. It is the single S07/SVC-07 entry of that boot and part of SVC-04's five lines (the other four are the Docker start failures of D01).
+
+### 9.3 Validation `--profile mainline-l4` on the board
+
+* Run 1: 102 pass, **5 FAIL**, 14 warn. Four were suite bugs (all fixed with fixtures, `af1fd0b`): BOOT-08 (the root source of a kernel without initramfs is the pseudo device `/dev/root`: resolved through `/sys/dev/block/<maj:min>`),
+  UEFI-04 (**`nvbootctrl dump-slots-info` exits 0 under `efi=noruntime` and prints `read variable BootChainFwCurrent failed`**: the check keys on the text, report 14's "fails" meant the text), KERN-02 (taint 4096 from the out-of-tree modules is allowed on L3/L4),
+  DISP-06 (empty EDID of a forced connector with the TV off is a WARN); the fifth, SVC-04, also had two benign desktop lines (duplicate `org.fcitx.Fcitx5` D-Bus name; `gkr-pam: couldn't unlock the login keyring` under autologin), now allowlisted with reasons.
+* Run 2 (same boot, after the fixes): **105 pass, 1 FAIL, 15 warn, 1 skip, 0 error**. The one FAIL is SVC-04 with five lines, all caused by this session: my `nvfancontrol` repro (1) and the failed Docker starts of D01 (4). It is classified, not a defect of the entry; a boot without those two actions has none of them.
+  Remaining WARNs are the known ones (zram lzo-rle, lockdown none, no firewall, sysrq, kptr_restrict, NOPASSWD sudo, no mouse, no HDMI ELD because the TV is off, `/dev/host1x-fence` world-writable (SEC-07), PKG-03 above).
+* Also found: the rescue stick `/dev/sda1` is auto-mounted read-write by `udiskie` in the Omarchy session (`/run/media/user/ARCH-ROOT`); harmless, noted.
+
+### 9.4 Primary afterwards
+
+Slot A `00000000`, slots 0/1 `normal`, `nvbootctrl verify` rc 0 (`Info: variable BootChainFwStatus is not found.` is normal), `nv-update-verifier.service` active from the boot itself,
+`run_on_board.sh --profile primary` (`*primary-post-df.*`): **106 pass, 0 fail, 12 warn, 2 skip** (the same as the pre-L4 run, `*primary-pre-df2.*`).
+
+### 9.5 Retry counter: observation only (the question is RetryCounter's)
+
+On the L4 boot `nv-update-verifier.service` **ran** (`systemd-analyze blame`: 414 ms) because its condition is only the existence of `/sys/firmware/efi/efivars`, which exists but is empty under `efi=noruntime` (report 14 7.3); `nvbootctrl verify`
+exits 0 there. Whether that resets the scratch-register retry count is still not observable (no allowed way to read it), so **DEFAULT=L4 is still not justified by evidence from this pass**.
+
+### 9.6 Final sweep table, L4, CPU rendering (`25-evidence/l4-3-sweep.tsv`, full run `--with-lock --with-docker`: 136 results, 115 PASS, 14 NA, 1 SKIP, 6 FAIL, all FAILs classified)
+
+| Area | Items | Result |
+|---|---|---|
+| Session, input, key bindings, apps, capture, themes, notifications, audio, network, lock, update flow, housekeeping, remote desktop | S, I, K, A, C, T, N, AU, NW, L, U, R, H | PASS (as before; S06 now passes without the nvfancontrol failure) |
+| **Time/weather/reminders** | WR01-WR08 | PASS: time notification seen on the D-Bus `Notify` call; weather status from wttr.in (Nanterre by IP); weather panel opens/closes (layer `omarchy-keyboard-panel`); a 1-minute reminder is scheduled, listed by `show --json`, cleared, and a second one **really fires a notification 57 s later**; the reminder panel opens |
+| **Screensaver** | SC01-SC07 | PASS in the full run: `omarchy-launch-screensaver force` opens `org.omarchy.screensaver` (foot, special workspace per monitor), `ttfx` runs (39 % of 8 cores on llvmpipe), pointer hidden, a key press dismisses it, the idle toggle flips. SC06 FAILed only through a script bug (`jq '.int // .bool'` drops `false`), fixed and PASS on rerun. Run alone, the screensaver sometimes exits at once because it loses focus (`omarchy-screensaver` quits when it is not the active window): SC02/SC04 then fail; run it in the full sweep |
+| **Dictation (inventory)** | VO01-VO05 | PASS: backend `superwhisper` (1.3.0-1), adapter present, `superwhisper doctor` 33 OK with one WARNING (`cpu-dotprod`: Offline mode needs an ARMv8.2 dot-product CPU, use Cloud), Hyprland dictation bindings (Alt+Space, Alt_R push-to-talk) exist, `status` answers. **NA: no microphone** (only the APE card's `stereo-fallback` source): recording and transcription not exercised |
+| **Files (Nautilus)** | FM01, FM03-FM05 | PASS: window in 3 s on CPU rendering, stays alive, no core dump, `inode/directory` handler, `gio trash` through gvfs. **FM02 FAIL, unresolved**: `omarchy-launch-nautilus-cwd` opened Files at Home when run beside a scripted `foot` (the scripted terminal may not be what `omarchy-cmd-terminal-cwd` reads); not retested with an interactive shell |
+| **Omarchy menu sub-items** | OM01, OM03-OM08, OM10 | PASS: **all 73 submenus** open through `omarchy-menu summon <id>` (layer `omarchy-menu`; `apps` opens `omarchy-dock-apps`) and close; `hyprctl configerrors` empty; reversible leaves (bar background, bar position, window corners, window opacity, hide/show bar, window gaps) apply, read back and restore. OM02 FAILed (the `apps` grid is not closed by `omarchy-menu close`) and OM09 (nightlight state compared with `temperature` null vs 6500): both script bugs, fixed (ESC after each summon; compare `.enabled` only), not rerun |
+| Docker | D01 | **FAIL, known**: `iptables ... RULE_INSERT failed` in POSTROUTING (no MASQUERADE target in the kernel); the kernel fragment fix is for the next kernel build |
+| `nvfancontrol` | S07 (this boot) | the only core dump is my deliberate repro (section 9.2); the unit itself is inactive by condition |
+| Not applicable here | I02, K23, T04, AU02, NW05, NW06, U04, B02, H05, X01-X05 | NA: no physical keyboard/mouse, no battery/power panel, no intro videos, no HDMI sink (TV off), no Wi-Fi/Bluetooth, no snapper, no plymouth/initramfs, zram zstd missing in the kernel, no backlight/suspend/fingerprint/hardware decode |
+| Not run | B03/B04 (logout greeter) | passed on L4 earlier (`l4-logout2.tsv`); `--with-logout` ends the session and was not repeated |
+
+### 9.7 Remove script
+
+Tested by the sub-agent `DesktopFinish.RemoveTest` on an Arch Linux ARM aarch64 container on build-host (real install then real remove, systemctl shim); its result and any defects of the install/remove scripts are in its own commit and `25-evidence/remove-test/`.
+
+## 10. Still to do
+
+1. DEFAULT=L4 needs the retry-counter evidence of RetryCounter (9.5); the `set-default` change stays with Main.
+2. A boot with the TV on: EDID, modes, 4K, HDMI audio (AU02, DISP-06), then drop `video=HDMI-A-1:e` and `kernel.cmdline_expect` together.
+3. Rebuild all l4t packages at -2 into the repo, `make lock-artifacts`, and refresh `packages-base.lock` (PKG-03).
+4. Rerun the sweep groups OM and FM after the script fixes (OM02, OM09, FM02), and `--with-logout` once.
+5. Kernel: netfilter MASQUERADE (Docker), zram zstd.
