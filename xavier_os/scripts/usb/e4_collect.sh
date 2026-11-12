@@ -128,28 +128,38 @@ if ((!DRY)); then
   t=$(cat /proc/sys/kernel/tainted); pf "L4-f taint" INFO "$t (O/E from the OOT signed modules are expected)"
 fi
 
+backend_proof() { # backend_proof TAG [COMMAND PREFIX...]: strace the CUDA sanity (as that user) and report which sync node libnvrm_host1x opened
+  local tag=$1 tr_ out; shift
+  tr_=$OUTD/sanity-$tag.strace out=$OUTD/sanity-$tag.out
+  : >"$tr_"; : >"$out"; chmod 666 "$tr_" "$out"
+  sec "backend proof ($tag): strace of the CUDA sanity (which node did libnvrm_host1x open?)"
+  if have xavier-cuda-env; then timeout 300 "$@" xavier-cuda-env strace -f -e trace=openat,ioctl -s 0 -o "$tr_" "$san" >"$out" 2>&1 || true
+  else timeout 300 "$@" strace -f -e trace=openat,ioctl -s 0 -o "$tr_" "$san" >"$out" 2>&1 || true; fi
+  tail -5 "$out"
+  echo "--- opens of the sync backends:"; grep -E 'openat.*(/dev/dri/render|/dev/nvhost-ctrl|/dev/host1x-fence)' "$tr_" | sed 's/^[0-9]* *//' | sort | uniq -c | head -12 || true
+  echo "--- DRM backend ioctls (SYNCPOINT_WAIT 0xc0206462, CREATE_POLLFD 0xc0085810, TRIGGER 0xc0105811, host1x-fence 0xc010580x):"; grep -cE 'ioctl\([0-9]+, (0xc0206462|0xc0085810|0xc0105811|0xc0105802)' "$tr_" || true
+  echo "--- NvHost backend ioctls (NVHOST_IOCTL_CTRL_*, magic 'H' = 0x48 in bits 8-15):"; grep -cE "ioctl\([0-9]+, (0x[0-9a-f]{2}48[0-9a-f]{2}|_IOC\([^)]*, 0x48,)" "$tr_" || true
+  if grep -qE 'openat.*/dev/dri/render.*= [0-9]' "$tr_"; then pf "L4-g CUDA backend ($tag)" INFO "DRM backend (render node opened)"; elif grep -qE 'openat.*/dev/nvhost-ctrl.*= [0-9]' "$tr_"; then pf "L4-g CUDA backend ($tag)" INFO "NvHost backend (/dev/nvhost-ctrl)"; else pf "L4-g CUDA backend ($tag)" INFO "no sync node opened (see $tr_)"; fi
+  grep -qiE 'PASS|Result = PASS|deviceQuery|sm_72|7\.2' "$out" && pf "L4-g CUDA sanity ($tag)" PASS "see $out" || pf "L4-g CUDA sanity ($tag)" FAIL "see $out"
+}
 # ---- CUDA half ---------------------------------------------------------------------------------------------------------------------------------
 if ((CUDA)); then
   if [[ -n $BACKEND ]]; then
     sec "CUDA with the $BACKEND backend"
     sh_ "xavier-nvrm-backend $BACKEND"
   fi
-  sec "backend proof: strace of the CUDA sanity (which node did libnvrm_host1x open?)"
+  sec "backend proof: strace of the CUDA sanity"
   san=${E3_SANITY_BIN:-}
   [[ -n $san ]] || san=$(ls -t /var/tmp/xavier-validate-cuda_sanity-* /var/tmp/e3-cuda_sanity 2>/dev/null | head -1 || true)
   if ((DRY)); then echo "(dry run: would strace ${san:-<no sanity binary>})"
   elif [[ -z $san || ! -x $san ]]; then echo "(no CUDA sanity binary: build it with e3_collect.sh --cuda first, or set E3_SANITY_BIN)"
   elif ! have strace; then echo "(strace not installed: pacman -S strace)"
   else
-    mkdir -p "$OUTD"; tr_=$OUTD/sanity.strace
-    if have xavier-cuda-env; then timeout 300 xavier-cuda-env strace -f -e trace=openat,ioctl -s 0 -o "$tr_" "$san" >"$OUTD/sanity.out" 2>&1 || true
-    else timeout 300 strace -f -e trace=openat,ioctl -s 0 -o "$tr_" "$san" >"$OUTD/sanity.out" 2>&1 || true; fi
-    tail -5 "$OUTD/sanity.out"
-    echo "--- opens of the sync backends:"; grep -E 'openat.*(/dev/dri/render|/dev/nvhost-ctrl|/dev/host1x-fence)' "$tr_" | sed 's/^[0-9]* *//' | sort | uniq -c | head -12 || true
-    echo "--- DRM backend ioctls (SYNCPOINT_WAIT 0xc0206462, CREATE_POLLFD 0xc0085810, TRIGGER 0xc0105811, host1x-fence 0xc010580x):"; grep -cE 'ioctl\([0-9]+, (0xc0206462|0xc0085810|0xc0105811|0xc0105802)' "$tr_" || true
-    echo "--- NvHost backend ioctls (NVHOST_IOCTL_CTRL_*, magic 'H' = 0x48 in bits 8-15):"; grep -cE "ioctl\([0-9]+, (0x[0-9a-f]{2}48[0-9a-f]{2}|_IOC\([^)]*, 0x48,)" "$tr_" || true
-    if grep -qE 'openat.*/dev/dri/render.*= [0-9]' "$tr_"; then pf "L4-g CUDA backend" INFO "DRM backend (render node opened)"; elif grep -qE 'openat.*/dev/nvhost-ctrl.*= [0-9]' "$tr_"; then pf "L4-g CUDA backend" INFO "NvHost backend (/dev/nvhost-ctrl)"; else pf "L4-g CUDA backend" INFO "no sync node opened (see $tr_)"; fi
-    grep -qiE 'PASS|Result = PASS|deviceQuery|sm_72|7\.2' "$OUTD/sanity.out" && pf "L4-g CUDA sanity" PASS "see $OUTD/sanity.out" || pf "L4-g CUDA sanity" FAIL "see $OUTD/sanity.out"
+    mkdir -p "$OUTD"; chmod 755 "$OUTD"
+    vu=${SUDO_USER:-}; if [[ -z $vu || $vu == root ]]; then vu=$(getent group video | awk -F: '{print $4}' | cut -d, -f1 || true); fi
+    # root bypasses file permissions: it opens a render node even when the xavier-nvrm-backend nvhost rule made it 0600, so the proof is taken twice
+    backend_proof root
+    if [[ -n $vu ]] && have runuser; then backend_proof "$vu" runuser -u "$vu" --; else echo "(no unprivileged video user or no runuser: only the root proof)"; fi
   fi
   if [[ -f $E3C ]] && ((!DRY)); then
     sec "e3_collect.sh --cuda (device, vector add, SGEMM; root and video user)${BENCH:+ + llama-bench}"
