@@ -39,7 +39,7 @@ prepare() {
 
 build() {
   CFLAGS="${CFLAGS} -ffile-prefix-map=$srcdir=." \
-  arch-meson "egl-wayland-$pkgver" build -Dbuildtype=release
+  arch-meson "egl-wayland-$pkgver" build
   meson compile -C build
 }
 

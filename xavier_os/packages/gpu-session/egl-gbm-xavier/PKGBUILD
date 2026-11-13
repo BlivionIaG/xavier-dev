@@ -30,7 +30,7 @@ prepare() {
 
 build() {
   CFLAGS="${CFLAGS} -ffile-prefix-map=$srcdir=." \
-  arch-meson "egl-gbm-$pkgver" build -Dbuildtype=release
+  arch-meson "egl-gbm-$pkgver" build
   meson compile -C build
 }
 
