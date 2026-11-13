@@ -16,15 +16,17 @@
 #   migrate_nvme_to_arch.sh set-default LABEL --yes    atomically change DEFAULT (primary only from a system booted from the NVMe)
 #   migrate_nvme_to_arch.sh rollback --boot-only --yes             restore the boot payload + pre-stage extlinux.conf from the key's copy
 #   migrate_nvme_to_arch.sh rollback --full --yes --confirm FS_UUID [--no-verify]
-#                                                      restore the Ubuntu rootfs from the build-host backup (wipes APP except kept data)
+#                                                      restore the Ubuntu rootfs from the backup on the backup host (wipes APP except kept data)
 # Global options: --dry-run (guards run, nothing is written: mounts are read-only, writes are printed), --record FILE (backup record).
-# Guards (every mutating subcommand): root; booted from the key (PARTUUID + cmdline); the root device is not the target; target =
-#   /dev/nvme0n1p1 with PARTUUID 0622fda8-..., ext4, >= 400 GiB, no metadata_csum_seed; target not mounted anywhere and nothing mounted on
-#   or below the mountpoint; a backup record with COMPARE=OK whose filesystem UUID is the target's and whose write-time fingerprint says
-#   the target was not written since; --confirm must equal the filesystem UUID (printed by `plan`); no journal to replay.
+# Guards (every mutating subcommand): root; booted from the key (the running root is a USB disk whose PARTUUID is in /proc/cmdline; pin it with
+#   XOS_KEY_PARTUUID); the root device is not the target; target = /dev/nvme0n1p1 (PARTUUID detected, pin it with XOS_TARGET_PARTUUID), ext4,
+#   >= XOS_MIN_TARGET_GIB (default 64), no metadata_csum_seed; target not mounted anywhere and nothing mounted on or below the mountpoint; a
+#   backup record with COMPARE=OK whose filesystem UUID is the target's and whose write-time fingerprint says the target was not written since;
+#   --confirm must equal the filesystem UUID (printed by `plan`); no journal to replay.
 # Idempotent: stage-boot refreshes, wipe-and-extract resumes after an interruption (marker /.xavier-migrate-state on the target),
 #   fixup converges, verify/plan/preflight are read-only. A completed migration is never wiped again without --redo.
-# Env: XAVIER_STATE_DIR (default /var/lib/xavier-migrate on the key), XAVIER_MNT (/mnt/xavier-nvme-app).
+# Env: XAVIER_STATE_DIR (default /var/lib/xavier-migrate on the key), XAVIER_MNT (/mnt/xavier-nvme-app); optional pins XOS_TARGET_PARTUUID,
+#   XOS_KEY_PARTUUID, XOS_STOCK_IMAGE_SHA, XOS_STOCK_INITRD_SHA, XOS_HOSTKEY_FP, XOS_MIN_TARGET_GIB, XOS_USER (environment on the board, or a config file).
 # Owner: UbuntuExit (track G).
 set -euo pipefail
 
@@ -38,9 +40,9 @@ TRIAL_DEFAULT=arch-usb FINAL_DEFAULT=primary
 # the ENTIRE /boot survives (142 MB on the real board: Image/initrd, their .t19x/.sig siblings, dtb dir + loose dtb/dtbo, extlinux, omarchy):
 # L4TLauncher and the NVIDIA update tooling read from it and Arch's rootfs clone excludes /boot/*
 BOOT_KEEP=(boot)
-OLD_HOME_SRC=home/user OLD_HOME_DST=home/ubuntu-20.04-user
+OLD_HOME_SRC= OLD_HOME_DST=   # home/<user>, home/ubuntu-20.04-<user>: set below once the login name is known
 KEEP=(mnt/llm-models)
-USER_NAME=user
+USER_NAME=
 YES=0 CONFIRM= RECORD= REDO=0 DEEP=0 RECHECK=0 MODE= NOVERIFY=0
 # what is cloned from the key (the running root); everything else is machine state
 SRC_EXCLUDES=(--exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclude='/run/*' --exclude='/tmp/*' --exclude='/mnt/*'
@@ -49,7 +51,7 @@ SRC_EXCLUDES=(--exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclud
 TAR_C=(--numeric-owner --xattrs '--xattrs-include=*' --acls)
 TAR_X=("${TAR_C[@]}" -p)
 
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; }
 cmd=${1:-}; [[ -n $cmd && $cmd != -h && $cmd != --help ]] || { usage; exit 2; }
 shift
 ARGS_LABEL=
@@ -72,6 +74,10 @@ while (($#)); do
   shift
 done
 mapfile -t KEEP < <(printf '%s\n' "${KEEP[@]}" | awk 'NF && !s[$0]++')
+# the login name that must survive: XOS_USER, else the uid-1000 account of the key's rootfs (the account the Arch key was built for)
+USER_NAME=$(xos_cfg XOS_USER || awk -F: '$3 == 1000 { print $1; exit }' "${KEY_ROOT%/}/etc/passwd" 2>/dev/null || true)
+need_user() { [[ -n $USER_NAME ]] || die "no login name: set XOS_USER (environment or config), or build the key with a uid-1000 account"; }
+OLD_HOME_SRC=home/$USER_NAME OLD_HOME_DST=home/ubuntu-20.04-$USER_NAME
 
 trap cleanup_mounts EXIT
 guard_root_user
@@ -138,11 +144,15 @@ guard_record() { # $1 = fingerprint policy: strict (target unchanged since backu
 }
 
 # ---- the key as source ------------------------------------------------------------------------------------------------------
+# the host-key fingerprint that must survive the clone: XOS_HOSTKEY_FP when pinned, else the key's own ed25519 host key
+want_hostkey_fp() { if [[ -n $EXPECT_HOSTKEY_FP ]]; then printf '%s' "$EXPECT_HOSTKEY_FP"; else hostkey_fp "${KEY_ROOT%/}/etc/ssh/ssh_host_ed25519_key.pub"; fi; }
 check_source_tree() { # KEY_ROOT must look like the finished Arch key
   local r=$KEY_ROOT ok=0 fp
+  [[ -n $USER_NAME ]] || { fail "no login name: set XOS_USER (environment or config), or build the key with a uid-1000 account"; ok=1; }
   [[ -r $r/etc/os-release ]] && grep -Eq '^ID="?arch(arm)?"?$' "$r/etc/os-release" || { fail "source $r is not an Arch rootfs"; ok=1; }
   [[ -s $r/etc/ssh/ssh_host_ed25519_key.pub ]] && fp=$(hostkey_fp "$r/etc/ssh/ssh_host_ed25519_key.pub") || fp=
-  [[ $fp == "$HOSTKEY_FP" ]] || { fail "source ssh host key is '${fp:-missing}', expected $HOSTKEY_FP (the identity that must survive)"; ok=1; }
+  if [[ -z $fp ]]; then fail "source has no ssh ed25519 host key (the identity that must survive)"; ok=1
+  elif [[ -n $EXPECT_HOSTKEY_FP && $fp != "$EXPECT_HOSTKEY_FP" ]]; then fail "source ssh host key is '$fp', expected $EXPECT_HOSTKEY_FP (the pinned XOS_HOSTKEY_FP: the identity that must survive)"; ok=1; fi
   [[ $(awk -F: -v u="$USER_NAME" '$1==u{print $3}' "$r/etc/passwd" 2>/dev/null) == 1000 ]] || { fail "source has no $USER_NAME uid 1000"; ok=1; }
   [[ -s $r/home/$USER_NAME/.ssh/authorized_keys ]] || { fail "source has no $USER_NAME authorized_keys (ssh login would be impossible)"; ok=1; }
   [[ -s $r/usr/lib/modules/$STOCK_KVER/modules.dep ]] || { fail "source has no modules for $STOCK_KVER (stock kernel label would boot without nvgpu)"; ok=1; }
@@ -175,10 +185,8 @@ set_marker() { # $1 state; keeps STARTED_UTC
 # ---- boot payload --------------------------------------------------------------------------------------------------------------
 payload_members() { local p; for p in "${BOOT_KEEP[@]}"; do [[ -e $MNT/$p ]] && echo "$p"; done; return 0; }
 check_boot_files() { # mounted target: stock Image/initrd are the known ones; extlinux valid
-  local ok=0 s
-  s=$(sha_of "$MNT/boot/Image" 2>/dev/null || true); [[ $s == "$IMAGE_SHA" ]] || { fail "/boot/Image sha256 ${s:-missing} != expected $IMAGE_SHA (an unknown stock kernel: the Arch modules would not match)"; ok=1; }
-  s=$(sha_of "$MNT/boot/initrd" 2>/dev/null || true); [[ $s == "$INITRD_SHA" ]] || { fail "/boot/initrd sha256 ${s:-missing} != expected $INITRD_SHA"; ok=1; }
-  ((ok)) || pass "/boot/Image and /boot/initrd are the known stock 5.10.216-tegra files ($IMAGE_SHA, $INITRD_SHA)"
+  local ok=0
+  check_stock_payload "$MNT" || ok=1
   extlinux_validate "$MNT/boot/extlinux/extlinux.conf" "$MNT" || ok=1
   return $ok
 }
@@ -252,7 +260,7 @@ cmd_plan() {
   cat <<EOF
 steps: 1 backup_ubuntu_rootfs.sh backup (done before) | 2 preflight | 3 stage-boot | 4 wipe-and-extract | 5 fixup | 6 verify | 7 reboot into the NVMe label (digit of 'primary', serial)
        8 verify_nvme_arch.sh on the NVMe-booted system | 9 reboot loop x10 | 10 set-default primary (from the NVMe-booted system) | 11 eMMC copy, backup retention (runbook)
-rollback: stage-boot -> 'rollback --boot-only'; any later step -> 'rollback --full' (restores the Ubuntu rootfs from the build-host backup, ~20-40 min)
+rollback: stage-boot -> 'rollback --boot-only'; any later step -> 'rollback --full' (restores the Ubuntu rootfs from the backup on the backup host, ~20-40 min)
 guards: $([[ $rc == 0 ]] && echo "all green" || echo "SOME FAIL (above)")
 EOF
 }
@@ -339,8 +347,8 @@ cmd_stage_boot() {
       echo "STAGED_UTC=$(date -u +%FT%TZ)"
       echo "FS_UUID=$FS_UUID"
       echo "FS_FINGERPRINT=$(fs_fingerprint "$TARGET_DEV")"
-      echo "IMAGE_SHA=$IMAGE_SHA"
-      echo "INITRD_SHA=$INITRD_SHA"
+      echo "IMAGE_SHA=$(sha_of "$MNT/boot/Image" 2>/dev/null || true)"
+      echo "INITRD_SHA=$(sha_of "$MNT/boot/initrd" 2>/dev/null || true)"
       echo "PAYLOAD_TAR_SHA256=$(cat "$STATE_DIR/boot-payload.tar.sha256")"
       echo "DEFAULT_LABEL=$TRIAL_DEFAULT"
     } >"$STATE_DIR/stage-boot.done.new"
@@ -353,6 +361,7 @@ cmd_stage_boot() {
 }
 
 cmd_wipe_and_extract() {
+  need_user
   need_yes
   common_guards
   need_confirm
@@ -375,7 +384,7 @@ cmd_wipe_and_extract() {
   guard_mnt_is_target
   set_marker wiping
   crash_point marker
-  # Ubuntu's home survives as /home/user/ubuntu-backup (same filesystem: a rename)
+  # Ubuntu's home survives as /$OLD_HOME_DST (same filesystem: a rename)
   if [[ -d $MNT/$OLD_HOME_SRC && ! -L $MNT/$OLD_HOME_SRC && ! -e $MNT/$OLD_HOME_DST ]]; then act mv -- "$MNT/$OLD_HOME_SRC" "$MNT/$OLD_HOME_DST"; fi
   say "== wiping (kept: ${KEEP_ALL[*]})"
   guard_mnt_is_target
@@ -408,6 +417,7 @@ cmd_wipe_and_extract() {
 }
 
 cmd_fixup() {
+  need_user
   need_yes
   common_guards
   guard_record none
@@ -431,7 +441,7 @@ UUID=$FS_UUID  /        ext4    rw,noatime       0      1"
     [[ -e $f ]] || continue
     if cmp -s "$f" "$t/etc/ssh/${f##*/}"; then :; else act install -D -m "$(stat -c %a "$f")" -o 0 -g 0 "$f" "$t/etc/ssh/${f##*/}"; fi
   done
-  ((DRY)) || { fp=$(hostkey_fp "$t/etc/ssh/ssh_host_ed25519_key.pub"); [[ $fp == "$HOSTKEY_FP" ]] && pass "ssh ed25519 host key $fp preserved" || fail "ssh host key is '$fp', expected $HOSTKEY_FP"; }
+  ((DRY)) || { fp=$(hostkey_fp "$t/etc/ssh/ssh_host_ed25519_key.pub"); want=$(want_hostkey_fp); [[ -n $want && $fp == "$want" ]] && pass "ssh ed25519 host key $fp preserved" || fail "ssh host key is '$fp', expected '${want:-the host key of the key}'"; }
   # c. login user (the clone carries it; assert, never guess a password)
   [[ $(awk -F: -v u="$USER_NAME" '$1==u{print $3}' "$t/etc/passwd") == 1000 ]] && pass "user $USER_NAME uid 1000" || fail "user $USER_NAME missing"
   [[ $(awk -F: -v u="$USER_NAME" '$1==u{print $2}' "$t/etc/shadow") == "$(awk -F: -v u="$USER_NAME" '$1==u{print $2}' "$r/etc/shadow")" ]] && pass "$USER_NAME's serial-console password hash equals the key's" || fail "shadow entry differs from the key"
@@ -469,6 +479,7 @@ UUID=$FS_UUID  /        ext4    rw,noatime       0      1"
 }
 
 cmd_verify() {
+  need_user
   common_guards
   say "== verify (read only)"
   e2fsck -fn "$TARGET_DEV" >"$STATE_DIR/fsck.out" 2>&1 && pass "e2fsck -fn clean" || { fail "e2fsck -fn reported problems: $(tail -3 "$STATE_DIR/fsck.out" | tr '\n' ' ')"; }
@@ -485,7 +496,7 @@ cmd_verify() {
   [[ $(cat "$t/etc/hostname" 2>/dev/null) == "$(cat "$r/etc/hostname")" ]] && pass "hostname $(cat "$t/etc/hostname")" || fail "hostname differs from the key"
   [[ $(cat "$t/etc/machine-id" 2>/dev/null) == "$(cat "$r/etc/machine-id")" ]] && pass "machine-id equals the key's" || fail "machine-id differs from the key"
   grep -q "^UUID=$FS_UUID  */ " "$t/etc/fstab" && pass "fstab root = UUID=$FS_UUID" || fail "fstab does not mount / by UUID=$FS_UUID"
-  fp=$(hostkey_fp "$t/etc/ssh/ssh_host_ed25519_key.pub"); [[ $fp == "$HOSTKEY_FP" ]] && pass "ssh host key $fp" || fail "ssh host key '$fp' != $HOSTKEY_FP"
+  fp=$(hostkey_fp "$t/etc/ssh/ssh_host_ed25519_key.pub"); want=$(want_hostkey_fp); [[ -n $want && $fp == "$want" ]] && pass "ssh host key $fp" || fail "ssh host key '$fp' != '${want:-unknown}'"
   [[ $(stat -c %a "$t/etc/ssh/ssh_host_ed25519_key") == 600 ]] && pass "host key mode 600" || fail "host key mode is not 600"
   [[ $(awk -F: -v u="$USER_NAME" '$1==u{print $3}' "$t/etc/passwd") == 1000 ]] && pass "user $USER_NAME uid 1000" || fail "user $USER_NAME missing"
   [[ $(stat -c '%a %u' "$t/home/$USER_NAME/.ssh/authorized_keys" 2>/dev/null) == "600 1000" ]] && pass "authorized_keys 600 uid 1000" || fail "authorized_keys missing/wrong mode"
@@ -513,7 +524,7 @@ cmd_verify() {
   if ((DEEP)); then
     say "== deep: rsync -c dry run key -> NVMe (reads both trees; minutes)"
     local diffs
-    diffs=$(rsync -aHAXnc --numeric-ids -x --itemize-changes --delete "${SRC_EXCLUDES[@]}" --exclude="/$STATE_MARK" --exclude="/$OLD_HOME_DST" --exclude="/home/user/ubuntu-backup/***" --exclude='/mnt/llm-models/***' \
+    diffs=$(rsync -aHAXnc --numeric-ids -x --itemize-changes --delete "${SRC_EXCLUDES[@]}" --exclude="/$STATE_MARK" --exclude="/$OLD_HOME_DST" --exclude="/$OLD_HOME_DST/***" --exclude='/mnt/llm-models/***' \
       --exclude='/boot/***' --exclude='/lost+found/***' --exclude=/etc/fstab --exclude=/etc/xavier-usb-release --exclude=/etc/xavier-nvme-release --exclude=/var/lib/xavier-migrate/ --exclude='/var/lib/xavier-migrate/***' \
       --exclude='/home/*/.ssh/agent/***' --exclude=/var/lib/lastlog --exclude='/var/lib/lastlog/***' --exclude=/var/lib/systemd/timesync/clock \
       "$(rsync_src)" "$t/" 2>/dev/null | grep -Ev '^\.d\.\.t\.{6} |^\.d\.\.\.\.\.\.\.\.\. |^\.d\.\.\.p\.{5} (proc|sys|dev|run|tmp)/$' || true)
@@ -558,6 +569,7 @@ cmd_set_default() {
 }
 
 cmd_rollback() {
+  need_user
   need_yes
   [[ -n $MODE ]] || die "rollback needs --boot-only or --full"
   common_guards
@@ -577,7 +589,7 @@ cmd_rollback() {
     say "== rollback --boot-only done. extlinux DEFAULT is back to the pre-stage value"
     return 0
   fi
-  # ---- full: restore the Ubuntu rootfs from the build-host archive
+  # ---- full: restore the Ubuntu rootfs from the archive on the backup host
   need_confirm
   guard_record none
   bash "$here/backup_ubuntu_rootfs.sh" verify --record "$REC" >/dev/null || die "the remote archive is not intact: cannot restore (do NOT wipe further)"

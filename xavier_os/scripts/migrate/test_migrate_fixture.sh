@@ -2,7 +2,7 @@
 # test_migrate_fixture.sh - tests of the Ubuntu-exit tooling on loop-mounted ext4 fixtures; no board, no real disk. Owner: UbuntuExit.
 # Why: backup_ubuntu_rootfs.sh and migrate_nvme_to_arch.sh erase a root filesystem; every guard, every subcommand, the rollback and the
 #   resume path must be exercised on a faithful copy of the situation first (ADR 0011, report 17).
-# What: builds fixture "boards" (2 GiB sparse GPT image, partition 1 named APP with the board's PARTUUID 0622fda8-..., ext4 made with
+# What: builds fixture "boards" (2 GiB sparse GPT image, partition 1 named APP with a generated PARTUUID, ext4 made with
 #   the board's mke2fs.conf (scripts/flash/make_mke2fs_conf.sh) plus orphan_file like the real APP, an Ubuntu-20.04-like tree with
 #   xattrs, ACLs, hard links, fifo, device node, socket, sparse file, odd names, /boot with extlinux.conf copied from the real board
 #   (pre-e2 snapshot + the L2 block), 'models' that must be kept) and an Arch "key root" directory, then drives the REAL scripts in
@@ -24,7 +24,13 @@ KEEP_WORK=0; [[ ${1:-} == --keep-work ]] && KEEP_WORK=1
 VERBOSE=${VERBOSE:-0}   # VERBOSE=1: also print the output of every passing check (used to record the expected output in report 17)
 T=$(mktemp -d /var/tmp/xavier-migrate-test.XXXXXX)
 LOOPS=() PASS=0 FAIL=0
-APP_PARTUUID=a0000000-0000-4000-8000-000000000012 KEY_PARTUUID=a0000000-0000-4000-8000-000000000011
+# every identity of the fixture is synthetic and generated per run (never a value of a real board); the scripts must not read the user's own config
+for _v in $(compgen -v | grep '^XOS_' || true); do unset "$_v"; done
+export XOS_CONFIG=/nonexistent/xavier-os-config
+APP_PARTUUID=$(cat /proc/sys/kernel/random/uuid) KEY_PARTUUID=$(cat /proc/sys/kernel/random/uuid)
+OTHER_PARTUUID=$(cat /proc/sys/kernel/random/uuid) FIXTURE_FS_UUID=$(cat /proc/sys/kernel/random/uuid)
+FU=tester   # the fixture login (uid 1000), detected by the scripts from the key's /etc/passwd
+OLDH=ubuntu-20.04-$FU   # Ubuntu's home as the migration renames it
 MNTPT=/mnt/xavier-nvme-app-test
 
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$*"; }
@@ -70,7 +76,7 @@ LABEL arch-usb
       MENU LABEL Arch Linux ARM (USB key, stock kernel)
       LINUX /boot/Image
       INITRD /boot/initrd
-      APPEND ${cbootargs} root=PARTUUID=a0000000-0000-4000-8000-000000000011 rw rootwait rootfstype=ext4 mminit_loglevel=4 console=ttyTCU0,115200n8 console=tty0 fbcon=map:0 net.ifnames=0 rootfstype=ext4 video=efifb:off
+      APPEND ${cbootargs} root=PARTUUID=@KEY_PARTUUID@ rw rootwait rootfstype=ext4 mminit_loglevel=4 console=ttyTCU0,115200n8 console=tty0 fbcon=map:0 net.ifnames=0 rootfstype=ext4 video=efifb:off
 # END xavier-arch-usb
 
 # BEGIN xavier-arch-mainline-L1 (managed by apply_extlinux_label.sh --target mainline-l1; undo with: apply_extlinux_label.sh --target mainline-l1 remove)
@@ -78,7 +84,7 @@ LABEL arch-mainline-L1
       MENU LABEL Arch Linux ARM (USB key, mainline 6.18.63-xavier1, E1)
       LINUX /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1
       FDT /boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb
-      APPEND root=PARTUUID=a0000000-0000-4000-8000-000000000011 rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=tegra_drm,host1x
+      APPEND root=PARTUUID=@KEY_PARTUUID@ rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 modprobe.blacklist=tegra_drm,host1x
 # END xavier-arch-mainline-L1
 
 # BEGIN xavier-arch-mainline-L2 (managed by apply_extlinux_label.sh --target mainline-l2; undo with: apply_extlinux_label.sh --target mainline-l2 remove)
@@ -86,14 +92,15 @@ LABEL arch-mainline-L2
       MENU LABEL Arch Linux ARM (USB key, mainline 6.18.63-xavier1, E2 display)
       LINUX /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1
       FDT /boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb
-      APPEND root=PARTUUID=a0000000-0000-4000-8000-000000000011 rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 cma=256M
+      APPEND root=PARTUUID=@KEY_PARTUUID@ rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 cma=256M
 # END xavier-arch-mainline-L2'
+EXTLINUX_ORIG=${EXTLINUX_ORIG//@KEY_PARTUUID@/$KEY_PARTUUID}   # the key's PARTUUID is generated per run (see the top of the file)
 
 rnd() { dd if=/dev/urandom of="$1" bs=1M count="$2" status=none; }
 
 populate_ubuntu() { # $1 = mounted fixture root
   local d=$1
-  mkdir -p "$d"/{etc/apt,etc/ssh,var/lib/dpkg,var/lib/docker/overlay2/a,usr/bin,usr/share/test,home/user/.ssh,home/user/llama.cpp-cuda122/src,mnt/llm-models,boot/{dtb,extlinux,omarchy/mainline-6.18.63},root,tmp,opt}
+  mkdir -p "$d"/{etc/apt,etc/ssh,var/lib/dpkg,var/lib/docker/overlay2/a,usr/bin,usr/share/test,home/$FU/.ssh,home/$FU/llama.cpp-cuda122/src,mnt/llm-models,boot/{dtb,extlinux,omarchy/mainline-6.18.63},root,tmp,opt}
   cat >"$d/etc/os-release" <<'EOF'
 NAME="Ubuntu"
 VERSION="20.04.6 LTS (Focal Fossa)"
@@ -104,12 +111,12 @@ VERSION_ID="20.04"
 EOF
   echo 'DISTRIB_ID=Ubuntu' >"$d/etc/lsb-release"; echo bullseye/sid >"$d/etc/debian_version"; echo 'deb http://ports.ubuntu.com focal main' >"$d/etc/apt/sources.list"
   echo 'Package: apt' >"$d/var/lib/dpkg/status"; printf '#!/bin/sh\nexit 0\n' >"$d/usr/bin/apt"; chmod 755 "$d/usr/bin/apt"
-  echo xavier-board >"$d/etc/hostname"; echo '/dev/root / ext4 defaults 0 1' >"$d/etc/fstab"
+  echo fixture-board >"$d/etc/hostname"; echo '/dev/root / ext4 defaults 0 1' >"$d/etc/fstab"
   ssh-keygen -q -t ed25519 -N '' -C ubuntu-host-key -f "$d/etc/ssh/ssh_host_ed25519_key"
-  echo 'export UBUNTU_HOME=1' >"$d/home/user/.bashrc"; echo 'ssh-ed25519 AAAAubuntu user@old' >"$d/home/user/.ssh/authorized_keys"
-  echo 'int main(){}' >"$d/home/user/llama.cpp-cuda122/src/main.cpp"; rnd "$d/home/user/llama.cpp-cuda122/big.bin" 20
+  echo 'export UBUNTU_HOME=1' >"$d/home/$FU/.bashrc"; echo 'ssh-ed25519 AAAAubuntu fixture@old' >"$d/home/$FU/.ssh/authorized_keys"
+  echo 'int main(){}' >"$d/home/$FU/llama.cpp-cuda122/src/main.cpp"; rnd "$d/home/$FU/llama.cpp-cuda122/big.bin" 20
   rnd "$d/mnt/llm-models/model.gguf" 30; rnd "$d/var/lib/docker/overlay2/a/layer.tar" 20
-  chown -R 1000:1000 "$d/home/user" "$d/mnt/llm-models"
+  chown -R 1000:1000 "$d/home/$FU" "$d/mnt/llm-models"
   local i; for i in $(seq 1 300); do echo "file $i" >"$d/usr/share/test/f$i.txt"; done
   # awkward things a rootfs really contains
   ln -s ../../etc/hostname "$d/usr/share/test/rel-link"; ln -s /nonexistent "$d/usr/share/test/dangling"
@@ -134,19 +141,19 @@ line"
 
 populate_key() { # $1 = directory standing in for the running Arch key root
   local k=$1 kv
-  mkdir -p "$k"/{etc/ssh/sshd_config.d,etc/sudoers.d,etc/systemd/network,etc/systemd/system/multi-user.target.wants,etc/pacman.d/gnupg,etc/xavier,usr/lib/systemd/system,usr/bin,usr/share/xavier-usb,var/cache/pacman/pkg,var/lib/pacman,var/log/journal/x,home/user/.ssh,boot,dev,proc,sys,run,tmp,mnt}
+  mkdir -p "$k"/{etc/ssh/sshd_config.d,etc/sudoers.d,etc/systemd/network,etc/systemd/system/multi-user.target.wants,etc/pacman.d/gnupg,etc/xavier,usr/lib/systemd/system,usr/bin,usr/share/xavier-usb,var/cache/pacman/pkg,var/lib/pacman,var/log/journal/x,home/$FU/.ssh,boot,dev,proc,sys,run,tmp,mnt}
   ln -s usr/bin "$k/bin"; ln -s usr/bin "$k/sbin"; ln -s usr/lib "$k/lib"; ln -s ../run/systemd/resolve/stub-resolv.conf "$k/etc/resolv.conf"
   chmod 1777 "$k/tmp"
   printf 'NAME="Arch Linux ARM"\nID=archarm\nID_LIKE=arch\nPRETTY_NAME="Arch Linux ARM"\n' >"$k/etc/os-release"
-  echo xavier-board >"$k/etc/hostname"; printf '127.0.0.1 localhost\n127.0.1.1 xavier-board\n' >"$k/etc/hosts"
+  echo fixture-board >"$k/etc/hostname"; printf '127.0.0.1 localhost\n127.0.1.1 fixture-board\n' >"$k/etc/hosts"
   echo 8646cb0a8646cb0a8646cb0a8646cb0a >"$k/etc/machine-id"; chmod 444 "$k/etc/machine-id"; echo KEYMAP=us >"$k/etc/vconsole.conf"
-  printf 'root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000::/home/user:/bin/bash\n' >"$k/etc/passwd"
-  printf 'root:!:20000::::::\nuser:$6$fixturesalt$abcdefghijklmnopqrstuvwxyz0123456789:20000:0:99999:7:::\n' >"$k/etc/shadow"; chmod 600 "$k/etc/shadow"
-  echo 'user ALL=(ALL:ALL) NOPASSWD: ALL' >"$k/etc/sudoers.d/10-user"; chmod 440 "$k/etc/sudoers.d/10-user"
+  printf 'root:x:0:0:root:/root:/bin/bash\n%s:x:1000:1000::/home/%s:/bin/bash\n' "$FU" "$FU" >"$k/etc/passwd"
+  printf 'root:!:20000::::::\n%s:$6$fixturesalt$abcdefghijklmnopqrstuvwxyz0123456789:20000:0:99999:7:::\n' "$FU" >"$k/etc/shadow"; chmod 600 "$k/etc/shadow"
+  echo "$FU ALL=(ALL:ALL) NOPASSWD: ALL" >"$k/etc/sudoers.d/10-$FU"; chmod 440 "$k/etc/sudoers.d/10-$FU"
   ssh-keygen -q -t ed25519 -N '' -C arch-key -f "$k/etc/ssh/ssh_host_ed25519_key"
   printf 'PermitRootLogin no\nPasswordAuthentication no\n' >"$k/etc/ssh/sshd_config.d/10-xavier.conf"
-  echo 'ssh-ed25519 AAAAarch user@mac' >"$k/home/user/.ssh/authorized_keys"; chmod 700 "$k/home/user/.ssh"; chmod 600 "$k/home/user/.ssh/authorized_keys"
-  echo 'export ARCH=1' >"$k/home/user/.bashrc"; chown -R 1000:1000 "$k/home/user"
+  echo 'ssh-ed25519 AAAAarch fixture@mac' >"$k/home/$FU/.ssh/authorized_keys"; chmod 700 "$k/home/$FU/.ssh"; chmod 600 "$k/home/$FU/.ssh/authorized_keys"
+  echo 'export ARCH=1' >"$k/home/$FU/.bashrc"; chown -R 1000:1000 "$k/home/$FU"
   printf '[Match]\nName=eth0 en*\n[Network]\nDHCP=ipv4\n' >"$k/etc/systemd/network/20-wired.network"
   printf '[Match]\nPath=platform-2490000.ethernet\n[Link]\nMACAddress=00:00:5e:00:53:01\n' >"$k/etc/systemd/network/10-eth0.link"
   for u in nv-update-verifier sshd systemd-networkd; do
@@ -158,7 +165,7 @@ populate_key() { # $1 = directory standing in for the running Arch key root
   echo trustdb >"$k/etc/pacman.d/gnupg/trustdb.gpg"; echo keyring >"$k/etc/pacman.d/gnupg/pubring.kbx"; echo sock >"$k/etc/pacman.d/gnupg/S.gpg-agent"
   rnd "$k/var/cache/pacman/pkg/big.pkg.tar.zst" 5; echo junk >"$k/tmp/junk"; echo log >"$k/var/log/journal/x/system.journal"; echo e >"$k/mnt/should-not-be-copied"
   printf 'ROOTFS_STAMP=dae71a46e0b374ce\nPARTUUID=%s\n' "$KEY_PARTUUID" >"$k/etc/xavier-usb-release"
-  echo 'UUID=a0000000-0000-4000-8000-000000000013 / ext4 rw,noatime 0 1' >"$k/etc/fstab"
+  echo "UUID=$FIXTURE_FS_UUID / ext4 rw,noatime 0 1" >"$k/etc/fstab"
   for kv in 5.10.216-tegra 6.18.63-xavier1; do
     mkdir -p "$k/usr/lib/modules/$kv/kernel/drivers/gpu/nvgpu" "$k/usr/lib/modules/$kv/kernel/drivers/video/tegra/host/nvmap"
     echo ko1 >"$k/usr/lib/modules/$kv/kernel/drivers/gpu/nvgpu/nvgpu.ko"; echo ko2 >"$k/usr/lib/modules/$kv/kernel/drivers/video/tegra/host/nvmap/nvmap.ko"
@@ -186,6 +193,7 @@ new_world() {
   KEYROOT=$W/keyroot; mkdir -p "$KEYROOT"; populate_key "$KEYROOT"
   export XAVIER_MIGRATE_TESTMODE=1 XAVIER_TARGET_DEV=$DEV XAVIER_TEST_KEY_ROOT=$KEYROOT XAVIER_STATE_DIR=$W/state XAVIER_MNT=$MNTPT
   export XAVIER_TEST_ROOT_SOURCE=/dev/fixture-key XAVIER_TEST_ROOT_PARTUUID=$KEY_PARTUUID XAVIER_TEST_CMDLINE="root=PARTUUID=$KEY_PARTUUID rw rootwait"
+  export XAVIER_TEST_TARGET_PARTUUID=$APP_PARTUUID XAVIER_TEST_KEY_PARTUUID=$KEY_PARTUUID
   export XAVIER_TEST_IMAGE_SHA=$IMG_SHA XAVIER_TEST_INITRD_SHA=$INITRD_SHA XAVIER_TEST_HOSTKEY_FP; XAVIER_TEST_HOSTKEY_FP=$(ssh-keygen -lf "$KEYROOT/etc/ssh/ssh_host_ed25519_key.pub" | awk '{print $2}')
   export BACKUP_DEST_DIR=$W/remote
   FS_UUID=$(blkid -s UUID -o value "$DEV")
@@ -244,7 +252,7 @@ check "remote record copy and manifest exist" bash -c "[ -s '$W/remote/worldA/wo
 check "fs untouched by the backup (hash identical)" test "$(fs_hash)" = "$H0"
 check "backup verify (remote sha256 + size + COMPARE)" bak verify --record "$REC"
 check "the models are excluded from the archive" bash -c "! zstd -dc '$W/remote/worldA/worldA.tar.zst' | tar -tf - | grep -q 'mnt/llm-models/model.gguf'"
-check "the old home IS in the archive" bash -c "zstd -dc '$W/remote/worldA/worldA.tar.zst' | tar -tf - | grep -q 'home/user/llama.cpp-cuda122/big.bin'"
+check "the old home IS in the archive" bash -c "zstd -dc '$W/remote/worldA/worldA.tar.zst' | tar -tf - | grep -q 'home/$FU/llama.cpp-cuda122/big.bin'"
 mkdir -p "$W/xcheck"; zstd -dc "$W/remote/worldA/worldA.tar.zst" | tar -x --numeric-owner --xattrs '--xattrs-include=*' --acls -C "$W/xcheck" ./usr/share/test/f1.txt ./usr/share/test/f2.txt ./opt/acl-dir ./usr/bin/ping-like ./usr/bin/suid 2>/dev/null
 check "archive keeps user xattr" test "$(getfattr -n user.xavier --only-values "$W/xcheck/usr/share/test/f1.txt" 2>/dev/null)" = test-value
 check "archive keeps the POSIX ACL" bash -c "getfacl -pn '$W/xcheck/usr/share/test/f2.txt' | grep -q 'user:1000:rwx'"
@@ -283,8 +291,8 @@ T0=$(date +%s); check "wipe-and-extract --yes --confirm UUID" mig wipe-and-extra
 ro_mount; M=$W/m
 check "phase marker says extracted" test "$(rec "$M/.xavier-migrate-state" STATE)" = extracted
 check "models kept byte-identical" cmp "$M/mnt/llm-models/model.gguf" "$W/ref/mnt/llm-models/model.gguf"
-check "Ubuntu home kept as /home/user/ubuntu-backup (content + owner)" bash -c "cmp '$M/home/user/ubuntu-backup/llama.cpp-cuda122/big.bin' '$W/ref/home/user/llama.cpp-cuda122/big.bin' && [ \"\$(stat -c %u '$M/home/user/ubuntu-backup/.bashrc')\" = 1000 ]"
-check "the Arch user home came from the key" grep -q 'ARCH=1' "$M/home/user/.bashrc"
+check "Ubuntu home kept as /home/$OLDH (content + owner)" bash -c "cmp '$M/home/$OLDH/llama.cpp-cuda122/big.bin' '$W/ref/home/$FU/llama.cpp-cuda122/big.bin' && [ \"\$(stat -c %u '$M/home/$OLDH/.bashrc')\" = 1000 ]"
+check "the Arch $FU home came from the key" grep -q 'ARCH=1' "$M/home/$FU/.bashrc"
 check "Ubuntu is gone (no apt/dpkg/lsb-release/debian_version, no Ubuntu ssh key)" bash -c "[ ! -e '$M/etc/apt' ] && [ ! -e '$M/var/lib/dpkg' ] && [ ! -e '$M/etc/lsb-release' ] && [ ! -e '$M/etc/debian_version' ] && [ ! -e '$M/var/lib/docker' ] && ! grep -q ubuntu-host-key '$M/etc/ssh/ssh_host_ed25519_key.pub'"
 check "the ENTIRE /boot survived (every file identical to before, only extlinux/ changed by stage-boot)" bash -c "diff -r -x extlinux '$W/ref/boot' '$M/boot' && [ -e '$M/boot/Image.sig' ] && [ -e '$M/boot/grub/grubenv' ]"
 check "stock Image/initrd byte-identical to the originals" bash -c "cmp '$M/boot/Image' '$W/ref/boot/Image' && cmp '$M/boot/initrd' '$W/ref/boot/initrd' && cmp -s '$M/boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1' '$W/ref/boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1'"
@@ -379,8 +387,8 @@ expect_msg "backup refuses when the remote has too little space" "remote free sp
 expect_msg "running root IS the target device" "IS the target device" env XAVIER_TEST_ROOT_SOURCE=$DEV bash "$MIG" preflight
 expect_msg "running root is not the key (PARTUUID of the NVMe)" "not booted from the rescue key" env XAVIER_TEST_ROOT_PARTUUID=$APP_PARTUUID bash "$MIG" preflight
 expect_msg "cmdline without the key's root=" "does not carry root=PARTUUID" env XAVIER_TEST_CMDLINE='root=/dev/nvme0n1p1 rw' bash "$MIG" preflight
-expect_msg "unknown target PARTUUID is refused" "PARTUUID is" env XAVIER_TEST_TARGET_PARTUUID=a0000000-0000-4000-8000-000000000016 bash "$MIG" preflight
-expect_msg "target too small for a 464 GiB APP" "not the 464 GiB APP" env XAVIER_TEST_MIN_TARGET_BYTES=$((8 * 1024 ** 3)) bash "$MIG" preflight
+expect_msg "unknown target PARTUUID is refused" "PARTUUID is" env XAVIER_TEST_TARGET_PARTUUID=$OTHER_PARTUUID bash "$MIG" preflight
+expect_msg "target too small for the NVMe APP" "not the NVMe APP" env XAVIER_TEST_MIN_TARGET_BYTES=$((8 * 1024 ** 3)) bash "$MIG" preflight
 # mounts
 mkdir -p "$W/other"; mount -o ro "$DEV" "$W/other"
 expect_msg "target mounted elsewhere is refused" "is mounted at" mig preflight
@@ -400,6 +408,7 @@ touch "$KEYROOT/var/lib/pacman/db.lck"; expect_msg "pacman lock refuses" "pacman
 check "preflight green again" mig preflight
 # stage-boot guards
 expect_msg "wipe without stage-boot is refused" "stage-boot has not been run" mig wipe-and-extract --yes --confirm "$FS_UUID"
+expect_msg "an unpinned stock Image without the stock kernel banner is refused by preflight" "is not the stock kernel" env XAVIER_TEST_IMAGE_SHA= XAVIER_TEST_INITRD_SHA= bash "$MIG" preflight
 expect_msg "an unexpected stock Image is refused by stage-boot" "boot files are not what the migration expects" env XAVIER_TEST_IMAGE_SHA=$(printf '0%.0s' {1..64}) bash "$MIG" stage-boot --yes
 # the target was written after the backup
 mount "$DEV" "$W/m"; echo later >"$W/m/written-after-backup"; umount "$W/m"
@@ -431,7 +440,7 @@ expect_msg "crash injected right after the marker" "test crash injected after st
 ro_mount; check "marker says wiping, Ubuntu still intact" bash -c "[ \"\$(awk -F= '\$1==\"STATE\"{print \$2}' '$W/m/.xavier-migrate-state')\" = wiping ] && [ -e '$W/m/etc/apt' ]"; ro_umount
 check "the crashed run left nothing mounted" bash -c "! findmnt -rn -S '$DEV'"
 expect_msg "crash injected right after the wipe" "test crash injected after step 'wiped'" env XAVIER_TEST_CRASH_AFTER=wiped bash "$MIG" wipe-and-extract --yes --confirm "$FS_UUID"
-ro_mount; check "after the wipe: Ubuntu is gone, boot payload + models + old home survive" bash -c "[ ! -e '$W/m/etc/apt' ] && [ -s '$W/m/boot/Image' ] && [ -s '$W/m/mnt/llm-models/model.gguf' ] && [ -d '$W/m/home/user/ubuntu-backup' ] && [ ! -e '$W/m/usr/bin/apt' ]"; ro_umount
+ro_mount; check "after the wipe: Ubuntu is gone, boot payload + models + old home survive" bash -c "[ ! -e '$W/m/etc/apt' ] && [ -s '$W/m/boot/Image' ] && [ -s '$W/m/mnt/llm-models/model.gguf' ] && [ -d '$W/m/home/$OLDH' ] && [ ! -e '$W/m/usr/bin/apt' ]"; ro_umount
 check "preflight in the interrupted state is phase-aware (passes, notes the phase)" mig preflight
 check "wipe-and-extract resumes and finishes" mig wipe-and-extract --yes --confirm "$FS_UUID"
 check "fixup after the resume" mig fixup --yes

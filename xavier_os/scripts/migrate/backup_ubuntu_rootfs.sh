@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# backup_ubuntu_rootfs.sh - stream a VERIFIED, restorable backup of the Ubuntu 20.04 rootfs on the Jetson's NVMe APP to build-host.
+# backup_ubuntu_rootfs.sh - stream a VERIFIED, restorable backup of the Ubuntu 20.04 rootfs on the Jetson's NVMe APP to a backup host.
 # Runs ON THE BOARD, as root, booted from the Arch rescue key (label arch-usb), so /dev/nvme0n1p1 is NOT mounted and cannot change.
 # Why: the Ubuntu exit (ADR 0011) replaces the contents of APP in place; nothing may be erased without a backup whose sha256 and
 #   content (tar --compare against the live files) were checked. migrate_nvme_to_arch.sh refuses to wipe without the record this
@@ -19,10 +19,10 @@
 #   1. sha256 of the compressed stream computed on the board while sending == sha256sum of the stored file on the remote side;
 #   2. the archive is read back from the remote side and `tar --compare`d against the mounted, read-only source (content, mode,
 #      owner, mtime, symlinks), and its member count equals the source's file count.
-# Transport: ssh with the OPERATOR'S FORWARDED AGENT (the board holds no key to build-host): from the Mac `ssh-add ~/.ssh/<ANSIBLE_KEY>`,
-#   `ssh -A xavier`, then `sudo --preserve-env=SSH_AUTH_SOCK bash backup_ubuntu_rootfs.sh backup`. Remote needs zstd, tar, sha256sum.
+# Transport: ssh with the OPERATOR'S FORWARDED AGENT (the board holds no key to the backup host): from the workstation `ssh-add <KEY-OF-THE-BACKUP-HOST>`,
+#   `ssh -A <BOARD_HOST>`, then `sudo --preserve-env=SSH_AUTH_SOCK bash backup_ubuntu_rootfs.sh backup --dest <USER>@<BACKUP_HOST>`. Remote needs zstd, tar, sha256sum.
 # Env: XAVIER_HOST is NOT used (this runs on the board). XAVIER_STATE_DIR (default /var/lib/xavier-migrate on the key).
-#   BACKUP_DEST_HOST (builder@192.0.2.50), BACKUP_DEST_DIR (xavier-build/backup), BACKUP_SSH_OPTS.
+#   BACKUP_DEST_HOST (or XOS_BUILDER_HOST; no default, --dest wins), BACKUP_DEST_DIR (default $XOS_BUILDER_DIR/backup, else xavier-build/backup), BACKUP_SSH_OPTS.
 # Idempotent: every run writes a NEW timestamped archive (never overwrites); `verify`/`status` are read-only.
 # Owner: UbuntuExit (track G).
 set -euo pipefail
@@ -32,8 +32,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=common.sh
 source "$here/common.sh"
 
-DEST_HOST=${BACKUP_DEST_HOST:-builder@192.0.2.50}
-DEST_DIR=${BACKUP_DEST_DIR:-xavier-build/backup}
+DEST_HOST=$(xos_cfg_any BACKUP_DEST_HOST XOS_BUILDER_HOST || true)
+DEST_DIR=${BACKUP_DEST_DIR:-$(xos_cfg XOS_BUILDER_DIR || echo xavier-build)/backup}
 NAME= LEVEL=3 COMPARE=1 INCLUDE_MODELS=0 RECORD=
 EXCLUDES=()
 read -r -a SSH_OPTS <<<"${BACKUP_SSH_OPTS:--o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 -o Compression=no}"
@@ -63,7 +63,13 @@ done
 mapfile -t EXCLUDES < <(printf '%s\n' "${EXCLUDES[@]}" | awk 'NF && !s[$0]++')
 
 # remote shell: ssh in production, a local bash in test mode (the "remote" is then a directory on the test host)
-rsh() { if [[ $TESTMODE == 1 ]]; then bash -c "$1"; else ssh "${SSH_OPTS[@]}" "$DEST_HOST" "$1"; fi; }
+rsh() {
+  if [[ $TESTMODE == 1 ]]; then bash -c "$1"
+  else
+    [[ -n $DEST_HOST ]] || die "no backup host: pass --dest USER@HOST, or set BACKUP_DEST_HOST (or XOS_BUILDER_HOST) in the environment of this run"
+    ssh "${SSH_OPTS[@]}" "$DEST_HOST" "$1"
+  fi
+}
 q() { printf '%q' "$1"; }
 
 trap cleanup_mounts EXIT
@@ -81,6 +87,7 @@ case $cmd in
     tools_need awk
     [[ -n $RECORD ]] || RECORD=$(latest_record)
     [[ -f $RECORD ]] || die "no backup record in $STATE_DIR"
+    [[ -n $DEST_HOST ]] || DEST_HOST=$(rec_get "$RECORD" DEST_HOST)
     f=$(rec_get "$RECORD" DEST_FILE); want=$(rec_get "$RECORD" ARCHIVE_SHA256); size=$(rec_get "$RECORD" ARCHIVE_BYTES)
     say "re-checking $f on the remote side (reads the whole archive there; a few minutes)"
     got=$(rsh "sha256sum $(q "$f") | cut -d' ' -f1") || die "cannot read $f on the remote side"

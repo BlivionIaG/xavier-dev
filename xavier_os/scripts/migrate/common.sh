@@ -10,38 +10,57 @@
 # TEST MODE (fixtures only): XAVIER_MIGRATE_TESTMODE=1 swaps the board facts for XAVIER_TEST_* variables and then ONLY accepts a loop
 #   device as target; without it a loop device is refused and the target must be exactly /dev/nvme0n1p1. So a fixture run can never
 #   touch a real disk and a real run can never be redirected to a fixture.
+#
+# shellcheck disable=SC2034  # the board constants and EXPECT_* pins are consumed by the scripts that source this file
 
 : "${PROG:=common.sh}"
 TESTMODE=${XAVIER_MIGRATE_TESTMODE:-0}
 STATE_DIR=${XAVIER_STATE_DIR:-/var/lib/xavier-migrate}
 MNT=${XAVIER_MNT:-/mnt/xavier-nvme-app}
 
-# ---- board facts (snapshots post-e1-20261111 / pre-e2-20261112; ADR 0006, 0007) ---------------------------------------------
-BOARD_TARGET_DEV=/dev/nvme0n1p1
-BOARD_TARGET_PARTUUID=a0000000-0000-4000-8000-000000000012     # NVMe APP, 464.5 GiB ext4
-BOARD_KEY_PARTUUID=a0000000-0000-4000-8000-000000000011        # Kingston DataTraveler key, ext4 ARCH-ROOT
-BOARD_IMAGE_SHA=29ba74872dfdf48df9443c2dc8aba3c22313b5381292f198fc2e79502e6711f8     # /boot/Image (stock 5.10.216-tegra)
-BOARD_INITRD_SHA=b9001f2e659d0668adcd7c755604b314f4e83e97a28c562b53f008ecd403bd13    # /boot/initrd
-BOARD_HOSTKEY_FP=<SSH_HOSTKEY_FP_2>                  # Arch ed25519 host key (the Ubuntu key differs)
-BOARD_MIN_TARGET_BYTES=$((400 * 1024 ** 3))
-STOCK_KVER=5.10.216-tegra
+# ---- the user's own values (never defaults of anybody's board) ----------------------------------------------------------------
+# One reader for the same keys as the xavier-os CLI: environment first, then ~/.config/xavier-os/config (xavier_os/ship/lib/xos-env.sh). These
+# scripts run ON THE BOARD (copied there, as root), where the library may be absent: then only the environment is read. Every EXPECT_* value
+# below is OPTIONAL and only ever makes a guard stricter: unset, the guard falls back to detection plus the generic checks (and `plan` says so).
+_common_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ -r $_common_dir/../ship/lib/xos-env.sh ]]; then
+  # shellcheck source=../ship/lib/xos-env.sh
+  source "$_common_dir/../ship/lib/xos-env.sh"
+else
+  xos_cfg() { local v=${!1:-}; [[ -n $v ]] || return 1; printf '%s' "$v"; }
+  xos_cfg_any() { local k; for k in "$@"; do xos_cfg "$k" && return 0; done; return 1; }
+  xos_need_cfg() { local w=$1; shift; xos_cfg_any "$@" && return 0; printf '%s: set %s in the environment (%s)\n' "${0##*/}" "$1" "$w" >&2; return 2; }
+  XOS_CONFIG_FILE=~/.config/xavier-os/config
+fi
+
+# ---- board facts that hold for every AGX Xavier devkit with its NVMe in the M.2 slot (ADR 0006, 0007) ------------------------------
+BOARD_TARGET_DEV=/dev/nvme0n1p1                 # the APP partition on that NVMe
+BOARD_MIN_TARGET_GIB_DEFAULT=64                 # smaller than this cannot be the NVMe APP (the eMMC is 32 GB); XOS_MIN_TARGET_GIB raises/lowers it
+STOCK_KVER=5.10.216-tegra                       # kernel release of the L4T R35.6.5 stock Image the Arch modules are built for
 # ext4 features NVIDIA's UEFI Ext4Dxe and Linux 5.10 both accept (ADR 0007, report 08 1.2); orphan_file is compat (UEFI ignores it) = warning only
 ALLOWED_FEATURES="has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum mmp quota project orphan_file"
 FORBIDDEN_FEATURES="metadata_csum_seed inline_data ea_inode encrypt meta_bg casefold"
 
 if [[ $TESTMODE == 1 ]]; then
   TARGET_DEV=${XAVIER_TARGET_DEV:?test mode needs XAVIER_TARGET_DEV=/dev/loopNpM}
-  TARGET_PARTUUID=${XAVIER_TEST_TARGET_PARTUUID:-$BOARD_TARGET_PARTUUID}
-  KEY_PARTUUID=${XAVIER_TEST_KEY_PARTUUID:-$BOARD_KEY_PARTUUID}
-  IMAGE_SHA=${XAVIER_TEST_IMAGE_SHA:-$BOARD_IMAGE_SHA}
-  INITRD_SHA=${XAVIER_TEST_INITRD_SHA:-$BOARD_INITRD_SHA}
-  HOSTKEY_FP=${XAVIER_TEST_HOSTKEY_FP:-$BOARD_HOSTKEY_FP}
+  EXPECT_TARGET_PARTUUID=${XAVIER_TEST_TARGET_PARTUUID:-}
+  EXPECT_KEY_PARTUUID=${XAVIER_TEST_KEY_PARTUUID:-}
+  EXPECT_IMAGE_SHA=${XAVIER_TEST_IMAGE_SHA:-}
+  EXPECT_INITRD_SHA=${XAVIER_TEST_INITRD_SHA:-}
+  EXPECT_HOSTKEY_FP=${XAVIER_TEST_HOSTKEY_FP:-}
   MIN_TARGET_BYTES=${XAVIER_TEST_MIN_TARGET_BYTES:-$((256 * 1024 ** 2))}
   KEY_ROOT=${XAVIER_TEST_KEY_ROOT:?test mode needs XAVIER_TEST_KEY_ROOT=<dir mimicking the key rootfs>}
 else
   [[ -z ${XAVIER_TARGET_DEV:-} || ${XAVIER_TARGET_DEV} == "$BOARD_TARGET_DEV" ]] || { echo "$PROG: XAVIER_TARGET_DEV is only honoured in test mode" >&2; exit 1; }
-  TARGET_DEV=$BOARD_TARGET_DEV TARGET_PARTUUID=$BOARD_TARGET_PARTUUID KEY_PARTUUID=$BOARD_KEY_PARTUUID
-  IMAGE_SHA=$BOARD_IMAGE_SHA INITRD_SHA=$BOARD_INITRD_SHA HOSTKEY_FP=$BOARD_HOSTKEY_FP MIN_TARGET_BYTES=$BOARD_MIN_TARGET_BYTES
+  TARGET_DEV=$BOARD_TARGET_DEV
+  EXPECT_TARGET_PARTUUID=$(xos_cfg XOS_TARGET_PARTUUID | tr 'A-F' 'a-f' || true)
+  EXPECT_KEY_PARTUUID=$(xos_cfg XOS_KEY_PARTUUID | tr 'A-F' 'a-f' || true)
+  EXPECT_IMAGE_SHA=$(xos_cfg XOS_STOCK_IMAGE_SHA || true)
+  EXPECT_INITRD_SHA=$(xos_cfg XOS_STOCK_INITRD_SHA || true)
+  EXPECT_HOSTKEY_FP=$(xos_cfg XOS_HOSTKEY_FP || true)
+  _min_gib=$(xos_cfg XOS_MIN_TARGET_GIB || true)
+  [[ -z $_min_gib || $_min_gib =~ ^[0-9]+$ ]] || { echo "$PROG: XOS_MIN_TARGET_GIB must be a whole number of GiB, got '$_min_gib'" >&2; exit 1; }
+  MIN_TARGET_BYTES=$(((${_min_gib:-$BOARD_MIN_TARGET_GIB_DEFAULT}) * 1024 ** 3))
   KEY_ROOT=/
 fi
 
@@ -95,6 +114,27 @@ fs_fingerprint() {
       gsub(/^[ \t]+/, "", $2); printf "%s=%s;", $1, $2 }' | sha256sum | cut -d' ' -f1
 }
 
+# ---- values that are DETECTED unless the user pinned them (the probes above must exist) --------------------------------------------
+info() { _emit "INFO  $*"; }
+root_transport() { # USB / nvme / mmc ... of the disk that holds the running root (empty when unknown)
+  local src pk
+  src=$(readlink -f "$(findmnt -no SOURCE / 2>/dev/null)" 2>/dev/null) || return 0
+  pk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1)
+  lsblk -dno TRAN "/dev/${pk:-${src##*/}}" 2>/dev/null | head -n1
+}
+key_partuuid_from_extlinux() { # $1 extlinux.conf -> root=PARTUUID of its arch-usb label (the rescue key), empty when there is none
+  awk '/^[ \t]*LABEL[ \t]/{c=($2=="arch-usb")} c&&/^[ \t]*APPEND[ \t]/{for(i=1;i<=NF;i++) if($i ~ /^root=PARTUUID=/){v=$i; sub(/^root=PARTUUID=/,"",v); print tolower(v); exit}}' "$1" 2>/dev/null
+}
+TARGET_PARTUUID=${EXPECT_TARGET_PARTUUID:-$(part_uuid "$TARGET_DEV" 2>/dev/null || true)}
+if [[ -n $EXPECT_KEY_PARTUUID ]]; then
+  KEY_PARTUUID=$EXPECT_KEY_PARTUUID
+else
+  KEY_PARTUUID=$(root_partuuid 2>/dev/null || true)
+  if [[ -z $KEY_PARTUUID || $KEY_PARTUUID == "$TARGET_PARTUUID" ]]; then   # booted from the NVMe itself (verify, set-default): the key is what arch-usb names
+    KEY_PARTUUID=$(key_partuuid_from_extlinux "${KEY_ROOT%/}/boot/extlinux/extlinux.conf" || true)
+  fi
+fi
+
 # ---- guards -----------------------------------------------------------------------------------------------------------------
 tools_need() { local t miss=; for t in "$@"; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done; [[ -z $miss ]] || die "missing tools:$miss"; }
 guard_root_user() { [[ $EUID -eq 0 ]] || die "run as root (sudo)"; }
@@ -108,21 +148,35 @@ guard_target_device_kind() {
   [[ -b $TARGET_DEV ]] || die "$TARGET_DEV is not a block device (the key-booted kernel must have found the NVMe)"
 }
 guard_booted_from_key() {
-  local rs rp cl
+  local rs rp cl pin=
   rs=$(root_source); rp=$(root_partuuid); cl=$(cmdline)
-  [[ $rp == "$KEY_PARTUUID" ]] || die "not booted from the rescue key: the running root's PARTUUID is '${rp:-unknown}', expected $KEY_PARTUUID (boot label arch-usb, menu digit 1)"
-  [[ $cl == *"root=PARTUUID=$KEY_PARTUUID"* ]] || die "/proc/cmdline does not carry root=PARTUUID=$KEY_PARTUUID (booted a different label?)"
+  [[ -n $rp ]] || die "not booted from the rescue key: the running root has no PARTUUID"
+  [[ $rp != "$TARGET_PARTUUID" ]] || die "not booted from the rescue key: the running root's PARTUUID $rp is the target partition's (boot label arch-usb, menu digit 1)"
+  if [[ -n $EXPECT_KEY_PARTUUID ]]; then
+    [[ $rp == "$EXPECT_KEY_PARTUUID" ]] || die "not booted from the rescue key: the running root's PARTUUID is '$rp', the pinned XOS_KEY_PARTUUID is $EXPECT_KEY_PARTUUID (boot label arch-usb, menu digit 1)"
+    pin=", pinned"
+  elif [[ $TESTMODE != 1 ]]; then
+    # not pinned: the rescue key must at least be a USB disk (the key is detected as the running root; XOS_KEY_PARTUUID pins it explicitly)
+    local tran; tran=$(root_transport)
+    [[ $tran == usb ]] || die "not booted from the rescue key: the running root is on a '${tran:-unknown}' device, a USB key was expected (boot label arch-usb, menu digit 1; XOS_KEY_PARTUUID pins another device)"
+  fi
+  [[ $cl == *"root=PARTUUID=$rp"* ]] || die "/proc/cmdline does not carry root=PARTUUID=$rp (booted a different label?)"
   [[ $rs != "$TARGET_DEV" && $(readlink -f "$rs" 2>/dev/null || echo "$rs") != "$(readlink -f "$TARGET_DEV")" ]] || die "the running root ($rs) IS the target device"
   [[ $KEY_PARTUUID != "$TARGET_PARTUUID" ]] || die "internal error: key and target PARTUUID are equal"
-  pass "booted from the rescue key (root PARTUUID $rp, root device $rs, not the target)"
+  pass "booted from the rescue key (root PARTUUID $rp$pin, root device $rs, not the target)"
 }
 guard_target_identity() {
   local pu bytes feats f bad=
   pu=$(part_uuid "$TARGET_DEV")
-  [[ $pu == "$TARGET_PARTUUID" ]] || die "$TARGET_DEV PARTUUID is '${pu:-none}', expected $TARGET_PARTUUID"
+  [[ -n $pu ]] || die "$TARGET_DEV has no PARTUUID (not a GPT partition?)"
+  if [[ -n $EXPECT_TARGET_PARTUUID ]]; then
+    [[ $pu == "$EXPECT_TARGET_PARTUUID" ]] || die "$TARGET_DEV PARTUUID is '$pu', expected $EXPECT_TARGET_PARTUUID (XOS_TARGET_PARTUUID)"
+  else
+    info "target PARTUUID $pu was detected, not pinned: set XOS_TARGET_PARTUUID to pin it (the backup record and --confirm still bind every step to this filesystem)"
+  fi
   [[ $(blkid -s TYPE -o value "$TARGET_DEV") == ext4 ]] || die "$TARGET_DEV is not ext4"
   bytes=$(blockdev --getsize64 "$TARGET_DEV")
-  ((bytes >= MIN_TARGET_BYTES)) || die "$TARGET_DEV is only $bytes bytes (< $MIN_TARGET_BYTES): not the 464 GiB APP"
+  ((bytes >= MIN_TARGET_BYTES)) || die "$TARGET_DEV is only $bytes bytes (< $MIN_TARGET_BYTES): not the NVMe APP (XOS_MIN_TARGET_GIB sets the minimum)"
   feats=$(fs_features "$TARGET_DEV")
   [[ -n $feats ]] || die "dumpe2fs found no superblock on $TARGET_DEV"
   for f in $FORBIDDEN_FEATURES; do [[ " $feats " != *" $f "* ]] || bad+=" $f"; done
@@ -142,6 +196,25 @@ guard_target_unmounted() {
 guard_not_busy() { # nothing else (pacman, rsync of an earlier run) is using the target or the key's package db
   [[ ! -e $KEY_ROOT/var/lib/pacman/db.lck ]] || die "pacman database lock present: finish or remove the lock first"
   pass "no pacman lock"
+}
+# The stock Image/initrd the Arch modules are built for. Pinned (XOS_STOCK_IMAGE_SHA / XOS_STOCK_INITRD_SHA): exact sha256. Not pinned: the Image must
+# carry the kernel release string $STOCK_KVER (so the modules of the key match it) and the initrd must exist; the shas found are printed so they can be pinned.
+check_stock_payload() { # $1 = root of the (mounted) target; returns 1 on any FAIL
+  local r=${1%/} ok=0 si sd
+  si=$(sha256sum "$r/boot/Image" 2>/dev/null | cut -d' ' -f1 || true)
+  sd=$(sha256sum "$r/boot/initrd" 2>/dev/null | cut -d' ' -f1 || true)
+  if [[ -n $EXPECT_IMAGE_SHA ]]; then
+    [[ $si == "$EXPECT_IMAGE_SHA" ]] || { fail "/boot/Image sha256 ${si:-missing} != expected $EXPECT_IMAGE_SHA (an unknown stock kernel: the Arch modules would not match)"; ok=1; }
+  else
+    { [[ -n $si ]] && grep -aq "Linux version $STOCK_KVER" "$r/boot/Image"; } || { fail "/boot/Image is missing or is not the stock kernel $STOCK_KVER (no 'Linux version $STOCK_KVER' inside): the Arch modules would not match (XOS_STOCK_IMAGE_SHA pins an exact file)"; ok=1; }
+  fi
+  if [[ -n $EXPECT_INITRD_SHA ]]; then
+    [[ $sd == "$EXPECT_INITRD_SHA" ]] || { fail "/boot/initrd sha256 ${sd:-missing} != expected $EXPECT_INITRD_SHA"; ok=1; }
+  else
+    [[ -s $r/boot/initrd ]] || { fail "/boot/initrd is missing or empty (the stock initrd carries xusb.bin: without it the USB key does not enumerate)"; ok=1; }
+  fi
+  ((ok)) || pass "/boot/Image and /boot/initrd are the stock $STOCK_KVER files (sha256 ${si:0:16}.., ${sd:0:16}..; $([[ -n $EXPECT_IMAGE_SHA && -n $EXPECT_INITRD_SHA ]] && echo pinned || echo 'not pinned: XOS_STOCK_IMAGE_SHA / XOS_STOCK_INITRD_SHA'))"
+  return $ok
 }
 
 # ---- mount helpers ----------------------------------------------------------------------------------------------------------
@@ -178,6 +251,7 @@ cleanup_mounts() { # EXIT trap
 # Rewrites the trial layout out of the current file: DEFAULT <label>; in every arch-mainline-L<n> block root=PARTUUID=<key> becomes
 # <target> and "(USB key," becomes "(NVMe,". Every other byte (primary, arch-usb, markers, TIMEOUT, MENU TITLE) is copied as is.
 extlinux_render_trial() { # $1 in $2 default-label $3 key-partuuid $4 target-partuuid
+  [[ -n $3 && -n $4 ]] || { echo "extlinux_render_trial: key or target PARTUUID is empty (refusing to rewrite root=PARTUUID=)" >&2; return 1; }
   awk -v dflt="$2" -v key="$3" -v tgt="$4" '
     /^[ \t]*DEFAULT[ \t]/ { print "DEFAULT " dflt; next }
     /^[ \t]*LABEL[ \t]/ { lab = $2 }
