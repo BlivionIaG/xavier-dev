@@ -41,6 +41,20 @@ prof_match() {
 }
 is_ml() { [[ ${PROFILE:-} == mainline-* ]]; }
 is_stock() { [[ ${PROFILE:-} == primary || ${PROFILE:-} == rescue ]]; }
+# detect_profile: the boot entry this system runs, from the kernel release, the command line and (stock kernel) the stamp the key's rootfs carries; rc 1 = unknown
+detect_profile() {
+  local kv cmd
+  kv=$(rv /proc/sys/kernel/osrelease) || return 1
+  cmd=$(rv /proc/cmdline) || cmd=
+  case $kv in
+    5.10.*) [[ -s $R/etc/xavier-usb-release ]] && echo rescue || echo primary ;;   # the key rootfs carries the stamp prepare_usb.sh writes
+    # L3 (headless) and L4 (display + CUDA) both hold the GPU stack back with modprobe.blacklist; only L4 also blacklists tegra_drm (the loader
+    # orders it after nvgpu). video=HDMI-A-1:e is NOT the discriminator: the label drops it once the TV is on and reports a real EDID (report 25)
+    6.*-gpu | 7.*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l4 || echo mainline-l3 ;;
+    6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
+    *) return 1 ;;
+  esac
+}
 
 # ---- result recording (one record file per check; the runner turns it into PASS/FAIL/WARN/SKIP) ------------------------------
 _rec() { local k=$1; shift; local m="$*"; m=${m//$'\n'/ }; m=${m//$'\t'/ }; printf '%s\t%s\n' "$k" "$m" >>"$_REC"; }
@@ -123,27 +137,88 @@ pct_within() { awk -v v="$1" -v r="$2" -v t="$3" 'BEGIN{exit !(v+0 >= r*(1-t/100
 # word_in WORD "LIST OF WORDS"
 word_in() { [[ " $2 " == *" $1 "* ]]; }
 
-# ---- baselines (flat JSON: one "dotted.key": value per line; see baselines/README in the main README) -----------------------------
-# bl KEY: value of KEY; the override file (XAVIER_VALIDATE_BASELINE_OVERRIDE) wins, then baselines/<profile>.json, then common.json.
-bl() {
-  local f v
-  for f in "${XAVIER_VALIDATE_BASELINE_OVERRIDE:-/nonexistent}" "$BASELINE_DIR/${PROFILE:-none}.json" "$BASELINE_DIR/common.json"; do
-    [[ -r $f ]] || continue
-    if v=$(awk -v k="$1" '
+# ---- baselines ---------------------------------------------------------------------------------------------------------------------
+# Two kinds of source, looked up in this order (first file that has the key wins):
+#   1. XAVIER_VALIDATE_BASELINE_OVERRIDE   one flat JSON file (tests, one-off overrides)
+#   2. <board dir>/<profile>.env, <board dir>/common.env   the PER-BOARD baseline of one machine: identity (hostname, host key, machine-id, disk and
+#      partition ids, MAC, IP, NVMe model, USB key id, kernel hashes of the user's own build, benchmark numbers). One `dotted.key=value` per line.
+#      Written by capture_baseline.sh from the user's own board, kept OUTSIDE the repository; never committed. The board dir is
+#      $XAVIER_BOARD_BASELINES, else ~/.config/xavier-os/baselines, else /etc/xavier-validate/baselines (fixture mode reads only $XAVIER_BOARD_BASELINES).
+#   3. baselines/<profile>.json, baselines/common.json   the tracked, board-independent expectations (flat JSON, one "dotted.key": value per line)
+# A value may refer to another key as @{other.key} (the tracked files use this to say "root=PARTUUID=<this board's root partition>"); a reference that
+# cannot be resolved makes the key missing. A key that is missing makes a blr-based check SKIP with a pointer to capture_baseline.sh: an identity check
+# without its baseline is neither a PASS nor a FAIL.
+BOARD_BASELINE_DIR=${XAVIER_BOARD_BASELINES:-}
+if [[ -z $BOARD_BASELINE_DIR ]] && ((!FIXTURE)); then
+  for _d in "${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/xavier-os/baselines" /etc/xavier-validate/baselines; do
+    [[ -d $_d ]] && { BOARD_BASELINE_DIR=$_d; break; }
+  done
+fi
+unset _d
+# _bl_file FILE KEY: raw value of KEY in FILE (.env: key=value; otherwise flat JSON); rc 1 = absent
+_bl_file() {
+  case $1 in
+    *.env) awk -v k="$2" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); found = 1; exit } END { exit !found }' "$1" ;;
+    *) awk -v k="$2" '
       { line = $0; sub(/^[ \t]*"/, "", line); i = index(line, "\""); if (i == 0) next
         key = substr(line, 1, i - 1); if (key != k) next
         rest = substr(line, i + 1); sub(/^[ \t]*:[ \t]*/, "", rest); sub(/[ \t]*,?[ \t]*$/, "", rest)
         if (substr(rest, 1, 1) == "\"") { rest = substr(rest, 2); sub(/"$/, "", rest) }
         print rest; found = 1; exit }
-      END { exit !found }' "$f"); then
-      printf '%s' "$v"
-      return 0
-    fi
+      END { exit !found }' "$1" ;;
+  esac
+}
+# bl_have_board: is there any per-board baseline (override file, <profile>.env or common.env) for this run?
+bl_have_board() {
+  local f
+  for f in "${XAVIER_VALIDATE_BASELINE_OVERRIDE:-/nonexistent}" "${BOARD_BASELINE_DIR:-/nonexistent}/${PROFILE:-none}.env" "${BOARD_BASELINE_DIR:-/nonexistent}/common.env"; do
+    [[ -r $f ]] && return 0
   done
   return 1
 }
+# _bl_raw KEY: the unexpanded value from the first source that has KEY
+_bl_raw() {
+  local f
+  for f in "${XAVIER_VALIDATE_BASELINE_OVERRIDE:-/nonexistent}" \
+    "${BOARD_BASELINE_DIR:-/nonexistent}/${PROFILE:-none}.env" "${BOARD_BASELINE_DIR:-/nonexistent}/common.env" \
+    "$BASELINE_DIR/${PROFILE:-none}.json" "$BASELINE_DIR/common.json"; do
+    [[ -r $f ]] || continue
+    _bl_file "$f" "$1" && return 0
+  done
+  return 1
+}
+# bl KEY [DEPTH]: value of KEY with @{ref} expanded; rc 1 when KEY or a reference is missing
+bl() {
+  local v ref out depth=${2:-0}
+  local re='@\{([a-z0-9_.]+)\}'
+  v=$(_bl_raw "$1") || return 1
+  while [[ $v =~ $re ]]; do
+    ref=${BASH_REMATCH[1]}
+    ((depth < 4)) || return 1
+    out=$(bl "$ref" $((depth + 1))) || return 1
+    v=${v//"@{$ref}"/$out}
+  done
+  printf '%s' "$v"
+}
+# bl_missing KEY [DEPTH]: the name of the key that makes KEY unresolvable (KEY itself, or the first reference that cannot be resolved; bounded like bl)
+bl_missing() {
+  local v ref rest depth=${2:-0}
+  local re='@\{([a-z0-9_.]+)\}'
+  v=$(_bl_raw "$1") || { printf '%s' "$1"; return 0; }
+  ((depth < 4)) || { printf '%s' "$1"; return 0; }
+  rest=$v
+  while [[ $rest =~ $re ]]; do
+    ref=${BASH_REMATCH[1]}
+    if ! bl "$ref" >/dev/null; then bl_missing "$ref" $((depth + 1)); return 0; fi
+    rest=${rest//"@{$ref}"/}
+  done
+  printf '%s' "$1"
+}
 # blr KEY: like bl but records na and returns 1 when the key is missing (a check without its baseline cannot judge)
-blr() { local v; if v=$(bl "$1"); then printf '%s' "$v"; else na "baseline key $1 missing for profile ${PROFILE:-?}"; return 1; fi; }
+blr() {
+  local v
+  if v=$(bl "$1"); then printf '%s' "$v"; else na "no baseline for $(bl_missing "$1") (profile ${PROFILE:-?}): run capture_baseline.sh from the workstation (xavier-os validate --capture-baseline), see validate/README.md"; return 1; fi
+}
 
 # ---- allowlists: <profiles>TAB<max>TAB<ERE>TAB<reason>; lines starting with # are comments -----------------------------------------
 # allow_filter RULEFILE: stdin = log lines, stdout = the lines NOT covered by a rule of this profile (or exceeding the rule's max count)
@@ -193,9 +268,10 @@ root_info() {
 # partuuid_of_dev NAME (e.g. nvme0n1p1): PARTUUID whose /dev/disk/by-partuuid link points at it
 partuuid_of_dev() {
   local l t
+  [[ -n ${1:-} ]] || return 1
   for l in "$R"/dev/disk/by-partuuid/*; do
     [[ -e $l || -L $l ]] || continue
-    t=$(readlink -m -- "$l"); [[ ${t##*/} == "$1" ]] && { printf '%s' "${l##*/}"; return 0; }
+    t=$(readlink -- "$l"); [[ ${t##*/} == "$1" ]] && { printf '%s' "${l##*/}"; return 0; }   # the link text ends in the device name (BSD readlink has no -m)
   done
   return 1
 }

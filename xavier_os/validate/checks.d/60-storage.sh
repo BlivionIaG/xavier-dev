@@ -2,9 +2,9 @@
 # 60-storage.sh - STOR group: NVMe link and health, filesystem state, free space, models, trim, root mount, USB key, block-layer errors.
 
 chk_STOR_01() {
-  local m sp w d=/sys/bus/pci/devices/0000:01:00.0
+  local m sp w want d=/sys/bus/pci/devices/0000:01:00.0
   m=$(rv /sys/class/nvme/nvme0/model) || { bad "no /sys/class/nvme/nvme0 (NVMe not enumerated)"; return 0; }
-  [[ $m == *"$(bl nvme.model_contains)"* ]] && ok "NVMe model '$m'" || bad "NVMe model '$m' does not contain $(bl nvme.model_contains)"
+  if want=$(blr nvme.model_contains); then [[ $m == *"$want"* ]] && ok "NVMe model '$m'" || bad "NVMe model '$m' does not contain $want"; else ok "NVMe enumerated"; fi
   sp=$(rv $d/current_link_speed) || sp=
   w=$(rv $d/current_link_width) || w=
   [[ $sp == "$(bl nvme.link_speed)" ]] && ok "PCIe link speed $sp" || bad "PCIe link speed '$sp' != $(bl nvme.link_speed) (Gen3 expected)"
@@ -23,7 +23,7 @@ chk_STOR_02() {
   if [[ -n $sp && -n $st ]] && ge "$sp" "$st"; then ok "available_spare ${sp}% >= threshold ${st}%"; else bad "available_spare '$sp' vs threshold '$st'"; fi
   [[ -n $pu ]] && lt "$pu" "$(bl nvme.pct_used_warn)" && ok "percentage_used ${pu}%" || bad "percentage_used '$pu' >= $(bl nvme.pct_used_warn)"
   [[ -n $t ]] && lt "$t" "$(bl thermal.idle_max_c)" && ok "NVMe temperature ${t} C" || bad "NVMe temperature '$t' >= $(bl thermal.idle_max_c) C"
-  [[ -z $seen ]] || info "unsafe_shutdowns $seen (recorded baseline $(bl nvme.unsafe_shutdowns_seen): the board was hard powered off before)"
+  [[ -z $seen ]] || info "unsafe_shutdowns $seen$(s=$(bl nvme.unsafe_shutdowns_seen) && echo " (recorded baseline $s: the board was hard powered off before)")"
 }
 
 chk_STOR_03() {

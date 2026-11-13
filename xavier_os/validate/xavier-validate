@@ -91,20 +91,7 @@ source "$XV_DIR/lib.sh"
 # shellcheck source=functional/lib-func.sh
 ((TIER == 2)) && source "$XV_DIR/functional/lib-func.sh"
 
-# ---- profile ----------------------------------------------------------------------------------------------------------------
-detect_profile() {
-  local kv cmd
-  kv=$(rv /proc/sys/kernel/osrelease) || return 1
-  cmd=$(rv /proc/cmdline) || cmd=
-  case $kv in
-    5.10.*) [[ $cmd == *root=PARTUUID=a0000000-0000-4000-8000-000000000011* ]] && echo rescue || echo primary ;;
-    # L3 (headless) and L4 (display + CUDA) both hold the GPU stack back with modprobe.blacklist; only L4 also blacklists tegra_drm (the loader
-    # orders it after nvgpu). video=HDMI-A-1:e is NOT the discriminator: the label drops it once the TV is on and reports a real EDID (report 25)
-    6.*-gpu | 7.*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l4 || echo mainline-l3 ;;
-    6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
-    *) return 1 ;;
-  esac
-}
+# ---- profile (detect_profile is in lib.sh) --------------------------------------------------------------------------------
 if ((LIST)) && [[ $PROFILE_ARG == auto ]]; then PROFILE_ARG=all; fi
 if [[ $PROFILE_ARG == auto ]]; then
   PROFILE=$(detect_profile) || die "cannot derive the profile from the kernel release ($(rv /proc/sys/kernel/osrelease)); pass --profile"
@@ -236,6 +223,7 @@ n_pass=0 n_fail=0 n_warn=0 n_skip=0 n_err=0 n_would=0
 declare -a J_RES
 ((QUIET)) || echo "== xavier-validate $XV_VERSION tier=$TIER profile=$PROFILE ($PROFILE_SRC) host=$host kernel=$kernel root=${R:-/} $date_utc"
 if ((!FIXTURE && EUID != 0)); then echo "note: not root: checks that need root are SKIPped (use sudo)"; fi
+if ! bl_have_board; then echo "note: no per-board baseline (looked in ${BOARD_BASELINE_DIR:-no baseline directory}): the identity checks SKIP; run capture_baseline.sh from the workstation (xavier-os validate --capture-baseline), see validate/README.md"; fi
 
 # tier 2 records CmaFree (MiB) before/after every test: the CMA pool is what display buffers come from, and a leak must be attributable to one test.
 # CmaFree counts clean page cache in the pool as used (14 GB of file I/O: 402 -> 12 MiB, `drop_caches` gives it back, report 31), so every reading follows `sync; drop_caches 1`.

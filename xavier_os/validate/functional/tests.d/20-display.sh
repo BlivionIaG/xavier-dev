@@ -15,7 +15,7 @@ dsp_apply() { _hy eval "hl.monitor({output=\"$2\", mode=\"$1\", position=\"auto\
 dsp_restore() { _hy reload; }
 # "WxH@R dpms=0|1" of output $2
 dsp_state() { _hy monitors -j | jq -r --arg o "$2" '.[] | select(.name == $o) | "\(.width)x\(.height)@\(.refreshRate) dpms=\(if .dpmsStatus then 1 else 0 end)"'; }
-# every advertised mode of output $2, one "WxH@R.RRHz" per line
+# every advertised mode of output $2, one "WxH@<refresh>Hz" per line
 dsp_modes() { _hy monitors -j | jq -r --arg o "$2" '.[] | select(.name == $o) | .availableModes[]'; }
 # screenshot statistics ("geometry=.. colors=.. mean=.. sd=.."); the PNG stays in $XV_WORK/shot-LABEL.png for the caller to keep on failure
 dsp_shot() {
@@ -40,7 +40,7 @@ dsp_edid() {
 
 cln_DSP() { dsp_wake x >/dev/null 2>&1; dsp_restore x >/dev/null 2>&1; }
 
-# the mode "WxH@R" as asked vs the monitor state line "WxH@R.RRRRR dpms=D": same size, refresh within 0.5 Hz
+# the mode "WxH@R" as asked vs the monitor state line "WxH@<refresh> dpms=D": same size, refresh within 0.5 Hz
 _dsp_mode_is() { # WANT STATE
   local want=$1 st=$2 wh r wr
   wh=${st%%@*}; r=${st#*@}; r=${r%% *}; wr=${want#*@}

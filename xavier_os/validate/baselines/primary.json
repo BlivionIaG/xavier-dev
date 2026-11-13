@@ -4,7 +4,7 @@
   "kernel.cmdline_expect": "root=/dev/nvme0n1p1 rw rootwait rootfstype=ext4 console=ttyTCU0,115200n8 net.ifnames=0",
   "kernel.cmdline_forbid": "efi=noruntime modprobe.blacklist=tegra_drm,host1x",
   "dt.model": "Jetson-AGX",
-  "boot.root_partuuid": "a0000000-0000-4000-8000-000000000012",
+  "boot.root_partuuid": "@{boot.app_partuuid}",
   "boot.root_dev": "nvme0n1p1",
   "net.addr_assign_type": "0 3",
   "power.nvpmodel_mode": "MODE_15W_DESKTOP",

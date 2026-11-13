@@ -86,7 +86,7 @@ detect_profile() {
   kv=$(rv /proc/sys/kernel/osrelease) || return 1
   cmd=$(rv /proc/cmdline) || cmd=
   case $kv in
-    5.10.*) [[ $cmd == *root=PARTUUID=a0000000-0000-4000-8000-000000000011* ]] && echo rescue || echo primary ;;
+    5.10.*) [[ -s $R/etc/xavier-usb-release ]] && echo rescue || echo primary ;;
     6.*-gpu | 7.*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l4 || echo mainline-l3 ;;
     6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
     *) return 1 ;;
@@ -449,6 +449,20 @@ chk_CUDX_19() {
   ((NO_STRESS)) && { na "--no-stress"; return 0; }
   run_simple t_memstress 300 --gib "$MEM_GIB" --ram-stop-pct "$MEM_STOP_PCT"
 }
+# bench_ref KEY: a reference number from the PER-BOARD baseline (<dir>/<profile>.env, then <dir>/common.env; same files and format as xavier-validate lib.sh).
+#   <dir> = $XAVIER_BOARD_BASELINES, else ~/.config/xavier-os/baselines, else /etc/xavier-validate/baselines (fixture mode reads only $XAVIER_BOARD_BASELINES).
+#   There is no built-in reference: a board has to measure its own (capture_baseline.sh --bench-pp512 N --bench-tg128 N, or BENCH_PP_<profile>/BENCH_TG_<profile> in the environment).
+bench_ref() {
+  local d=${XAVIER_BOARD_BASELINES:-} c f v
+  if [[ -z $d && -z $R ]]; then
+    for c in "${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/xavier-os/baselines" /etc/xavier-validate/baselines; do [[ -d $c ]] && { d=$c; break; }; done
+  fi
+  for f in "$d/$PROFILE.env" "$d/common.env"; do
+    [[ -r $f ]] || continue
+    v=$(awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); found = 1; exit } END { exit !found }' "$f") && { printf '%s' "$v"; return 0; }
+  done
+  return 1
+}
 find_llama_bench() {
   local c
   for c in "$LB_ARG" "${LLAMA_BENCH:-}"; do [[ -n $c && -x $c ]] && { echo "$c"; return 0; }; done
@@ -462,7 +476,9 @@ chk_CUDX_20() {
   lb=$(find_llama_bench) || { na "llama-bench not found (use --llama-bench PATH or LLAMA_BENCH=)"; return 0; }
   [[ -r $BENCH_MODEL ]] || { bad "model $BENCH_MODEL not readable"; return 0; }
   var=BENCH_PP_$PKEY; rpp=${!var:-}; var=BENCH_TG_$PKEY; rtg=${!var:-}
-  [[ -n $rpp && -n $rtg ]] || { na "no llama-bench baseline for profile $PROFILE in thresholds.conf"; return 0; }
+  [[ -n $rpp ]] || rpp=$(bench_ref bench.pp512) || rpp=''
+  [[ -n $rtg ]] || rtg=$(bench_ref bench.tg128) || rtg=''
+  [[ -n $rpp && -n $rtg ]] || { na "no llama-bench reference for profile $PROFILE: record your own (capture_baseline.sh --bench-pp512 N --bench-tg128 N) or set BENCH_PP_$PKEY / BENCH_TG_$PKEY"; return 0; }
   thermal_gate || return 0
   d=$(dirname "$lb")
   local ts; ts=$(date +%s)

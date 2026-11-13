@@ -8,13 +8,13 @@ id	group	profiles	severity	kind	description	how	pass
 BOOT-01	BOOT	all	blocker	file	extlinux.conf is structurally valid	parse /boot/extlinux/extlinux.conf (on the rescue key: the APP mounted at $XAVIER_APP_ROOT)	one DEFAULT; 1..10 unique labels; DEFAULT names a label; every LINUX/INITRD/FDT file exists
 BOOT-02	BOOT	all	blocker	file	DEFAULT boot label is the baseline default	ext_default of extlinux.conf	DEFAULT == baseline boot.default (arch-mainline-L4 since ADR 0013; primary and arch-usb stay as serial-selected fallbacks)
 BOOT-03	BOOT	all	blocker	file	expected boot labels present and in menu order	label list of extlinux.conf	primary, arch-usb, arch-mainline-L1, arch-mainline-L2 present in that order; extra labels are noted
-BOOT-04	BOOT	all	blocker	file	stock Image and initrd are hash-stable	sha256sum /boot/Image /boot/initrd	equal to baseline boot.stock_image_sha256 / boot.stock_initrd_sha256 (29ba7487.. / b9001f2e..)
+BOOT-04	BOOT	all	blocker	file	stock Image and initrd are hash-stable	sha256sum /boot/Image /boot/initrd	equal to baseline boot.stock_image_sha256 / boot.stock_initrd_sha256
 BOOT-05	BOOT	all	blocker	file	mainline 6.18.63 Image and padded DTB are hash-stable	sha256sum of /boot/omarchy/mainline-6.18.63/{Image-6.18.63-xavier1,tegra194-p2972-0000.dtb}	equal to baseline boot.mainline_image_sha256 / boot.mainline_dtb_sha256 (1f1a257d.. / cb9ffc1d..)
 BOOT-06	BOOT	all	blocker	file	boot labels have the right features	per-label LINUX/INITRD/FDT/APPEND of extlinux.conf	stock labels: INITRD (xusb.bin), no FDT; mainline: FDT, no INITRD, efi=noruntime, ttyTCU0, net.ifnames=0; L1 blacklists tegra_drm,host1x; L2 does not and has cma=256M
 BOOT-07	BOOT	all	blocker	file	label roots point at the right partition	root= of each APPEND	arch-usb -> key PARTUUID 9d816ae7..; primary -> /dev/nvme0n1p1 or APP PARTUUID 0622fda8..; mainline labels -> APP PARTUUID
 BOOT-08	BOOT	all	blocker	file	running root is the expected device	/proc/self/mountinfo + /dev/disk/by-partuuid	NVMe APP (nvme0n1p1, PARTUUID 0622fda8..) on primary and mainline; the key (PARTUUID 9d816ae7..) on rescue
 BOOT-09	BOOT	all	blocker	cmd	ext4 of the APP has no UEFI-hostile feature	dumpe2fs -h /dev/nvme0n1p1	none of metadata_csum_seed inline_data ea_inode encrypt meta_bg casefold (ADR 0007); orphan_file is noted only
-BOOT-10	BOOT	nvme	blocker	file	fstab mounts / by the APP filesystem UUID	/etc/fstab	root entry UUID == baseline boot.fs_uuid (d04122f3..), ext4, no mmcblk or Ubuntu entry
+BOOT-10	BOOT	nvme	blocker	file	fstab mounts / by the APP filesystem UUID	/etc/fstab	root entry UUID == baseline boot.fs_uuid, ext4, no mmcblk or Ubuntu entry
 BOOT-11	BOOT	all	blocker	file	no stale labels or device references	extlinux.conf, /etc/fstab, /dev/disk/by-*	no root=LABEL=, /dev/mmcblk or ubuntu in extlinux; labels known; every fstab UUID=/LABEL=/PARTUUID= resolves
 BOOT-12	BOOT	all	warn	file	rescue key is plugged in	/dev/disk/by-partuuid/9d816ae7..	the key's PARTUUID node exists
 BOOT-13	BOOT	all	blocker	file	migration stamp present and no Ubuntu remnants	/etc/xavier-nvme-release (rescue: /etc/xavier-usb-release), etc/apt var/lib/dpkg usr/bin/apt ...	stamp FS_UUID matches; none of the Ubuntu paths exist
@@ -40,10 +40,10 @@ KERN-10	KERN	all	blocker	file	namespaces available (browser sandbox, podman, sys
 KERN-11	KERN	ml	warn	file	kernel lockdown state is recorded	/sys/kernel/security/lockdown	integrity or confidentiality active; "none" is stage 0 of report 12 6.3 and a WARN
 KERN-12	KERN	all	warn	cmd	boot time is sane	systemd-analyze	boot finished and kernel+userspace <= baseline boot.startup_max_s (90 s; measured 20-40 s)
 KERN-13	KERN	all	blocker	cmd	it is the AGX Xavier devkit on aarch64	/proc/device-tree/model, /proc/device-tree/compatible, uname -m	model == baseline dt.model, compatible has nvidia,tegra194, aarch64
-IDENT-01	IDENT	all	blocker	file	hostname	/etc/hostname, /proc/sys/kernel/hostname	== xavier-board
+IDENT-01	IDENT	all	blocker	file	hostname	/etc/hostname, /proc/sys/kernel/hostname	== baseline identity.hostname
 IDENT-02	IDENT	all	blocker	file	it is an Arch Linux ARM system	/etc/os-release, /etc/debian_version	ID is archarm or arch, or ID_LIKE contains arch (Omarchy rewrites it to ID=omarchy ID_LIKE=arch); no /etc/debian_version
-IDENT-03	IDENT	all	blocker	file	login user and sudo	/etc/passwd, /home/user/.ssh/authorized_keys, /etc/sudoers.d	user uid 1000, authorized_keys non-empty, a sudoers.d file names user
-IDENT-04	IDENT	all	blocker	cmd	ssh host key is the original one	ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub	fingerprint <SSH_HOSTKEY_FP_2>
+IDENT-03	IDENT	all	blocker	file	login user and sudo	/etc/passwd, /home/<identity.user>/.ssh/authorized_keys, /etc/sudoers.d	<identity.user> uid 1000, authorized_keys non-empty, a sudoers.d file names <identity.user>
+IDENT-04	IDENT	all	blocker	cmd	ssh host key is the original one	ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub	fingerprint == baseline identity.hostkey_fp
 IDENT-05	IDENT	all	blocker	file	machine-id is initialised and stable	/etc/machine-id	32 hex characters, == baseline identity.machine_id (a change is a WARN)
 IDENT-06	IDENT	all	blocker	cmd	sshd is running and listening	systemctl is-active sshd.service, ss -H -ltn	active and a listener on port 22
 IDENT-07	IDENT	all	warn	cmd	time is synchronised	timedatectl show, date +%s	NTPSynchronized=yes and the clock is after 2026-01-01
@@ -51,8 +51,8 @@ IDENT-08	IDENT	all	warn	cmd	locale and timezone	/etc/locale.conf, locale -a, /et
 IDENT-09	IDENT	all	blocker	file	no default accounts or passwords	/etc/passwd, /etc/shadow	no alarm user; root password locked or empty field with no hash
 NET-01	NET	all	blocker	file	eth0 is up with carrier	/sys/class/net/eth0/{operstate,carrier}	operstate up, carrier 1
 NET-02	NET	all	blocker	file	eth0 negotiated 1 Gbps full duplex	/sys/class/net/eth0/{speed,duplex}	speed 1000, duplex full
-NET-03	NET	all	blocker	file	eth0 has the board MAC	/sys/class/net/eth0/{address,addr_assign_type}	00:00:5e:00:53:01 and assign type in baseline net.addr_assign_type (mainline: 3 set by udev, not 1 random)
-NET-04	NET	all	blocker	cmd	eth0 has the reserved IPv4 address	ip -4 -o addr show dev eth0	192.0.2.11
+NET-03	NET	all	blocker	file	eth0 has the board MAC	/sys/class/net/eth0/{address,addr_assign_type}	baseline net.mac and assign type in baseline net.addr_assign_type (mainline: 3 set by udev, not 1 random)
+NET-04	NET	all	blocker	cmd	eth0 has the reserved IPv4 address	ip -4 -o addr show dev eth0	baseline net.ip
 NET-05	NET	all	blocker	cmd	default route via eth0 and the gateway answers	ip -4 route show default, ping -c1 gateway	default via a gateway on dev eth0; ping succeeds (skipped without ping)
 NET-06	NET	all	blocker	cmd	DNS resolves	/etc/resolv.conf, getent hosts archlinuxarm.org	a nameserver is configured; the name resolves (WARN when offline)
 NET-07	NET	all	warn	file	USB device-mode bridges do not take the default route	/sys/class/net/{l4tbr0,usb0,rndis0}, ip route	l4tbr0/usb0/rndis0 may exist (not packaged on Arch) but never carry the default route
@@ -124,21 +124,21 @@ SEC-04	SEC	all	warn	file	user namespaces policy recorded	/proc/sys/user/max_user
 SEC-05	SEC	all	warn	cmd	ssh authentication hardening	sshd -T	passwordauthentication no and permitrootlogin not yes; "yes" is the accepted known risk (user declined hardening 2026-11-11): WARN, never FAIL
 SEC-06	SEC	all	warn	cmd	a firewall is active and ssh is not locked out	ufw status, nft list ruleset	ufw active WITH an allow rule for 22/tcp (default deny incoming; an active ufw without it is flagged: Omarchy's firewall.sh allows no ssh) or a non-empty nftables ruleset; inactive and empty = WARN
 SEC-07	SEC	all	warn	file	world-writable device nodes	find /dev -perm -0002 against allowlists/world-writable-dev.allow	only the standard pseudo devices; accepted-risk entries (GPU nodes, report 12 6.1) are listed as WARN
-SEC-08	SEC	all	warn	cmd	group membership of user	id -nG user	video present (DRM/GPU access); docker absent (root equivalent)
+SEC-08	SEC	all	warn	cmd	group membership of <identity.user>	id -nG <identity.user>	video present (DRM/GPU access); docker absent (root equivalent)
 SEC-09	SEC	all	warn	file	CVE-watch hooks present	/usr/bin/arch-audit, xavier-security-update.timer, /etc/pacman.d/hooks/*cve*	at least one hook exists (report 12 6.5/6.6; not yet implemented: expect WARN)
 SEC-10	SEC	all	warn	file	other hardening sysctls	/proc/sys/{kernel/yama/ptrace_scope,kernel/sysrq,kernel/perf_event_paranoid,fs/protected_*}, /etc/sysctl.d/90-xavier-hardening.conf	ptrace_scope >= 1, sysrq != 1, perf_event_paranoid >= 2, protected_symlinks/hardlinks 1, the sysctl.d file exists
-SEC-11	SEC	all	warn	file	passwordless sudo is a recorded accepted risk	/etc/sudoers.d	NOPASSWD for user is reported as WARN (user grant 2026-08-05)
+SEC-11	SEC	all	warn	file	passwordless sudo is a recorded accepted risk	/etc/sudoers.d	NOPASSWD for <identity.user> is reported as WARN (user grant 2026-08-05)
 OMA-01	OMA	all	blocker	cmd	Omarchy is installed with the expected edition	omarchy-version, /etc/omarchy-edition, pacman -Q omarchy-desktop	omarchy-version prints a version, edition desktop, package installed (SKIP when Omarchy is not installed)
 OMA-02	OMA	all	blocker	cmd	Hyprland >= 0.57.0	pacman -Q hyprland	version >= 0.57.0 (software rendering detection for tegra, hyprwm/Hyprland#16343)
-OMA-03	OMA	all	blocker	cmd	Hyprland configuration loads without Lua errors (opt-in, --deep)	runuser -u user -- env HYPRLAND_INSTANCE_SIGNATURE=x Hyprland --verify-config	opt-in because Hyprland 0.57.2/aarch64 SIGSEGVs after the load and leaves coredump journal lines; "Regular config at" printed and no Lua/config error line (SKIP without --deep)
+OMA-03	OMA	all	blocker	cmd	Hyprland configuration loads without Lua errors (opt-in, --deep)	runuser -u <identity.user> -- env HYPRLAND_INSTANCE_SIGNATURE=x Hyprland --verify-config	opt-in because Hyprland 0.57.2/aarch64 SIGSEGVs after the load and leaves coredump journal lines; "Regular config at" printed and no Lua/config error line (SKIP without --deep)
 OMA-04	OMA	all	blocker	cmd	required packages and units	pacman -Q, systemctl is-enabled over baseline omarchy.packages / omarchy.units_enabled	every package installed, every unit enabled
 OMA-05	OMA	all	warn	file	remote-desktop path present	/usr/bin/omarchy-remote-vnc, /usr/lib/systemd/user/omarchy-remote-vnc.service, wayvnc	script executable, user unit present, wayvnc installed
-OMA-06	OMA	all	blocker	cmd	no failed user units	systemctl --user --failed (as user)	empty (SKIP when user has no running user manager)
-OMA-07	OMA	all	warn	file	Jetson software-rendering defaults applied	~user/.local/state/omarchy/toggles/{hypr/no-animations.lua,hypr/window-opaque.lua,screensaver-off}	the three toggle files exist (patch 0007)
+OMA-06	OMA	all	blocker	cmd	no failed user units	systemctl --user --failed (as <identity.user>)	empty (SKIP when <identity.user> has no running user manager)
+OMA-07	OMA	all	warn	file	Jetson software-rendering defaults applied	~<identity.user>/.local/state/omarchy/toggles/{hypr/no-animations.lua,hypr/window-opaque.lua,screensaver-off}	the three toggle files exist (patch 0007)
 OMA-08	OMA	all	warn	file	pacman repository order	/etc/pacman.conf	Arch Linux ARM repos first, xavier-os present, omarchy last (patch 0009)
-OMA-09	OMA	all	warn	file	managed 1080p monitor block	~user/.config/hypr/monitors.lua	a "-- BEGIN xavier-omarchy monitor" block with hl.monitor mode 1920x1080@60 (omarchy.monitor_mode); --monitor-mode preferred removes it on purpose (WARN)
+OMA-09	OMA	all	warn	file	managed 1080p monitor block	~<identity.user>/.config/hypr/monitors.lua	a "-- BEGIN xavier-omarchy monitor" block with hl.monitor mode 1920x1080@60 (omarchy.monitor_mode); --monitor-mode preferred removes it on purpose (WARN)
 OMA-10	OMA	all	blocker	file	Mesa uses kms_swrast, LIBGL_ALWAYS_SOFTWARE is not session-wide	/etc/xdg/uwsm/env.d/50-xavier-jetson, /etc/sddm.conf.d/20-xavier-greeter.conf, uwsm/profile env files	MESA_LOADER_DRIVER_OVERRIDE=kms_swrast under a *xavier* case and in GreeterEnvironment; LIBGL_ALWAYS_SOFTWARE not exported in /etc/xdg/uwsm, /etc/environment, /etc/profile.d, sddm.conf.d, ~/.config/uwsm
-OMA-11	OMA	all	blocker	cmd	SDDM runs only on the mainline kernel, with autologin	/etc/systemd/system/sddm.service.d/10-xavier-mainline.conf, /etc/sddm.conf.d/20-xavier-autologin.conf, systemctl is-active sddm	ConditionKernelVersion=*xavier*, User=user Session=omarchy; sddm inactive on primary/rescue (by design), active on mainline-l2/l3, not judged on L1
+OMA-11	OMA	all	blocker	cmd	SDDM runs only on the mainline kernel, with autologin	/etc/systemd/system/sddm.service.d/10-xavier-mainline.conf, /etc/sddm.conf.d/20-xavier-autologin.conf, systemctl is-active sddm	ConditionKernelVersion=*xavier*, User=<identity.user> Session=omarchy; sddm inactive on primary/rescue (by design), active on mainline-l2/l3, not judged on L1
 OMA-12	OMA	all	blocker	file	patch 0011: children of Hyprland get LIBGL_ALWAYS_SOFTWARE=1	/usr/share/omarchy/default/hypr/jetson-session.lua, /usr/share/omarchy/bin/omarchy-hw-platform	hl.on("hyprland.start") sets hl.env LIBGL_ALWAYS_SOFTWARE 1 on aarch64-jetson and omarchy-hw-platform prints aarch64-jetson
 OMA-13	OMA	all	blocker	cmd	quickshell comes from the omarchy repo	pacman -Qi quickshell	version >= omarchy.min_quickshell (0.3.2.r7) and Packager Omarchy (ALARM's 0.3.2-1 cannot satisfy omarchy-desktop)
 OMA-14	OMA	all	blocker	cmd	linux-modules-cleanup.service is masked	systemctl is-enabled linux-modules-cleanup.service, /etc/systemd/system-preset/00-xavier-omarchy.preset	masked (or not installed) and the preset says disable; the unit deletes the other kernel's /usr/lib/modules tree

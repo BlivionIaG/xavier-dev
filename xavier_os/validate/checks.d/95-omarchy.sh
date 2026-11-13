@@ -47,6 +47,7 @@ chk_OMA_03() {
   _oma_installed || return 0
   ((${XV_DEEP:-0})) || { na "opt-in (--deep): Hyprland --verify-config segfaults at teardown on 0.57.2 when the config uses hl.timer (null event loop, hyprwm/Hyprland#16591) and leaves coredump lines in the journal"; return 0; }
   need_root || return 0
+  blr identity.user >/dev/null || return 0
   XV_TIMEOUT=60 xrun o _runas_user env HYPRLAND_INSTANCE_SIGNATURE=xavier-validate Hyprland --verify-config
   rc=$?
   if ((rc == 127)); then na "Hyprland not installed"; return 0; fi
@@ -87,7 +88,8 @@ chk_OMA_06() {
   local o
   _oma_installed || return 0
   need_root || return 0
-  [[ -d $R/run/user/$(bl identity.uid) ]] || { na "no user manager running for $(bl identity.user) (not logged in)"; return 0; }
+  u=$(blr identity.user) || return 0
+  [[ -d $R/run/user/$(bl identity.uid) ]] || { na "no user manager running for $u (not logged in)"; return 0; }
   XV_ERR=0 xrun o _runas_user systemctl --user --failed --no-legend --plain
   (($? == 127)) && { na "runuser not available"; return 0; }
   [[ -z $o ]] && ok "no failed user units" || bad "failed user units: $(printf '%s' "$o" | awk '{print $1}' | tr '\n' ' ')"
@@ -96,7 +98,7 @@ chk_OMA_06() {
 chk_OMA_07() {
   local t home miss=
   _oma_installed || return 0
-  home=/home/$(bl identity.user)
+  home=/home/$(blr identity.user) || return 0
   for t in $(bl omarchy.toggles); do have_path "$home/.local/state/omarchy/toggles/$t" || miss+="$t "; done
   [[ -z $miss ]] && ok "Jetson software-rendering toggles set" || bad "toggles missing: $miss(patch 0007 sets them at install time)"
 }
@@ -123,7 +125,8 @@ chk_OMA_08() {
 chk_OMA_09() {
   local f want eff
   _oma_installed || return 0
-  f=/home/$(bl identity.user)/.config/hypr/monitors.lua
+  f=/home/$(blr identity.user) || return 0
+  f=$f/.config/hypr/monitors.lua
   have_path "$f" || { bad "$f missing"; return 0; }
   want=$(blr omarchy.monitor_mode) || return 0
   # the effective rule counts: Omarchy's Super+/ scaler persists 'hl.monitor({ output = "HDMI-A-1", mode = "preferred" ... })', and a rule naming the output beats a wildcard one
@@ -156,7 +159,7 @@ chk_OMA_10() {
   if have_path "$g" && grep -q '^GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1' "$R$g" && grep -q '^CompositorCommand=env -u LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE=kms_swrast ' "$R$g"; then ok "$g splits the greeter: LIBGL_ALWAYS_SOFTWARE for the Qt greeter, the Mesa override for its compositor only"
   else bad "$g missing or without the greeter split (GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1 + CompositorCommand=env -u LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE=kms_swrast ...): sddm-greeter-qt6 crashes after a logout (report 25 F4)"; fi
   # LIBGL_ALWAYS_SOFTWARE must NOT be a session-wide variable: Hyprland itself then finds no EGL device with a DRM node (patch 0011 adds it for its children only)
-  hits=$(grep -rlE '^[[:space:]]*(export[[:space:]]+)?LIBGL_ALWAYS_SOFTWARE=' "$R/etc/xdg/uwsm" "$R/etc/environment" "$R/etc/profile.d" "$R/etc/sddm.conf.d" "$R/home/$(bl identity.user)/.config/uwsm" 2>/dev/null | tr '\n' ' ')
+  hits=$(grep -rlE '^[[:space:]]*(export[[:space:]]+)?LIBGL_ALWAYS_SOFTWARE=' "$R/etc/xdg/uwsm" "$R/etc/environment" "$R/etc/profile.d" "$R/etc/sddm.conf.d" "$R/home/$(bl identity.user || echo _)/.config/uwsm" 2>/dev/null | tr '\n' ' ')
   [[ -z $hits ]] && ok "LIBGL_ALWAYS_SOFTWARE is not exported session-wide" || bad "LIBGL_ALWAYS_SOFTWARE exported in ${hits}(breaks Hyprland's own renderer, report 18 finding 5)"
 }
 
@@ -164,7 +167,7 @@ chk_OMA_10() {
 chk_OMA_11() {
   local d=/etc/systemd/system/sddm.service.d/10-xavier-mainline.conf a=/etc/sddm.conf.d/20-xavier-autologin.conf o rc u
   _oma_installed || return 0
-  u=$(bl identity.user)
+  u=$(blr identity.user) || return 0
   if have_path "$d" && grep -q '^ConditionKernelVersion=\*xavier\*' "$R$d"; then ok "sddm.service has ConditionKernelVersion=*xavier* ($d)"
   else bad "$d missing or without ConditionKernelVersion=*xavier* (SDDM would start on the stock kernel, which has no tegra-drm)"; fi
   if have_path "$a" && grep -q "^User=$u" "$R$a" && grep -q '^Session=omarchy' "$R$a"; then ok "autologin $u into the omarchy session ($a)"

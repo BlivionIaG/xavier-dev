@@ -75,9 +75,12 @@ ft_STG_03() {
   [[ $cw == 0 && $me == 0 ]] && ok "critical_warning=0 media_errors=0" || bad "critical_warning=$cw media_errors=$me"
   lt "$pu" "$(bl nvme.pct_used_warn || echo 80)" && ok "wear $pu% used" || bad "wear $pu% used"
   lt "$((tk - 273))" 70 && ok "temperature $((tk - 273)) C" || bad "NVMe at $((tk - 273)) C"
-  seen=$(bl nvme.unsafe_shutdowns_seen) || seen=0
-  info "unsafe shutdowns: $us (recorded baseline $seen: each hard power cycle adds one)"
-  ((us <= seen + 10)) || warn "unsafe shutdown count $us is far above the recorded $seen: unclean power-offs since the baseline"
+  if seen=$(bl nvme.unsafe_shutdowns_seen); then
+    info "unsafe shutdowns: $us (recorded baseline $seen: each hard power cycle adds one)"
+    ((us <= seen + 10)) || warn "unsafe shutdown count $us is far above the recorded $seen: unclean power-offs since the baseline"
+  else
+    info "unsafe shutdowns: $us (no recorded baseline: run capture_baseline.sh to compare)"
+  fi
 }
 
 # STG-04: the root filesystem is clean and mounted read-write with no recorded errors

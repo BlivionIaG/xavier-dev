@@ -22,20 +22,22 @@ chk_NET_02() {
 }
 
 chk_NET_03() {
-  local n mac t allowed
+  local n mac t allowed wmac
   n=$(_nic)
   mac=$(rv "$n/address") || { bad "no eth0 address"; return 0; }
   t=$(rv "$n/addr_assign_type") || t=
   allowed=$(blr net.addr_assign_type) || return 0
-  [[ $mac == "$(bl net.mac)" ]] && ok "MAC $mac" || bad "MAC '$mac' != $(bl net.mac) (random MAC: the 10-eth0.link pin or the stmmac patch is not applied, report 15 section 3)"
   word_in "$t" "$allowed" && ok "addr_assign_type $t" || bad "addr_assign_type '$t' not in '$allowed' (1 = random)"
+  wmac=$(blr net.mac) || return 0
+  [[ $mac == "$wmac" ]] && ok "MAC $mac" || bad "MAC '$mac' != $wmac (random MAC: the 10-eth0.link pin or the stmmac patch is not applied, report 15 section 3)"
 }
 
 chk_NET_04() {
-  local o ip
+  local o ip want
   XV_ERR=0 xrun o ip -4 -o addr show dev eth0 || { na "ip not available"; return 0; }
   ip=$(printf '%s\n' "$o" | awk '{for(i=1;i<=NF;i++) if($i=="inet"){sub(/\/.*/,"",$(i+1)); print $(i+1); exit}}')
-  [[ $ip == "$(bl net.ip)" ]] && ok "IPv4 $ip" || bad "eth0 IPv4 '$ip' != $(bl net.ip) (DHCP reservation by MAC)"
+  want=$(blr net.ip) || return 0
+  [[ $ip == "$want" ]] && ok "IPv4 $ip" || bad "eth0 IPv4 '$ip' != $want (DHCP reservation by MAC)"
 }
 
 chk_NET_05() {

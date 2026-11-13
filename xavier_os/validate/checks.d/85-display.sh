@@ -29,13 +29,14 @@ chk_DISP_03() {
 }
 
 chk_DISP_04() {
-  local d m first any=0
+  local d m first fm any=0
   for d in $(_hdmi_dirs); do
     [[ $(rv "${d#"$R"}/status") == connected ]] || continue
     m=$(rv "${d#"$R"}/modes") || m=
     [[ $m =~ ^[0-9]+x[0-9]+ ]] || { bad "${d##*/}: no mode list"; continue; }
     any=1; first=${m%%$'\n'*}
-    [[ $first == "$(bl display.first_mode)" ]] && ok "${d##*/} first mode $first" || { ok "${d##*/} first mode $first"; info "first mode differs from the recorded $(bl display.first_mode) (another monitor?)"; }
+    fm=$(bl display.first_mode) || fm=$first
+    [[ $first == "$fm" ]] && ok "${d##*/} first mode $first" || { ok "${d##*/} first mode $first"; info "first mode differs from the recorded $fm (another monitor?)"; }
   done
   ((any)) || na "no connected HDMI connector to list modes for"
 }

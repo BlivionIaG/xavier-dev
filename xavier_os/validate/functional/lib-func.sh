@@ -40,9 +40,9 @@ xv_script() {
   return 1
 }
 
-# the desktop user: --user, else the baseline identity.user
+# the desktop user: --user, else the baseline identity.user, else the login user (never a built-in name)
 desk_user() {
-  if [[ -n ${XV_USER:-} ]]; then printf '%s' "$XV_USER"; else bl identity.user || printf 'user'; fi
+  if [[ -n ${XV_USER:-} ]]; then printf '%s' "$XV_USER"; else bl identity.user || printf '%s' "${SUDO_USER:-$(id -un)}"; fi
 }
 desk_uid() { id -u "$(desk_user)" 2>/dev/null || printf '1000'; }
 
