@@ -8,7 +8,7 @@
 # Usage:   On the x86_64 flash host, with the board in recovery (0955:7019):
 #            ./scripts/flash/initrd_shell.sh
 #          then, from the same host (USB net iface name varies, e.g. enp0s13f0u1):
-#            sshpass -p "$INITRD_PASSWORD" ssh root@fe80::1%<usb-if>       # password: root
+#            ssh root@fe80::1%<usb-if>    # root login of the flash initrd: see NVIDIA's README_initrd_flash.txt
 #          Reboot the board normally from that shell with: reboot
 # Env:     BSP_DIR (default ~/l4t65/Linux_for_Tegra), BOARD (default jetson-xavier),
 #          EXTERNAL (default nvme0n1p1)

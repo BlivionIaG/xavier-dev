@@ -3,7 +3,7 @@
 #
 # REQUIRES: board in recovery mode (USB-C connected, recovery button held during power-on)
 # Recovery mode procedure:
-#   1. Power off the Xavier: ssh user@192.0.2.10 'sudo poweroff'
+#   1. Power off the Xavier: ssh <BOARD_HOST> 'sudo poweroff'
 #   2. Press and HOLD the middle button (recovery) on the dev kit
 #   3. Press the power button
 #   4. Release the recovery button after 2 seconds
@@ -25,7 +25,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 L4T_DIR="$HOME/l4t-r3561/Linux_for_Tegra"
-XAVIER_HOST="user@192.0.2.10"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$SCRIPT_DIR/../../xavier_os/ship/lib/xos-env.sh"
+XAVIER_HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
+# the account on the board: the part before '@' when XAVIER_HOST is user@host, else XOS_USER
+case "$XAVIER_HOST" in
+    *@*) XAVIER_USER="${XAVIER_HOST%%@*}" ;;
+    *)   XAVIER_USER=$(xos_need_cfg "the login account on the board" XOS_USER) || exit 2 ;;
+esac
 
 echo "=========================================="
 echo "  Xavier Re-flash: r35.6.5 → r35.6.1"
@@ -65,7 +72,7 @@ echo
 # Step 3: Wait for board to come back up
 echo "=== Step 3: Wait for board to boot (up to 2 minutes) ==="
 for i in {1..24}; do
-    if ssh -o ConnectTimeout=3 -o BatchMode=yes $XAVIER_HOST 'echo up' 2>/dev/null | grep -q "up"; then
+    if ssh -o ConnectTimeout=3 -o BatchMode=yes "$XAVIER_HOST" 'echo up' 2>/dev/null | grep -q "up"; then
         echo "Board is up after ${i}*5 seconds"
         break
     fi
@@ -73,7 +80,7 @@ for i in {1..24}; do
     echo -n "."
 done
 echo
-if ! ssh -o ConnectTimeout=3 -o BatchMode=yes $XAVIER_HOST 'echo up' 2>/dev/null | grep -q "up"; then
+if ! ssh -o ConnectTimeout=3 -o BatchMode=yes "$XAVIER_HOST" 'echo up' 2>/dev/null | grep -q "up"; then
     echo "ERROR: Board did not come back up after 2 minutes"
     echo "Check console output and power cycle if needed"
     exit 1
@@ -82,7 +89,7 @@ echo
 
 # Step 4: Verify L4T version
 echo "=== Step 4: Verify r35.6.1 ==="
-ssh $XAVIER_HOST 'cat /etc/nv_tegra_release'
+ssh "$XAVIER_HOST" 'cat /etc/nv_tegra_release'
 echo
 
 # Step 5: Re-apply post-install
@@ -94,8 +101,8 @@ echo
 echo "TODO: Run these manually after first boot:"
 echo "  ssh $XAVIER_HOST"
 echo "  sudo $REPO_DIR/scripts/post-install/grow_rootfs.sh"
-echo "  sudo usermod -aG sudo user"
-echo "  echo 'user ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/90-user-nopasswd"
+echo "  sudo usermod -aG sudo $XAVIER_USER"
+echo "  echo '$XAVIER_USER ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/90-$XAVIER_USER-nopasswd"
 echo "  # Re-add SSH key from host"
 echo
 

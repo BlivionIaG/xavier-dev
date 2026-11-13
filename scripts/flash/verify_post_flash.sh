@@ -22,7 +22,10 @@
 
 set -euo pipefail
 
-HOST="${XAVIER_HOST:-user@192.0.2.10}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
 SNAP_DIR="${SNAP_DIR:-$(cd "$(dirname "$0")/.." && pwd)/../docs/research/state-snapshots}"
 SNAP="$(date +%Y%m%d-%H%M%S)"
 

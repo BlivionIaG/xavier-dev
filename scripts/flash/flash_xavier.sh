@@ -20,7 +20,7 @@
 #   board's rootfs. ADR: docs/decisions/0007-ext4-csum-seed-uefi.md.
 #
 # Prerequisites:
-#   - Board in USB recovery mode (recovery button held, then reset, then release)
+#   - Board in USB recovery mode (powered off; hold RECOVERY, press+release POWER, release RECOVERY)
 #   - USB-C cable from board to host
 #   - L4T_DIR points to a fully-extracted Linux_for_Tegra/ tree
 
@@ -73,7 +73,7 @@ check_recovery() {
     lsusb | grep -E '0955:' | sed 's/^/    /'
   else
     echo "ERROR: no Jetson in recovery mode." >&2
-    echo "  Put the board in recovery mode (hold recovery button, press reset, release)" >&2
+    echo "  Put the board in recovery mode (power off, hold RECOVERY, press+release POWER, release RECOVERY)" >&2
     echo "  then plug USB-C into this host, then retry." >&2
     echo "  Or pass --no-recovery-check to skip this." >&2
     exit 1

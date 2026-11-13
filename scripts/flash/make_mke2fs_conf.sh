@@ -9,7 +9,7 @@
 #   "[ext4] Unsupported features 2000"). L4TLauncher then cannot open boot\extlinux\extlinux.conf
 #   ("Attempting Direct Boot / Failed to open ... Not Found / Attempting Kernel Boot") and silently
 #   boots from the `kernel` partition, so every extlinux edit is ignored. mke2fs >= 1.47 (Fedora 44
-#   flash host "build-host") enables metadata_csum_seed and orphan_file by default.
+#   flash host) enables metadata_csum_seed and orphan_file by default.
 #   See docs/decisions/0007-ext4-csum-seed-uefi.md. BSP call sites that honour MKE2FS_CONFIG:
 #   flash.sh `mkfs -t ${rootfs_type}` on a loop device (host mke2fs, BSP r35.6.5 flash.sh:573).
 #   The flash initrd's own mkfs.ext4 is e2fsprogs 1.45.5 (libext2fs.so.2 inside

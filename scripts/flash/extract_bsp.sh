@@ -6,8 +6,11 @@
 # Idempotent — skips if Linux_for_Tegra/ already extracted.
 #
 # Usage:
-#   ./scripts/flash/extract_bsp.sh
+#   ./scripts/flash/extract_bsp.sh [--user NAME] [--pubkey FILE]
 #   L4T_DIR=/path/to/l4t ./scripts/flash/extract_bsp.sh
+# The account name comes from --user, env DEFAULT_USER or XOS_USER (config file
+# ~/.config/xavier-os/config); there is no built-in name. The user's own public
+# key (--pubkey FILE or XOS_SSH_PUBKEY) is seeded into that account's authorized_keys.
 
 set -euo pipefail
 
@@ -18,6 +21,20 @@ L4T_VERSION="${L4T_VERSION:-r35.6.5}"
 L4T_VERSION_UPPER="R${L4T_VERSION#r}"
 L4T_DIR="${L4T_DIR:-$HOME/l4t}"
 WORK="${WORK:-$L4T_DIR/Linux_for_Tegra}"
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+
+PUBKEY_FILE=$(xos_cfg_any PUBKEY SSH_PUBKEY_FILE XOS_SSH_PUBKEY || true)
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --user)   DEFAULT_USER="${2:?--user needs a name}"; shift 2 ;;
+    --pubkey) PUBKEY_FILE="${2:?--pubkey needs a file}"; shift 2 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
 
 DRIVER_FILE="$L4T_DIR/Jetson_Linux_${L4T_VERSION_UPPER}_aarch64.tbz2"
 ROOTFS_FILE="$L4T_DIR/tegra_linux_sample-root-filesystem_${L4T_VERSION_UPPER}_aarch64.tbz2"
@@ -53,8 +70,8 @@ sudo ./apply_binaries.sh
 if [ -x ./tools/l4t_create_default_user.sh ]; then
   echo
   echo "=== create default user ==="
-  echo "  user: user (override with --user <name> or env DEFAULT_USER)"
-  DEFAULT_USER="${DEFAULT_USER:-user}"
+  DEFAULT_USER=$(xos_need_cfg "the login account created in the flashed rootfs (or pass --user NAME)" DEFAULT_USER XOS_USER) || exit 2
+  echo "  user: $DEFAULT_USER"
   if [ -n "${DEFAULT_PASSWORD:-}" ]; then
     sudo ./tools/l4t_create_default_user.sh -u "$DEFAULT_USER" -p "$DEFAULT_PASSWORD" --accept-license
   else
@@ -63,22 +80,22 @@ if [ -x ./tools/l4t_create_default_user.sh ]; then
   fi
 
   # Seed SSH authorized_keys so post-flash SSH works without console access.
-  # l4t_create_default_user.sh creates a fresh user with no keys.
-  if [ "$DEFAULT_USER" = "user" ]; then
-    HOME_DIR="$WORK/rootfs/home/user"
+  # l4t_create_default_user.sh creates a fresh user with no keys. The key is the
+  # user's own public key (--pubkey FILE, XOS_SSH_PUBKEY), for any account name.
+  if [ -n "$PUBKEY_FILE" ]; then
+    if [ ! -f "$PUBKEY_FILE" ]; then
+      echo "ERROR: public key file not found: $PUBKEY_FILE" >&2
+      exit 2
+    fi
+    HOME_DIR="$WORK/rootfs/home/$DEFAULT_USER"
     mkdir -p "$HOME_DIR/.ssh"
     chmod 700 "$HOME_DIR/.ssh"
-    : > "$HOME_DIR/.ssh/authorized_keys"
-    for pubkey in \
-      "$HOME/.ssh/<SSH_KEY>.pub" \
-      "$HOME/.ssh/<SSH_KEY>.pub"; do
-      [ -f "$pubkey" ] && cat "$pubkey" >> "$HOME_DIR/.ssh/authorized_keys"
-    done
-    if [ -s "$HOME_DIR/.ssh/authorized_keys" ]; then
-      chmod 600 "$HOME_DIR/.ssh/authorized_keys"
-      echo "  seeded $(wc -l < "$HOME_DIR/.ssh/authorized_keys") SSH key(s) for user"
-      echo "  ($HOME_DIR/.ssh/authorized_keys)"
-    fi
+    cat "$PUBKEY_FILE" > "$HOME_DIR/.ssh/authorized_keys"
+    chmod 600 "$HOME_DIR/.ssh/authorized_keys"
+    echo "  seeded $(wc -l < "$HOME_DIR/.ssh/authorized_keys") SSH key(s) for $DEFAULT_USER"
+    echo "  ($HOME_DIR/.ssh/authorized_keys)"
+  else
+    echo "  no public key configured (--pubkey FILE or XOS_SSH_PUBKEY): none seeded; log in with DEFAULT_PASSWORD or the serial console"
   fi
 fi
 
@@ -114,6 +131,6 @@ echo
 echo "=== ready ==="
 echo "  $WORK/ — extracted + apply_binaries + user created"
 echo "  Next:"
-echo "    Power off the Jetson, put in USB recovery mode (hold REC + press RESET)"
+echo "    Power off the Jetson, put in USB recovery mode (hold RECOVERY, press+release POWER, release RECOVERY)"
 echo "    Then run:"
 echo "      ./scripts/flash/flash_xavier.sh --nvme"
