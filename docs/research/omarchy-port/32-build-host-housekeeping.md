@@ -105,3 +105,11 @@ Open questions for the user (not assumed): where the offline copy lives, whether
 * Which build-cache entries belong to our images (the buildx summary does not say).
 * The contents of `mainline/keys/gnupg/` beyond file counts (`private-keys-v1.d` has 0 files).
 * Root-owned trees (`rootfs-tree`, `l4t65/.../rootfs`) were measured only as far as `du` could read.
+
+## 8. Key backup done (2026-11-13, user chose "copy to the Mac, outside the repo")
+Decision (user, 2026-11-13): plain copy to the Mac, protected by FileVault (`fdesetup status`: On), no separate passphrase.
+* Destination: `~/Backups/xavier-keys-20261113/` on the Mac, mode 700, files 600, never in git.
+* Contents (14 files): the mainline module-signing key + certificate, the 5.10 stage-2 signing key + `x509.genkey`, the serial password and its hash, the 6 pre-image ssh host key files, `e1_serial.sh`, and `uefi-backup/mmcblk0p39.bin`.
+* Verified: `sha256sum` of every file on build-host equals `shasum -a 256` of the copy (14 of 14 match; a `SHA256SUMS.build-host` and `SHA256SUMS.local` sit beside them). No key material was printed.
+* Not done: an offline (off-Mac) copy, a second copy of the Ubuntu archive (needed before the 14-day window ends on 2026-11-26), and a restore test of the keys. A Mac loss is now the single point of failure together with build-host.
+* Nothing was deleted on build-host: section 4 deletions stay behind their own go.
