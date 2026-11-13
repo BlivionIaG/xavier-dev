@@ -9,7 +9,7 @@
   "identity.os_id": "archarm arch",
   "boot.default": "arch-mainline-L4",
   "boot.labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2",
-  "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3 arch-mainline-L4",
+  "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3 arch-mainline-L4 arch-mainline-L4-prev",
   "boot.timeout": 30,
   "boot.app_dev": "/dev/nvme0n1p1",
   "boot.app_partuuid": "a0000000-0000-4000-8000-000000000012",
@@ -93,6 +93,6 @@
   "display.shot_min_sd": 0.03,
   "display.idle_cpu_max_pct": 25,
   "display.cma_min_mib": 128,
-  "display.cma_leak_max_mib": 64,
+  "display.cma_leak_max_mib": 16,
   "display.mode_settle_s": 5
 }

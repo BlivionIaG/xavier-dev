@@ -56,6 +56,8 @@ t "ip6 comment"              -- ip6tables -A INPUT -m comment --comment x -j ACC
 t "ip6 icmpv6"               -- ip6tables -A INPUT -p ipv6-icmp --icmpv6-type echo-request -j ACCEPT
 t "ip6 REJECT"               -- ip6tables -A INPUT -j REJECT
 t "ip6 nat MASQUERADE"       -- ip6tables -t nat -A POSTROUTING -j MASQUERADE
+t "ip6 hl (ufw before6.rules)"  -- ip6tables -A INPUT -p ipv6-icmp --icmpv6-type neighbor-solicitation -m hl --hl-eq 255 -j ACCEPT
+t "ip6 rt (ufw before6.rules)"  -- ip6tables -A INPUT -m rt --rt-type 0 -j DROP
 t "set (ipset)" optional     -- iptables -A INPUT -m set --match-set x src -j DROP
 printf '# %d ok, %d FAIL, %d skipped (optional)\n' "$ok" "$fail" "$skip"
 ((fail == 0))

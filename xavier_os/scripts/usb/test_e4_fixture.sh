@@ -257,6 +257,27 @@ EOF
   check "remove L5: the file is exactly the L4-only state (rollback)" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' remove --target mainline-l5 >/dev/null && [[ \$(cat '$X') == '$l4only' ]]"
   $SUDO env EXTLINUX="$X" bash "$LABEL" remove --target mainline-l4 >/dev/null
   check "L4 and L5 removed: stock file restored" bash -c "[[ \$(sha256sum <'$X') == '$stock' ]]"
+
+  # ---- promotion (report 30): the xavier2 kernel becomes arch-mainline-L4 IN PLACE (DEFAULT stays L4), xavier1 stays as arch-mainline-L4-prev for rollback
+  local K1=/boot/omarchy/mainline-6.18.63-gpu K2=/boot/omarchy/mainline-6.18.63-xavier2-gpu
+  lab() { local c=$1; shift; $SUDO env EXTLINUX="$X" bash "$LABEL" "$c" --partuuid "$P" --no-device-check --extlinux "$X" "$@"; }
+  lab add --target mainline-l4 --extra-args 'video=HDMI-A-1:e' >/dev/null
+  $SUDO sed -i 's/^DEFAULT .*/DEFAULT arch-mainline-L4/' "$X"
+  local pre; pre=$(cat "$X")
+  check "promote: rewrite the L4 block in place to xavier2 (it is the DEFAULT label's own block)" lab add --target mainline-l4 --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=HDMI-A-1:e'
+  local post; post=$(cat "$X")
+  check "  DEFAULT and TIMEOUT unchanged; L4 block points at the xavier2 directory only" bash -c "grep -qx 'DEFAULT arch-mainline-L4' '$X' && grep -qx 'TIMEOUT 30' '$X' && b=\$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' '$X') && [[ \$b == *'LINUX $K2/Image-6.18.63-xavier2-gpu'* && \$b == *'FDT $K2/tegra194-p2972-0000.dtb'* && \$b != *mainline-6.18.63-gpu* ]]"
+  check "  everything outside the L4 block is byte-identical" bash -c "[[ \$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} !f{print} /END xavier-arch-mainline-L4/{f=0}' <<<'$pre') == \$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} !f{print} /END xavier-arch-mainline-L4/{f=0}' '$X') ]]"
+  check "  the APPEND line is unchanged (same cmdline, only the kernel differs)" bash -c "[[ \$(grep APPEND <<<'$pre' | tail -1) == \$(grep APPEND '$X' | tail -1) ]]"
+  check "add L4-prev (xavier1 files) after the promoted L4" lab add --target mainline-l4-prev --extra-args 'video=HDMI-A-1:e'
+  check "  L4-prev: own label and markers, xavier1 directory, DEFAULT still L4, LAST menu entry" bash -c "p=\$(awk '/BEGIN xavier-arch-mainline-prev-L4/{f=1} f{print} /END xavier-arch-mainline-prev-L4/{exit}' '$X') && [[ \$p == *'LABEL arch-mainline-L4-prev'* && \$p == *'LINUX $K1/Image-6.18.63-xavier1-gpu'* && \$p == *'FDT $K1/tegra194-p2972-0000.dtb'* ]] && grep -qx 'DEFAULT arch-mainline-L4' '$X' && bash '$LABEL' status --extlinux '$X' | grep -Fx -e '  1 = arch-mainline-L4  [DEFAULT]' -e '  2 = arch-mainline-L4-prev' | wc -l | grep -qx 2"
+  check "  L4-prev APPEND identical to the promoted L4's" bash -c "[[ \$(awk '/BEGIN xavier-arch-mainline-prev-L4/{f=1} f{print} /END xavier-arch-mainline-prev-L4/{exit}' '$X' | grep APPEND) == \$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' '$X' | grep APPEND) ]]"
+  check "  add L4-prev again: no change" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4-prev --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' | grep -q 'no change'"
+  check "  status of the promoted L4 verifies (xavier2 files named in the block)" bash -c "bash '$LABEL' status --target mainline-l4 --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --extlinux '$X' >/dev/null"
+  check "remove L4-prev: the promoted state is exactly back" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' remove --target mainline-l4-prev >/dev/null && [[ \$(cat '$X') == '$post' ]]"
+  check "rollback by rewriting L4 back to xavier1: the file is byte-identical to the pre-promotion state" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && [[ \$(cat '$X') == '$pre' ]]"
+  lab remove --target mainline-l4 >/dev/null; $SUDO sed -i 's/^DEFAULT .*/DEFAULT primary/' "$X"
+  check "promotion tests cleaned up: stock file restored" bash -c "[[ \$(sha256sum <'$X') == '$stock' ]]"
   check_fail "unknown target mainline-l9 refused" bash "$LABEL" render --target mainline-l9 --partuuid "$P" --extlinux "$X"
 }
 

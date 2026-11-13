@@ -39,6 +39,10 @@
 #                `stage_mainline_e4.sh stage --build xavier2`. The L4 files (/boot/omarchy/mainline-6.18.63-gpu, modules 6.18.63-xavier1-gpu) are never touched: removing the
 #                L5 block is the whole rollback. Add it LAST (it never becomes DEFAULT here; set_default_label.sh owns DEFAULT). Pass the L4 label's extra args
 #                (`--extra-args 'video=HDMI-A-1:e'`) so L5 boots like L4.
+#   mainline-l4-prev  label arch-mainline-L4-prev, markers xavier-arch-mainline-prev-L4 (report 30, PROMOTION): the previous L4 kernel (default --kdir /boot/omarchy/mainline-6.18.63-gpu,
+#                --krel 6.18.63-xavier1-gpu) kept as a menu entry for rollback after arch-mainline-L4 was rewritten to the xavier2 kernel
+#                (`add --target mainline-l4 --kdir .../mainline-6.18.63-xavier2-gpu --krel 6.18.63-xavier2-gpu`: the DEFAULT label's own managed block is rewritten in place, DEFAULT/TIMEOUT untouched). Never DEFAULT. The markers are
+#                deliberately not a prefix extension of the L4 ones (block matching is by prefix).
 #   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid a0000000-0000-4000-8000-000000000011
 #
 # Options: --extlinux FILE   operate on FILE instead of /boot/extlinux/extlinux.conf (fixture tests, no root needed)
@@ -151,12 +155,25 @@ set_target() {
       BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l5; undo with: apply_extlinux_label.sh --target mainline-l5 remove)"
       END_PREFIX='# END xavier-arch-mainline-L5'
       ;;
-    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3|mainline-l4|mainline-l5)" ;;
+    mainline-l4-prev)
+      ((KDIR_SET)) || KDIR=/boot/omarchy/mainline-6.18.63-gpu
+      ((KREL_SET)) || KREL=6.18.63-xavier1-gpu
+      [[ $KDIR == /* && $KDIR != *[[:space:]]* ]] || die "--kdir must be an absolute path without blanks: '$KDIR'"
+      [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
+      LABEL_NAME=arch-mainline-L4-prev
+      MENU_LABEL="Arch Linux ARM (NVMe, mainline $KREL, L4-prev rollback)"
+      MAINLINE_APPEND=$MAINLINE_APPEND_L4
+      # the markers are NOT a prefix-extension of the L4 ones (marker matching is by prefix): `xavier-arch-mainline-prev-L4`
+      BEGIN_PREFIX='# BEGIN xavier-arch-mainline-prev-L4'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l4-prev; undo with: apply_extlinux_label.sh --target mainline-l4-prev remove)"
+      END_PREFIX='# END xavier-arch-mainline-prev-L4'
+      ;;
+    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3|mainline-l4|mainline-l5|mainline-l4-prev)" ;;
   esac
 }
 
 cmd=${1:-}
-[[ -n $cmd ]] || { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $cmd ]] || { sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
 PARTUUID= DRY=0 DEVCHECK=1 REMOVE=0 CUSTOM=0
 while (($#)); do
@@ -170,7 +187,7 @@ while (($#)); do
     --dry-run) DRY=1; shift ;;
     --no-device-check) DEVCHECK=0; shift ;;
     --remove) REMOVE=1; shift ;;
-    -h | --help) sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -289,7 +306,7 @@ render_block_mainline() {
 render_block() {
   case $TARGET in
     usb) render_block_usb ;;
-    mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5) render_block_mainline ;;
+    mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5 | mainline-l4-prev) render_block_mainline ;;
   esac
 }
 
@@ -356,7 +373,7 @@ verify_add() {
     [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL $LABEL_NAME APPEND carries the canary"; fail=1; }
     case $TARGET in
       usb) [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL $LABEL_NAME APPEND lacks \${cbootargs}"; fail=1; } ;;
-      mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5)
+      mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5 | mainline-l4-prev)
         [[ ${lab_linux[found]} == "$KDIR/Image-$KREL" ]] || { echo "FAIL $LABEL_NAME LINUX is '${lab_linux[found]}'"; fail=1; }
         [[ ${lab_fdt[found]} == "$KDIR/tegra194-p2972-0000.dtb" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
         [[ -z ${lab_initrd[found]} ]] || { echo "FAIL $LABEL_NAME has an INITRD"; fail=1; }
@@ -367,7 +384,7 @@ verify_add() {
         if [[ $TARGET == mainline-l3 && ${lab_append[found]} != *modprobe.blacklist=*nvgpu* ]]; then
           echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack (modprobe.blacklist=...nvgpu...)"; fail=1
         fi
-        if [[ ( $TARGET == mainline-l4 || $TARGET == mainline-l5 ) && ( ${lab_append[found]} != *modprobe.blacklist=*nvgpu* || ${lab_append[found]} != *modprobe.blacklist=*tegra_drm* ) ]]; then
+        if [[ ( $TARGET == mainline-l4 || $TARGET == mainline-l5 || $TARGET == mainline-l4-prev ) && ( ${lab_append[found]} != *modprobe.blacklist=*nvgpu* || ${lab_append[found]} != *modprobe.blacklist=*tegra_drm* ) ]]; then
           echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack and tegra_drm (modprobe.blacklist=...nvgpu...tegra_drm...)"; fail=1
         fi
         ;;
