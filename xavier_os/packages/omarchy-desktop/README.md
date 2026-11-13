@@ -1,5 +1,7 @@
 # omarchy-desktop
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 The full Omarchy 4.5.0 desktop (Hyprland, Quickshell shell, SDDM, uwsm, the `omarchy-*` commands, themes, the settings payload) for the Jetson AGX Xavier on a **mainline kernel**, where the GV11B has no Mesa driver and Hyprland renders on the CPU (llvmpipe over `tegra-drm`). Research and evidence: `docs/research/omarchy-port/10-omarchy-full-desktop.md`.
 
 It is the desktop sibling of `../omarchy/omarchy-lite` (headless server edition) and is built the same way: upstream's pinned release plus a patch series, replacing upstream's `omarchy` + `omarchy-settings` pair (`provides` both, `conflicts` with them and with `omarchy-lite`).
@@ -48,7 +50,7 @@ To go back to stock (Hyprland 0.56.2, no CPU-render detection): use `default/pac
 
 ## Build and validate
 
-On build-host (x86_64, docker + qemu-user), from the repo:
+On the build host (x86_64, docker + qemu-user), from the repo:
 
 ```
 xavier_os/packages/omarchy-desktop/test/run-validation.sh

@@ -1,17 +1,21 @@
 #!/bin/bash
-# Validate the omarchy layer packages on build-host (x86_64 Fedora, docker + qemu-user
+# Validate the omarchy layer packages on your build machine (x86_64 Linux, docker + qemu-user
 # for linux/arm64): build in an Arch Linux ARM container, then install into a
 # clean one and exercise the result. Run from the repo, as the ansible user's host:
 #
 #   xavier_os/packages/omarchy/test/run-validation.sh
 #
-# Everything lives under ~/xavier-build/omarchy/ on build-host; containers run niced,
+# Everything lives under ~/xavier-build/omarchy/ on the build machine; containers run niced,
 # --cpus 4 --memory 8g. Logs come back to test/evidence/.
+# Config: BUILD_HOST (ssh login user@host) and BUILD_KEY (private key) from the environment or
+# XOS_BUILDER_HOST / XOS_BUILDER_KEY in ~/.config/xavier-os/config; there is no default (the script stops).
 set -euo pipefail
 
-host=${BUILD-HOST:-builder@192.0.2.50}
-key=${BUILD-HOST_KEY:-$HOME/.ssh/<ANSIBLE_KEY>}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../../../ship/lib/xos-env.sh
+. "$here/../../../ship/lib/xos-env.sh"
+host=$(xos_need_cfg "ssh login of your build machine, user@host" BUILD_HOST XOS_BUILDER_HOST) || exit 2
+key=$(xos_need_cfg "ssh private key for your build machine" BUILD_KEY XOS_BUILDER_KEY) || exit 2
 pkgs=$(cd "$here/.." && pwd)
 ssh_() { ssh -i "$key" "$host" "$@"; }
 work=xavier-build/omarchy

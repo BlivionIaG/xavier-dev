@@ -18,7 +18,7 @@ pkgver=0.1.0
 pkgrel=2
 pkgdesc='Omarchy platform support for the NVIDIA Jetson AGX Xavier: extlinux entries, Tegra udev rules, foreign-package guard'
 arch=('aarch64')
-url='https://github.com/user/xavier'
+url='https://example.invalid/xavier'
 license=('Apache-2.0')
 depends=('bash' 'coreutils' 'diffutils' 'gzip' 'sed' 'systemd' 'util-linux'
          'l4t-init' 'l4t-tools')

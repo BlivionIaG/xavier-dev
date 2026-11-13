@@ -1,5 +1,7 @@
 # l4t-r36: the R36.5 userland for the E3 kernel (`6.18.63-xavier1-gpu`; as of 2026-11-13 every `*-gpu` kernel incl. the DEFAULT `-xavier3-gpu` uses it), next to the R35 one
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Why: the out-of-tree `nvgpu`/`nvmap`/`host1x` modules on the mainline gpu-profile kernel are NVIDIA's **R36.5** driver; its ioctl ABI is not the R35.6.5 one that
 `../l4t` ships for the stock 5.10 kernel (`docs/research/omarchy-port/13-board-probe-x1.md`: four request codes changed size, `NVGPU_GPU_IOCTL_OPEN_TSG`,
 `NVGPU_IOCTL_CHANNEL_SETUP_BIND`, `NVMAP_IOC_ALLOC`, `NVMAP_IOC_QUERY_HEAP_PARAMS`; report 21 section 4 re-checked them against the R36.5.2 libraries).
@@ -53,7 +55,7 @@ the OOT nvgpu's `nvhost_podgov` governor exposes the whole OPP range (114.75 MHz
 The EMC is already pinned to 1331 MHz on every `*xavier*` kernel by the E2 `xavier-emc-pin` overlay (`stage_mainline_e1.sh config`), so nothing is added for it. The CPU is not capped. Fixture test:
 `test/test-gpu-cap.sh` (28 checks: apply/status/dry-run, inert paths, read-back failure, conf overrides, PKGBUILD sha256 pins).
 
-## Build (build-host or any Linux host with docker; sources are fetched from NVIDIA and sha256-verified by makepkg)
+## Build (the build host or any Linux host with docker; sources are fetched from NVIDIA and sha256-verified by makepkg)
 
 ```
 export XB=$HOME/xavier-build/e3prep/xb                  # dl/ = SRCDEST, repo/ = output
@@ -74,7 +76,7 @@ Remove with `unpkgs` (the selector's `pre_remove` takes the symlink out and refr
 
 ## Licence and what is not validated
 
-The debs are NVIDIA proprietary (`LicenseRef-NVIDIA-L4T`, no redistribution): **no blob is ever committed**, built packages stay on the private build-host repo; `inputs.lock` carries URL + sha256 only
+The debs are NVIDIA proprietary (`LicenseRef-NVIDIA-L4T`, no redistribution): **no blob is ever committed**, built packages stay on the private the build host repo; `inputs.lock` carries URL + sha256 only
 (`xavier_os/lock/`; rows proposed in report 21 section 9). NVIDIA's licence texts of each deb are installed under `/usr/share/licenses/<pkg>/`.
 Everything here is validated off-board only (file layout, conflicts, loader resolution with the real `ldconfig`, reversibility). That the R36.5.2 UMD works on the OOT R36.5 KMD on this DTB,
 and whether `/dev/nvhost-ctrl` or `nvidia.ko` is needed, can only be decided on the board (E3).

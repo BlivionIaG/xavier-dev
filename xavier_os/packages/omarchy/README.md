@@ -1,5 +1,7 @@
 # Omarchy layer for the Jetson AGX Xavier
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Two pacman packages (plus one vendored dependency) that put a headless
 **Omarchy-lite** on top of an Arch Linux ARM userland running on NVIDIA's
 unchanged L4T boot chain and 5.10.216-tegra kernel family. Full GPU Hyprland is
@@ -37,7 +39,7 @@ xavier_os/packages/omarchy/
   mise-bin/PKGBUILD
   test/
     Dockerfile.builder, Dockerfile.clean     pinned ALARM images (build / clean install)
-    run-validation.sh                        drives everything on build-host, logs to evidence/
+    run-validation.sh                        drives everything on the build host, logs to evidence/
     container/{build,upstream-tests,install-test}.sh
     boot-fixture-test.sh, fixtures/          omarchy-jetson-boot against a fake rootfs + the board's stock extlinux.conf
     evidence/                                logs of the validation runs
@@ -46,7 +48,7 @@ xavier_os/packages/omarchy/
 ## Build and test
 
 Needs an aarch64 environment (a Jetson, an ALARM chroot, or `docker run --platform
-linux/arm64` with qemu-user binfmt as on build-host). As a non-root user:
+linux/arm64` with qemu-user binfmt as on the build host). As a non-root user:
 
 ```sh
 cd omarchy-lite && makepkg -s          # downloads the pinned GitHub archive (sha256 checked), applies the patches
@@ -60,7 +62,7 @@ instead (patches are then *not* applied; the tree is taken as is), as upstream's
 Full validation (builds, namcap, clean-rootfs install, unit checks, fixture and upstream tests):
 
 ```sh
-xavier_os/packages/omarchy/test/run-validation.sh      # rsyncs to build-host, runs in docker, logs to test/evidence/
+xavier_os/packages/omarchy/test/run-validation.sh      # rsyncs to the build host, runs in docker, logs to test/evidence/
 ```
 
 `test/boot-fixture-test.sh [omarchy-jetson-boot]` runs on any Linux with GNU coreutils and needs no root or board.
@@ -202,7 +204,7 @@ duplicate task). The verifier unit and `nv_boot_control.conf` collided on file n
 `99-tegra-devices.rules`; `99-omarchy-jetson-tegra.rules` here is an independent Apache-2.0 equivalent with the same modes (it sorts earlier, so NVIDIA's wins), redundant while `l4t-init` is
 installed. `l4t-nvpmodel`'s `nvpmodel.service` applies a power mode at boot; the `omarchy-jetson-*` power units are separate, not enabled and no-ops by default.
 
-## Validation results (build-host, `test/run-validation.sh`, run 7; full log `test/evidence/validation.log`)
+## Validation results (the build host, `test/run-validation.sh`, run 7; full log `test/evidence/validation.log`)
 
 Everything ran in `linux/arm64` containers under qemu-user (`menci/archlinuxarm@sha256:0a3d8d3fd20fac254dca6bfb67be99a74db1743ccbc77503762a8b3f2e2d0c8f`, `pacman -Syu` first).
 ALARM's `PKGEXT` is `.pkg.tar.xz`. Build as a non-root `builder` user (`makepkg --nodeps`); install into a clean container with `pacman -U` of all packages together (dependency resolution is real).
@@ -215,11 +217,11 @@ ALARM's `PKGEXT` is `.pkg.tar.xz`. Build as a non-root `builder` user (`makepkg 
 | `mise-bin-2026.11.5-1-aarch64.pkg.tar.xz` | `9b98de1cfcb819b19244372c383c520f3121421713c4ad2bffd686a437c1ffa6` |
 | test doubles `l4t-init`, `l4t-tools`, `linux-xavier-fake` (not shippable) | `3c613e7e…`, `125f99a3…`, `b4aaceb8…` |
 
-Artifacts live on build-host in `~/xavier-build/omarchy/out/` (not committed), with `.SRCINFO` files.
+Artifacts live on the build host in `~/xavier-build/omarchy/out/` (not committed), with `.SRCINFO` files.
 
 - **Build:** all three packages built; source checksums verified (GitHub archive `9e50de71…ddc6`, vendored mise `bc4db889…c19a`, four patches, preset, local files).
 - **Upstream shell tests on the patched tree: 7/7 ok** (`aarch64-jetson-dispatch`, `server-edition`, `hw-platform`, `lifecycle-dispatch`, `pacman-templates`, `platform-packages`, `image-target-platform`).
-- **Patches vs. upstream tip** (`origin/quattro` @ `7a9a1e93`): all four applied in an earlier run (run 2); the tip extract was deleted from build-host afterwards, so run 7's log does not repeat it. Rebase risk: tip's `omarchy-pkgs` has a `00-omarchy-platform-guard.hook` that v4.5.0 lacks.
+- **Patches vs. upstream tip** (`origin/quattro` @ `7a9a1e93`): all four applied in an earlier run (run 2); the tip extract was deleted from the build host afterwards, so run 7's log does not repeat it. Rebase risk: tip's `omarchy-pkgs` has a `00-omarchy-platform-guard.hook` that v4.5.0 lacks.
 - **Clean-install tests: 61 passed, 0 failed** (run 6 had one failure, a wrong state path in the test; fixed and re-run green). That includes the guard accepting repos `xavier-os` and `xavier` and refusing `extra` (via a stub `pacman`; the real `xavier-os` repo does not exist yet).
   Passing: `pacman -Qkk` clean, no desktop packages pulled in, `systemd-analyze verify` (the two power units + the double's verifier unit), `udevadm verify`, sysusers, guard refuses `linux-aarch64` from ALARM and honours the bypass/repo override, boot hook with a fake kernel package (stock entry untouched, payload staged, `verify` passes, removal leaves `/boot` alone), the 60-case `boot-fixture-test.sh`, skel contents, headless `omarchy-*` commands as a non-root user, dispatcher resolution under `OMARCHY_PROC_ROOT`.
 - **namcap** (full output in the log): `mise-bin`: no PIE, glibc libs not in depends (it is a prebuilt upstream binary). `omarchy-jetson-platform`/`omarchy-lite`: "No ELF files and not an any package" (aarch64-only on purpose), over-declared depends reported "may not be needed" (the scripts call them), `etc/sudoers.d` not world-readable (restrictive modes from upstream's sudoers drop-ins [INFERENCE: intentional]), and python-module false positives for `omarchy-agent-usage-*`.
