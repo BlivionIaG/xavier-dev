@@ -2,7 +2,8 @@
 # xavier_network - wired DHCP profile + the mainline overlay (MAC pin, EMC pin) rendered by scripts/usb/stage_mainline_e1.sh `print`
 # (that script stays the single source of the payloads; this role installs them with check mode and diff support).
 
-xavier_eth_mac: "00:00:5e:00:53:01"
+# no built-in MAC: set xavier_eth_mac (-e, group_vars) or XOS_BOARD_MAC (see ../../group_vars/all.yml)
+xavier_eth_mac: "{{ undef(hint='set xavier_eth_mac or XOS_BOARD_MAC (the own MAC of the board)') }}"
 xavier_lib_dir: /usr/local/libexec/xavier-os
 xavier_os_dir: "{{ playbook_dir }}/.."
 xavier_in_container: false

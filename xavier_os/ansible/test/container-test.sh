@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# container-test.sh - run the xavier_os Ansible roles against a throw-away aarch64 Arch Linux ARM container (qemu-user on build-host).
+# container-test.sh - run the xavier_os Ansible roles against a throw-away aarch64 Arch Linux ARM container (qemu-user on the Linux builder).
 # Why   : the roles may not touch the board while it is busy, and a bare-board install must be provable beforehand. A container made from the same
 #         ALARM builder image as the rootfs exercises every file-, user-, locale-, sudoers- and extlinux-level task with real pacman/ssh/sudo
 #         tools. What it cannot cover (systemd units, hostname, nv-update-verifier, GPU, Omarchy install, validate) is listed in REPRODUCE.md.
@@ -17,6 +17,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 xo=$(cd "$here/../.." && pwd)
 BUILDER=${BUILDER:-xavier-alarm-builder:latest}
 MAINLINE_OUT=${MAINLINE_OUT:-$HOME/xavier-build/mainline/out}
+# synthetic site data: the roles take the board's own values from XOS_* (never committed); the test supplies made-up ones
+ptu=$(cat /proc/sys/kernel/random/uuid)      # a fresh PARTUUID per run
+tuser=alice
+tmac=00:00:5e:00:53:01                       # RFC 7042 documentation MAC
 keep=0 kernels=1
 for a in "$@"; do case $a in --keep) keep=1 ;; --no-kernels) kernels=0 ;; -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "unknown argument $a" >&2; exit 2 ;; esac; done
 
@@ -50,7 +54,7 @@ LABEL primary
       LINUX /boot/Image
       INITRD /boot/initrd
       FDT /boot/dtb/kernel_tegra194-p2888-0001-p2822-0000.dtb
-      APPEND \${cbootargs} root=PARTUUID=a0000000-0000-4000-8000-000000000012 rw rootwait rootfstype=ext4 console=ttyTCU0,115200n8 fbcon=map:0
+      APPEND \${cbootargs} root=PARTUUID='"$ptu"' rw rootwait rootfstype=ext4 console=ttyTCU0,115200n8 fbcon=map:0
 EOF
 : >/usr/lib/systemd/system/nvpmodel.service
 touch /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1 /boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb'
@@ -69,7 +73,9 @@ chtasks() { awk '/^(TASK|RUNNING HANDLER) \[/ { t = $0 } /^changed:/ { print t }
 {
   echo "xavier_boot_extlinux: /boot/extlinux/extlinux.conf"
   echo "xavier_boot_labels:"
-  for t in mainline-l1 mainline-l2; do echo "  - {target: $t, partuuid: a0000000-0000-4000-8000-000000000012}"; done
+  for t in mainline-l1 mainline-l2; do echo "  - {target: $t, partuuid: $ptu}"; done
+  echo "xavier_user: $tuser"
+  echo "xavier_eth_mac: \"$tmac\""
   echo "xavier_uid: 1500   # the builder image already owns UID 1000 (user 'builder'); the board uses 1000"
   echo "xavier_cuda_install_missing: false   # the [xavier-os] repo is not mounted in the container; the role only reports what it would install"
   echo "xavier_authorized_keys:"
@@ -116,7 +122,7 @@ echo "check run 2 : $(recap)"; [[ $(failed) = 0 && $(changed) = 0 ]] && ok "chec
 
 echo "== 3. network overlay == stage_mainline_e1.sh config --root"
 ct 'rm -rf /tmp/refroot; mkdir -p /tmp/refroot/etc /tmp/refroot/usr/lib/systemd/system; : >/tmp/refroot/usr/lib/systemd/system/nvpmodel.service
-    bash /xavier_os/scripts/usb/stage_mainline_e1.sh config --root /tmp/refroot >/tmp/refroot.log 2>&1 || { cat /tmp/refroot.log; exit 1; }
+    bash /xavier_os/scripts/usb/stage_mainline_e1.sh config --mac '"$tmac"' --root /tmp/refroot >/tmp/refroot.log 2>&1 || { cat /tmp/refroot.log; exit 1; }
     bad=0; for f in etc/systemd/network/10-eth0.link etc/systemd/network/20-wired.network.d/10-xavier-mac.conf usr/local/sbin/xavier-emc-pin etc/systemd/system/xavier-emc-pin.service etc/xavier/emc-pin.conf etc/systemd/system/nvpmodel.service.d/10-xavier-mainline.conf; do
       cmp -s /tmp/refroot/$f /$f && [ "$(stat -c %a /tmp/refroot/$f)" = "$(stat -c %a /$f)" ] && echo "same  $f" || { echo "DIFF  $f"; bad=1; }; done
     [ "$(readlink /tmp/refroot/etc/systemd/system/multi-user.target.wants/xavier-emc-pin.service)" = "$(readlink /etc/systemd/system/multi-user.target.wants/xavier-emc-pin.service)" ] && echo "same  enable symlink" || { echo "DIFF  enable symlink"; bad=1; }

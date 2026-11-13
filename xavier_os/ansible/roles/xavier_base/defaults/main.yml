@@ -2,10 +2,11 @@
 # xavier_base - what scripts/build_rootfs.sh bakes into the image (identity, locale, user, sudo, zram, services), kept true on the live system.
 # Everything is idempotent and honours --check. Passwords and ssh daemon policy are NOT managed unless asked (see xavier_sshd_*).
 
-xavier_hostname: xavier-board
+xavier_hostname: xavier
 xavier_timezone: UTC
 xavier_locale: en_US.UTF-8
-xavier_user: user
+# no built-in account: set xavier_user (-e, group_vars) or XOS_USER (see ../../group_vars/all.yml)
+xavier_user: "{{ undef(hint='set xavier_user or XOS_USER (login account on the board)') }}"
 xavier_uid: 1000
 xavier_user_shell: /bin/bash
 xavier_user_groups: [wheel, video, render, debug, gpio]

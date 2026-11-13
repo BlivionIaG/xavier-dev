@@ -7,7 +7,7 @@ xavier_lib_dir: /usr/local/libexec/xavier-os
 xavier_os_dir: "{{ playbook_dir }}/.."
 xavier_in_container: false
 
-xavier_omarchy_user: user
+xavier_omarchy_user: "{{ xavier_user }}"
 # off = SDDM not enabled; l2 = autologin ONLY on the mainline "xavier" kernels (menu entry arch-mainline-L2), see the script header
 xavier_omarchy_autostart: "off"
 # directory ON THE TARGET with omarchy-desktop-*.pkg.tar.* and omarchy-jetson-platform-*.pkg.tar.* (+ optional SHA256SUMS), or empty when the
