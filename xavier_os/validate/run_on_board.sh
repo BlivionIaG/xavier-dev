@@ -5,26 +5,34 @@
 # Why: report 19. The suite is copied to /tmp on the board (nothing is installed), run through `sudo -n`, and removed again; the only other
 #   writes are the GPU sanity binary cache in /var/tmp (CUDA checks) and, with --bench, a llama-bench run. Tier 2 additionally acts on the board
 #   (display modesets, containers, a 256 MiB file, CPU load) and restores everything; its per-run artifacts stay in /var/tmp/xavier-functional/<UTC>.
-# Usage: xavier_os/validate/run_on_board.sh [--host xavier] [--profile auto|primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|rescue]
+# Usage: xavier_os/validate/run_on_board.sh [--host HOST] [--profile auto|primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|rescue]
 #          [--tier 1|functional] [--only GROUP|ID] [--skip ID|GROUP] [--deep] [--with-modesets] [--user NAME] [--lan-url URL | --no-lan-server]
 #          [--with-reboots N [--ssh-limit S]] [--bench MODEL.gguf] [--llama-bench PATH_ON_BOARD] [--no-gpu] [--out DIR] [--tag LABEL] [--keep-remote]
 #          [--dry-run] [-- extra xavier-validate args]
-#   --out defaults to docs/research/benchmarks/validation/ of this repo. Files: <UTC>-<kernel>-<profile>[-<tag>][-functional].json and .txt; tier 2 also
+#   --host defaults to XAVIER_HOST (environment) or XOS_BOARD_HOST (~/.config/xavier-os/config); with neither the script stops (no built-in board). --out defaults to
+#   docs/research/benchmarks/validation/ of a full checkout, else <XOS_WORK>/validation. Files: <UTC>-<kernel>-<profile>[-<tag>][-functional].json and .txt; tier 2 also
 #   .artifacts/ (small text artifacts, files > 200 KB stay on the board) and, with --with-reboots, -reboots.json/.tsv and -reboots/ (one TSV per boot).
 #   Tier 2 LAN throughput: unless --lan-url or --no-lan-server is given, a throw-away python3 http.server on the workstation serves a 200 MiB file.
-#   --with-reboots N (tier 2, mainline-l4 only): after the tests, N guarded warm reboots with l4_cycle.sh (serial capture on build-host REQUIRED, the retry-counter
+#   --with-reboots N (tier 2, mainline-l4 only): after the tests, N guarded warm reboots with l4_cycle.sh (serial capture on the serial-reader host, XOS_SERIAL_SSH, REQUIRED, the retry-counter
 #   guard refuses any reboot unless the counter reads 3, stops at the first failure; ADR 0013). Opt-in, never implied by --deep.
+#   Per-board baselines (identity, ids, hashes: written by capture_baseline.sh) are read from $XAVIER_BOARD_BASELINES or ~/.config/xavier-os/baselines and copied to the
+#   board next to the suite for the run; without them the identity checks SKIP ("run capture_baseline.sh").
 #   Exit code: the remote xavier-validate code (0 pass, 1 failures, 2 errors), 3 = ssh/copy problem, 4 = reboot replay refused or failed.
 # Idempotent: every run uses its own /tmp/xavier-validate.<stamp> directory and removes it. Owner: BaseValidation, ReplayTests (tier 2).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-HOST=xavier PROFILE=auto BENCH='' LLAMA_BENCH_PATH='' NOGPU=0 OUT=$REPO/docs/research/benchmarks/validation TAG='' KEEP=0 DRY=0
+# shellcheck source=../ship/lib/xos-env.sh
+source "$HERE/../ship/lib/xos-env.sh" || { echo "run_on_board: cannot read $HERE/../ship/lib/xos-env.sh (incomplete tree)" >&2; exit 3; }
+HOST='' PROFILE=auto BENCH='' LLAMA_BENCH_PATH='' NOGPU=0 OUT='' TAG='' KEEP=0 DRY=0
 TIER=1 ONLY='' SKIP='' DEEP=0 MODESETS=0 DUSER='' LAN_URL='' LAN_SERVER=1 REBOOTS=0 SSH_LIMIT=600
-BUILD-HOST_SSH=${BUILD-HOST_SSH:-ssh -i $HOME/.ssh/<ANSIBLE_KEY> -o BatchMode=yes -o ConnectTimeout=8 builder@192.0.2.50}
+# the machine that reads the board's serial console (only --with-reboots needs it): an ssh command prefix, e.g. "ssh -i KEY user@host"; no default
+SERIAL_SSH=$(xos_cfg XOS_SERIAL_SSH || true)
+SERIAL_DEV=$(xos_cfg XOS_SERIAL_DEVICE || printf '/dev/ttyUSB3')
+SERIAL_DIR=$(xos_cfg XOS_BUILDER_DIR || printf 'xavier-build')
 EXTRA=()
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die() { echo "run_on_board: $*" >&2; exit 3; }
 while (($#)); do
   case $1 in
@@ -57,6 +65,15 @@ case $TIER in 1) ;; 2 | functional) TIER=functional ;; *) die "--tier must be 1 
 [[ $REBOOTS =~ ^[0-9]+$ ]] || die "--with-reboots needs a number"
 ((REBOOTS == 0)) || [[ $TIER == functional ]] || die "--with-reboots belongs to --tier functional"
 ((REBOOTS == 0)) || [[ $PROFILE == mainline-l4 || $PROFILE == auto ]] || die "--with-reboots is written for the mainline-l4 entry (REB-01), got --profile $PROFILE"
+[[ -n $HOST ]] || HOST=$(xos_cfg XAVIER_HOST || xos_need_cfg "the board's ssh alias or user@host; XAVIER_HOST overrides it per run" XOS_BOARD_HOST) || exit 2
+if [[ -z $OUT ]]; then
+  if [[ -d $REPO/docs/research ]]; then OUT=$REPO/docs/research/benchmarks/validation
+  else OUT=$(xos_cfg XOS_WORK || printf '%s' "${XDG_DATA_HOME:-$HOME/.local/share}/xavier-os")/validation; fi
+fi
+# the per-board baselines of this workstation (never part of the repository): copied to the board for the run
+BL_DIR=$(xos_cfg XAVIER_BOARD_BASELINES || printf '%s' "$(dirname "$XOS_CONFIG_FILE")/baselines")
+BL_FILES=()
+for _f in "$BL_DIR"/*.env; do [[ -f $_f ]] && BL_FILES+=("${_f##*/}"); done
 
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 RDIR=/tmp/xavier-validate.$STAMP
@@ -77,12 +94,15 @@ RARGS=(--profile "$PROFILE" --json "$RDIR/result.json")
 q() { printf '%q ' "$@"; }
 RENV=''
 [[ -z $LLAMA_BENCH_PATH ]] || RENV="LLAMA_BENCH=$(printf '%q' "$LLAMA_BENCH_PATH") "
+((${#BL_FILES[@]} == 0)) || RENV+="XAVIER_BOARD_BASELINES=$RDIR/board-baselines "
 LAN_PORT=$((18900 + RANDOM % 100))
 SUFFIX=''
 [[ $TIER == 1 ]] || SUFFIX=-functional
 
 if ((DRY)); then
   echo "would: ssh -o BatchMode=yes $HOST 'mkdir -p $RDIR' && tar -C $HERE --exclude tests -cf - . | ssh $HOST 'tar -C $RDIR -xf -'"
+  if ((${#BL_FILES[@]})); then echo "would: copy the per-board baselines (${BL_FILES[*]}) from $BL_DIR into $RDIR/board-baselines on the board"
+  else echo "would: find NO per-board baseline in $BL_DIR: the identity checks will SKIP (run capture_baseline.sh)"; fi
   if [[ $TIER == functional ]]; then
     echo "would: ship retry_counter_read.sh and sweep_desktop.sh into $RDIR/functional/bin"
     if [[ -n $LAN_URL ]]; then echo "would: LAN throughput test against $LAN_URL"
@@ -95,16 +115,25 @@ if ((DRY)); then
   [[ $TIER == 1 ]] || echo "would: fetch the small files of $ART into $OUT/<same base>.artifacts/ (the rest stays on the board)"
   ((KEEP)) || echo "would: ssh $HOST 'rm -rf $RDIR'"
   if ((REBOOTS > 0)); then
-    echo "would: check the serial reader on build-host (cat /dev/ttyUSB3 + ~/xavier-build/serial/current), deploy ~/rc/{retry_counter_read,check_l4_boot,check_l4_autoload}.sh on the board"
+    echo "would: check the serial reader on the serial-reader host (XOS_SERIAL_SSH: cat $SERIAL_DEV + ~/$SERIAL_DIR/serial/current), deploy ~/rc/{retry_counter_read,check_l4_boot,check_l4_autoload}.sh on the board"
     for ((i = 1; i <= REBOOTS; i++)); do echo "would: reboot $i/$REBOOTS: l4_cycle.sh --tag replay-$STAMP-$i --expect-kernel <kernel> --evidence $OUT/<base>-reboots --desktop --cuda --autoload --ssh-limit $SSH_LIMIT (guard: counter must read 3; stops at the first failure)"; done
   fi
   exit 0
 fi
 
 # extra ssh options (e.g. a private known_hosts after a re-flash): XV_SSH_OPTS="-o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new"
+# Without XV_SSH_OPTS the user's own XOS_SSH_KEY / XOS_SSH_OPTS (environment or ~/.config/xavier-os/config) apply.
 SSHO=()
-# shellcheck disable=SC2206
-[[ -z ${XV_SSH_OPTS:-} ]] || SSHO=($XV_SSH_OPTS)
+if [[ -n ${XV_SSH_OPTS:-} ]]; then
+  # shellcheck disable=SC2206
+  SSHO=($XV_SSH_OPTS)
+else
+  _k=$(xos_cfg XOS_SSH_KEY || true)
+  [[ -z $_k ]] || SSHO+=(-i "$_k")
+  _o=$(xos_cfg XOS_SSH_OPTS || true)
+  # shellcheck disable=SC2206
+  [[ -z $_o ]] || SSHO+=($_o)
+fi
 SSH=(ssh -o "BatchMode=yes" -o "ConnectTimeout=10" -o "ServerAliveInterval=30" "${SSHO[@]+"${SSHO[@]}"}" "$HOST")
 "${SSH[@]}" true 2>/dev/null || die "cannot ssh to $HOST non-interactively (BatchMode)"
 "${SSH[@]}" "sudo -n true" 2>/dev/null || die "sudo -n is not available for the login user on $HOST"
@@ -166,6 +195,12 @@ RCMD="cd $RDIR && sudo -n env ${RENV}bash $RDIR/xavier-validate $(q "${RARGS[@]}
 
 "${SSH[@]}" "mkdir -p $RDIR" || die "mkdir on the board failed"
 COPYFILE_DISABLE=1 tar -C "$HERE" --exclude './tests' -cf - . | "${SSH[@]}" "tar -C $RDIR -xf -" || die "copy to the board failed"
+if ((${#BL_FILES[@]})); then
+  "${SSH[@]}" "mkdir -p $RDIR/board-baselines && chmod 700 $RDIR/board-baselines" || die "mkdir board-baselines on the board failed"
+  (cd "$BL_DIR" && COPYFILE_DISABLE=1 tar -cf - "${BL_FILES[@]}") | "${SSH[@]}" "tar -C $RDIR/board-baselines -xf -" || die "copy of the per-board baselines failed"
+else
+  echo "run_on_board: no per-board baseline in $BL_DIR: identity checks will SKIP; run capture_baseline.sh once (see validate/README.md)" >&2
+fi
 if [[ $TIER == functional ]]; then
   # the helper scripts of the repo that the tests call (functional/lib-func.sh xv_script)
   HB=$(mktemp -d "${TMPDIR:-/tmp}/xv-bin.XXXXXX")
@@ -219,8 +254,10 @@ tail -n 3 "$base.txt"
 if ((REBOOTS > 0)); then
   [[ $prof == mainline-l4 ]] || { echo "run_on_board: reboot replay refused: the running profile is $prof, REB-01 is for mainline-l4" >&2; exit 4; }
   # serial capture is REQUIRED: a hanging boot must leave a log and the exact power-cycle ask (ADR 0013)
-  $BUILD-HOST_SSH 'test -f ~/xavier-build/serial/current && pgrep -f "cat /dev/ttyUSB3" >/dev/null' </dev/null 2>/dev/null ||
-    { echo "run_on_board: reboot replay refused: no serial reader on build-host. Start one first: ssh build-host 'bash ~/xavier-build/e1_serial.sh start replay-$STAMP' (ADR 0013 boot discipline)" >&2; exit 4; }
+  [[ -n $SERIAL_SSH ]] || { echo "run_on_board: reboot replay refused: no serial-reader host: set XOS_SERIAL_SSH (an ssh command prefix of the machine that reads the board's serial console) in $XOS_CONFIG_FILE" >&2; exit 4; }
+  # shellcheck disable=SC2086
+  $SERIAL_SSH "test -f ~/$SERIAL_DIR/serial/current && pgrep -f 'cat $SERIAL_DEV' >/dev/null" </dev/null 2>/dev/null ||
+    { echo "run_on_board: reboot replay refused: no serial reader on the serial-reader host. Start one first there: bash ~/$SERIAL_DIR/e1_serial.sh start replay-$STAMP (ADR 0013 boot discipline)" >&2; exit 4; }
   rb=$base-reboots
   mkdir -p "$rb"
   # l4_cycle.sh expects ~/rc/{retry_counter_read.sh,check_l4_boot.sh,check_l4_autoload.sh} on the board
@@ -239,7 +276,7 @@ if ((REBOOTS > 0)); then
     esac
     res+=("{\"id\":\"REB-01.$i\",\"group\":\"REB\",\"severity\":\"blocker\",\"kind\":\"reboot\",\"status\":\"$st\",\"detail\":\"l4_cycle.sh exit $crc (0 ok, 1 check failed, 3 no ssh in time, 4 guard refused); evidence $(basename "$rb")/replay-$STAMP-$i.tsv\",\"notes\":[]}")
     printf 'REB-01.%s\t%s\tl4_cycle exit %s\n' "$i" "$st" "$crc" >>"$base-reboots.tsv"
-    ((crc == 0)) || { echo "run_on_board: reboot $i failed (exit $crc): STOP. Serial tail in $rb; if the board does not answer, ask for a physical power cycle + build-host key 0 (ADR 0013 runbook)" >&2; break; }
+    ((crc == 0)) || { echo "run_on_board: reboot $i failed (exit $crc): STOP. Serial tail in $rb; if the board does not answer, ask for a physical power cycle + the serial-console boot menu key 0 (ADR 0013 runbook)" >&2; break; }
   done
   {
     printf '{"schema":1,"tool":"xavier-validate","version":"0.2.0","tier":2,"profile":"mainline-l4","kernel":"%s","date_utc":"%s","fixture":false,"summary":{"pass":%d,"fail":%d,"warn":0,"skip":0,"error":0},"results":[' "$kernel" "$(date -u +%FT%TZ)" "$ok" "$failed"

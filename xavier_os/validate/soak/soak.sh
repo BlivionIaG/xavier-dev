@@ -4,10 +4,12 @@
 # Purpose: report 31 / FEATURES V06 "S5 24 h soak": prove that temperatures, clocks, CmaFree, memory, the kernel log and the services stay flat over hours
 #          of mixed use, not only during the 20-minute checks of tiers 1/2.
 # Usage  : soak.sh [run] [options]          run in the foreground ON the board (as the desktop user, passwordless sudo); use `launch` or nohup
-#          soak.sh launch [--host xavier] [options]   from the workstation: copy soak/ + cuda-extended/ to ~/xavier-soak-bin on the board, start the
+#          soak.sh launch [--host HOST] [options]   from the workstation: copy soak/ + cuda-extended/ to ~/xavier-soak-bin on the board, start the
 #                                            runner detached (nohup setsid), print the run directory
-#          soak.sh status [--host xavier]    one cheap ssh: runner alive?, elapsed, phase/step, last sample, event counts, verdict
-#          soak.sh stop [--host xavier] [--now]   ask the runner to finish at the next step boundary (--now: kill the running step too); summary is written
+#          soak.sh status [--host HOST]    one cheap ssh: runner alive?, elapsed, phase/step, last sample, event counts, verdict
+#          soak.sh stop [--host HOST] [--now]   ask the runner to finish at the next step boundary (--now: kill the running step too); summary is written
+#          (HOST: --host, else XAVIER_HOST, else XOS_BOARD_HOST in ~/.config/xavier-os/config; there is no built-in board. ssh key/options: XOS_SSH_KEY, XOS_SSH_OPTS.
+#           On the board itself no host is needed. The desktop user defaults to the login user, override with SOAK_USER or the run's environment.)
 #          soak.sh summarize DIR             recompute DIR/summary.{json,tsv} from samples.tsv, events.tsv, steps.tsv (on the board or any copy)
 #          soak.sh summarize DIR --adjudicate [--cudx-grace-s N]   judge a finished/running run again, changing nothing: expected nvgpu `sm err state` ERRORs inside a cudx
 #                                            step or <= N s (30) after its end count as NOTE; prints RAW and ADJUDICATED verdicts, writes DIR/adjudicated.{tsv,json}, verdict.adjudicated
@@ -54,12 +56,16 @@ ROOT=$(cd "$HERE/.." && pwd)
 MODE=run
 case ${1:-} in run | launch | status | stop | summarize | _workload | _classify | _guard) MODE=$1; shift ;; esac
 
-HOST=${XAVIER_HOST:-xavier}
+# the workstation-side modes read ~/.config/xavier-os/config through the shared reader when this tree has it (on the board it does not, and does not need it)
+XOS_ENV_LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/../ship/lib/xos-env.sh
+# shellcheck source=../../ship/lib/xos-env.sh
+[[ ! -r $XOS_ENV_LIB ]] || source "$XOS_ENV_LIB"
+HOST=${XAVIER_HOST:-}
 OUT_ROOT=/var/tmp/xavier-soak HOURS=12 MINUTES='' IDLE_MIN=30 SAMPLE_S=60 GUARD_S=10 TAG='' IDLE2_S=120 HOURLY_S=3600
 TEMP_ABORT_C=80 CMA_ABORT_MIB=128 MODESET_MIN_CMA_MIB=256 POST_ABORT_MIN=15
 MODEL=/mnt/llm-models/Qwen3-8B-Q4_K_M.gguf LLAMA_ARGS='-fa 1 -p 128 -n 32 -r 1' LB_ARG='' PROFILE=auto
 NET_URL='http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz' NET_MIB=128 LAN_URL=''
-NO_CUDA=0 NO_DOCKER=0 NO_NET=0 NO_MODESET=0 NO_SHOT=0 DRY=0 NOW_KILL=0 LOCAL=0 ALLOW_FILE='' DESK_USER=${SOAK_USER:-user}
+NO_CUDA=0 NO_DOCKER=0 NO_NET=0 NO_MODESET=0 NO_SHOT=0 DRY=0 NOW_KILL=0 LOCAL=0 ALLOW_FILE='' DESK_USER=${SOAK_USER:-${SUDO_USER:-$(id -un)}}
 [[ -r /proc/device-tree/model ]] && grep -qai jetson /proc/device-tree/model && LOCAL=1 # on the board itself: no ssh hop
 SUMDIR='' ADJ=0
 # the nvgpu SM error that cuda-extended's planted out-of-bounds kernel (CUDX-14, compute-sanitizer) always logs: expected while a cudx step runs and CUDX_GRACE_S after it
@@ -124,11 +130,23 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # launch / status / stop: workstation side (ssh), nothing of the run logic
 # ---------------------------------------------------------------------------------------------------------------------------------------------
 BOARD_SSH=(ssh -o BatchMode=yes -o ConnectTimeout=6)
+if declare -F xos_cfg >/dev/null; then
+  _k=$(xos_cfg XOS_SSH_KEY || true); [[ -z $_k ]] || BOARD_SSH+=(-i "$_k")
+  _o=$(xos_cfg XOS_SSH_OPTS || true)
+  # shellcheck disable=SC2206
+  [[ -z $_o ]] || BOARD_SSH+=($_o)
+fi
+need_host() { # the board's ssh login: --host, XAVIER_HOST or XOS_BOARD_HOST; never a built-in value
+  [[ -z $HOST ]] || return 0
+  if declare -F xos_need_cfg >/dev/null; then HOST=$(xos_cfg XAVIER_HOST || xos_need_cfg "the board's ssh alias or user@host; XAVIER_HOST overrides it per run" XOS_BOARD_HOST) || exit 2
+  else echo "soak.sh: no board: pass --host HOST or set XAVIER_HOST" >&2; exit 2; fi
+}
 BIN_DIR='$HOME/xavier-soak-bin'
 
 do_launch() {
   local stamp quoted=''
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  need_host
   local a; for a in "${PASSTHRU[@]+"${PASSTHRU[@]}"}"; do quoted+=" $(printf '%q' "$a")"; done
   if ((DRY)); then
     echo "launch (dry run): copy $ROOT/{soak,cuda-extended} to $HOST:$BIN_DIR, then on the board:"
@@ -143,6 +161,7 @@ do_launch() {
 
 remote_or_local() { # SUBCOMMAND... : run `soak.sh SUBCOMMAND --local` on the board
   if ((LOCAL)); then return 0; fi
+  need_host
   local a="$1"; shift
   "${BOARD_SSH[@]}" "$HOST" "bash $BIN_DIR/soak/soak.sh $a --local --out-root $OUT_ROOT $*" || exit 3
   exit 0
