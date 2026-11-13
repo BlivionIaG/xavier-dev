@@ -5,7 +5,7 @@ One page. Details and every verified row: [`FEATURES.md`](./FEATURES.md) (single
 
 **Soak: the 12 h soak is IN PROGRESS** (started 2026-11-13T12:16Z, `soak.sh`, results in `/var/tmp/xavier-soak/` on the board). **No result is claimed**; the soak result, 5 warm reboots and the final validation are pending (report 31 §7).
 
-Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 41, BROKEN 6, NOT-TESTED 37, NOT-PLANNED 16, total 160.
+Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 41, BROKEN 6, NOT-TESTED 39, NOT-PLANNED 16, total 162.
 
 ## Boot menu (extlinux, TIMEOUT 3.0 s; the digit is read from the serial console only)
 
