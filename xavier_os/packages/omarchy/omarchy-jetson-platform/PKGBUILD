@@ -58,7 +58,7 @@ sha256sums=('0f03d87a8cf405fc2d39f524905ea84cc36115888bd459237546c9cc9a95c921'
             '474be729ceda5705dbb10c66f0ffbec1cbb0d4237c994663eedbe05588d72451'
             'eb76fa4a6c3a81066cb8daeece3c8e73718d0399e7348643375cacef9a84479d'
             '6fdcb8b80ba9147ba683bf36cb80c052755067d86e1a667ffcd5eee7d0719b25'
-            'd663f21a6e29bfb39fe4749387feff1efd3118919b16cf5a5657032882bdf0c6')
+            '535401eff0921563288994a24d8f0a6ccd77d3d399c4d153c51bfa5333c77103')
 
 # Operations omarchy-lifecycle-dispatch may call on aarch64-jetson (see the
 # patched docs/lifecycle-dispatch.md in omarchy-lite). The dispatcher requires
