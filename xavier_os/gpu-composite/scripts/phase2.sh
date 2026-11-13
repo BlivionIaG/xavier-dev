@@ -28,6 +28,25 @@ die() { echo "FAIL: $*" >&2; exit 1; }
 # the compositor must never be left stopped: every command that stops SDDM restarts it on exit, success or not
 SDDM_STOPPED=0
 restore_desktop() { ((SDDM_STOPPED)) && { echo "restarting sddm"; sudo systemctl start sddm; SDDM_STOPPED=0; } || true; }
+# after sddm is back: wait until the autologin session's Hyprland answers hyprctl (about 35-60 s), then prove the real output with a grim
+# screenshot; a restored desktop has > 10000 colours (a black frame has 1)
+wait_desktop() {
+  local label=$1 i rt=/run/user/$(id -u) sig
+  export XDG_RUNTIME_DIR=$rt
+  for i in $(seq 1 90); do
+    sig=$(ls -t "$rt"/hypr 2>/dev/null | head -1)
+    if [[ -n $sig ]] && HYPRLAND_INSTANCE_SIGNATURE=$sig hyprctl monitors >/dev/null 2>&1; then export HYPRLAND_INSTANCE_SIGNATURE=$sig; break; fi
+    sleep 2
+  done
+  for i in $(seq 1 20); do
+    sleep 4
+    M_COLOURS=0
+    m_screenshot "$label" >/dev/null 2>&1 || continue
+    [[ ${M_COLOURS:-0} =~ ^[0-9]+$ ]] && ((M_COLOURS > 10000)) && break
+  done
+  m_screenshot "$label" || echo "FAIL: no screenshot of the restored desktop"
+  [[ ${M_COLOURS:-0} =~ ^[0-9]+$ ]] && ((M_COLOURS > 10000)) && echo "desktop restored: $M_COLOURS colours" || echo "WARNING: restored desktop screenshot has ${M_COLOURS:-?} colours"
+}
 stop_desktop() {
   gpuc_cma_ok || die "CmaFree $(gpuc_cma_free_mib) MiB below $GPUC_CMA_MIN_MIB MiB: no display experiment"
   trap restore_desktop EXIT INT TERM
@@ -90,7 +109,7 @@ cmd_g0_kms() {
   echo "--- static pattern + display CRC (cpu/gpu vs direct must agree if the controller scans out the same pixels)"
   sudo env "${EA[@]}" "$GPUC/probes/kms_present" --card "$card" --render "$render" --copy "$mode" --seconds 3 --static ${crc:+--crc-file "$crc"} | tee "$GPUC_OUT/kms_present-$mode-static.txt"
   restore_desktop
-  sleep 20
+  wait_desktop "g0b-kms-$mode-restored"
   m_end "g0b-kms-$mode"
 }
 
@@ -103,17 +122,19 @@ cmd_g1_aq() {
   mapfile -t EA < <(envargs)
   # the loader reads LD_LIBRARY_PATH once: the patched library first, then NVIDIA's private dirs. AQ_SCOPE_* is the session flavour,
   # the probes use the plain variables; aq_gpu_test is its own process so both are harmless.
+  local X=(); [[ -n ${AQ_TRACE:-} ]] && X+=(AQ_TRACE=1); [[ -n ${AQ_GBM_RENDER_NODE_OFF:-} ]] || X+=(AQ_GBM_RENDER_NODE=1)
   sudo env "${EA[@]}" "LD_LIBRARY_PATH=$GPUC_PREFIX/lib:$(printf '%s\n' "${EA[@]}" | sed -n 's/^LD_LIBRARY_PATH=//p')" \
-    "AQ_DRM_DEVICES=$GPUC_DRM_DEVICE" "AQ_SCANOUT_COPY=$mode" AQ_COPY_STATS=1 \
-    LIBSEAT_BACKEND=builtin "$GPUC/probes/aq_gpu_test" --frames "$frames" | tee "$GPUC_OUT/aq_gpu_test-$mode.txt"
+    "AQ_DRM_DEVICES=$GPUC_DRM_DEVICE" "AQ_SCANOUT_COPY=$mode" AQ_COPY_STATS=1 "${X[@]}" \
+    timeout 120 seatd-launch -- "$GPUC/probes/aq_gpu_test" --frames "$frames" 2>&1 | tee "$GPUC_OUT/aq_gpu_test-$mode.txt" || true
   restore_desktop
-  sleep 20
+  wait_desktop "g1-aq-$mode-restored"
   m_end "g1-aq-$mode"
 }
 
 cmd_g2_install() {
   gpuc_cma_ok || die "CmaFree below the guard"
-  local pkg; pkg=$(ls "$GPUC"/pkg/aquamarine-xavier-gpu-*.pkg.tar.zst | tail -1)
+  local pkg; pkg=$(ls "$GPUC"/pkg/aquamarine-xavier-gpu-*.pkg.tar.* | tail -1)
+  echo "stock aquamarine for rollback: $(pacman -Q aquamarine) (untouched)"
   echo "installing $pkg (files: /opt/xavier-gpu/lib/libaquamarine.so.15* only; the stock aquamarine in /usr/lib is untouched)"
   sudo pacman -U --noconfirm "$pkg"
   bash "$here/../session/setup-private-dirs.sh"

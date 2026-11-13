@@ -7,7 +7,12 @@
 GPUC_OUT=${GPUC_OUT:-$HOME/gpuc-runs/$(date -u +%Y%m%dT%H%M%SZ)}
 mkdir -p "$GPUC_OUT"
 
-m_cma() { awk '/^CmaFree:/ { printf "%d", $2 / 1024 }' /proc/meminfo; }
+# CmaFree is read AFTER dropping the clean page cache (the cache lands in the CMA pool and hides the real figure; report 33 §8)
+m_cached() { awk '/^Cached:/ { printf "%d", $2 / 1024 }' /proc/meminfo; }
+m_cma() {
+  declare -F gpuc_drop_caches >/dev/null && gpuc_drop_caches
+  awk '/^CmaFree:/ { printf "%d", $2 / 1024 }' /proc/meminfo
+}
 
 m_temps() {
   local z
@@ -36,6 +41,7 @@ m_begin() {
   local label=$1
   M_LABEL=$label
   M_T0=$(date +%s.%N)
+  M_CACHED0=$(m_cached)
   M_CMA0=$(m_cma)
   M_J0=$(m_cpu_jiffies)
   M_CURSOR=$(journalctl -k -n 0 --show-cursor 2>/dev/null | sed -n 's/^-- cursor: //p')
@@ -44,7 +50,7 @@ m_begin() {
   {
     echo "== $label begin $(date -u +%FT%TZ)"
     echo "kernel $(uname -r)"
-    echo "CmaFree_before_MiB $M_CMA0"
+    echo "CmaFree_before_MiB $M_CMA0 (after drop_caches; Cached before the drop ${M_CACHED0} MiB)"
     echo "temps_before $(m_temps)"
     echo "gpu_load_before $(m_gpu_load)"
   } | tee "$GPUC_OUT/$label.metrics.txt"
@@ -83,7 +89,8 @@ m_end() {
 
 # grim screenshot of the real output + colour count (a black or single-colour screen shows up as < 100 colours)
 m_screenshot() {
-  local label=$1 out=${2:-} png=$GPUC_OUT/$label.png
+  local label=$1 out=${2:-} png
+  png=$GPUC_OUT/$label.png
   export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
   if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
     WAYLAND_DISPLAY=$(cd "$XDG_RUNTIME_DIR" && ls wayland-[0-9]* 2>/dev/null | grep -v lock | head -1)
@@ -92,5 +99,6 @@ m_screenshot() {
   if [[ -n $out ]]; then grim -o "$out" "$png"; else grim "$png"; fi || { echo "grim failed" | tee -a "$GPUC_OUT/$label.metrics.txt"; return 1; }
   local colours
   colours=$(magick identify -format '%k' "$png" 2>/dev/null || convert "$png" -format '%k' info: 2>/dev/null || echo "?")
+  M_COLOURS=$colours
   echo "screenshot $png colours $colours size $(stat -c %s "$png") bytes" | tee -a "$GPUC_OUT/$label.metrics.txt"
 }

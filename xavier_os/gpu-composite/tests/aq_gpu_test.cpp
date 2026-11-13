@@ -222,6 +222,11 @@ static bool renderAndCommit() {
     if (!output || !output->swapchain)
         return false;
 
+    // aquamarine's own renderer makes its EGL context current while the backend starts and during commits: reclaim the thread
+    if (!eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx)) {
+        std::cout << "[FAIL] eglMakeCurrent in the frame handler failed: 0x" << std::hex << eglGetError() << std::dec << "\n";
+        return false;
+    }
     const double t0  = nowMs();
     int          age = 0;
     auto         buf = output->swapchain->next(&age);

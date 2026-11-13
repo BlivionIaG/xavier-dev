@@ -10,8 +10,8 @@ cd "$W/gpu-composite/pkgbuilds/aquamarine-xavier-gpu"
 # deps are baked into the image; --nodeps avoids sudo/pacman, the check() step runs the hardware-free unit tests
 nice -n 19 makepkg -f --nodeps --noconfirm --skippgpcheck 2>&1 | tail -60
 ls -la "$PKGDEST"
-for p in "$PKGDEST"/*.pkg.tar.zst; do
+for p in "$PKGDEST"/*.pkg.tar.*; do
   echo "== $p"
-  bsdtar -tf "$p" 2>/dev/null || tar --zstd -tf "$p"
+  tar -tf "$p"
   sha256sum "$p"
 done

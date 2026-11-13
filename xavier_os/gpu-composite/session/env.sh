@@ -26,13 +26,40 @@ GPUC_DRM_DEVICE=${GPUC_DRM_DEVICE:-/dev/dri/by-path/platform-13e00000.host1x-car
 GPUC_CMA_MIN_MIB=${GPUC_CMA_MIN_MIB:-256}
 
 GPUC_MEMINFO=${GPUC_MEMINFO:-/proc/meminfo}
-gpuc_cma_free_mib() { awk '/^CmaFree:/ { printf "%d", $2 / 1024 }' "$GPUC_MEMINFO"; }
+GPUC_CACHE_EXCUSE_MIB=${GPUC_CACHE_EXCUSE_MIB:-1024}
 
-# 0 = safe to run a display experiment (ADR 0013: CmaFree >= 256 MiB)
+# Clean page cache lands in the CMA pool (a 14 GB write took CmaFree 402 -> 12 MiB in 5 s; drop_caches restores it at once, Hyprland
+# modesets still worked at 28 MiB), so raw CmaFree says nothing while the cache is large: every reading drops clean caches first.
+# GPUC_DROP_OK is 1 when the drop was possible (root or sudo -n), 0 otherwise (GPUC_NO_DROP=1 skips it, for the hardware-free tests).
+GPUC_DROP_OK=0
+gpuc_drop_caches() {
+  GPUC_DROP_OK=0
+  [[ -n ${GPUC_NO_DROP:-} ]] && return 0
+  sync
+  if [[ -w /proc/sys/vm/drop_caches ]]; then
+    echo 1 >/proc/sys/vm/drop_caches && GPUC_DROP_OK=1
+  elif echo 1 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null 2>&1; then
+    GPUC_DROP_OK=1
+  fi
+  return 0
+}
+gpuc_cached_mib() { awk '/^Cached:/ { printf "%d", $2 / 1024 }' "$GPUC_MEMINFO"; }
+gpuc_cma_free_mib() { gpuc_drop_caches; awk '/^CmaFree:/ { printf "%d", $2 / 1024 }' "$GPUC_MEMINFO"; }
+
+# 0 = safe to run a display experiment (ADR 0013: CmaFree >= 256 MiB after dropping the clean page cache). Without the ability to drop
+# it (no sudo -n in the session), a low CmaFree is excused when the cache itself is >= 1 GiB (it is the cache, not a leak).
 gpuc_cma_ok() {
-  local f
-  f=$(gpuc_cma_free_mib)
-  [[ -n $f ]] && ((f >= GPUC_CMA_MIN_MIB))
+  local f c
+  gpuc_drop_caches
+  f=$(awk '/^CmaFree:/ { printf "%d", $2 / 1024 }' "$GPUC_MEMINFO")
+  c=$(gpuc_cached_mib)
+  [[ -n $f ]] || return 1
+  ((f >= GPUC_CMA_MIN_MIB)) && return 0
+  if ((GPUC_DROP_OK == 0)) && [[ -n $c ]] && ((c >= GPUC_CACHE_EXCUSE_MIB)); then
+    echo "gpuc: CmaFree ${f} MiB but Cached ${c} MiB and no drop_caches right: treating as page cache, not a leak" >&2
+    return 0
+  fi
+  return 1
 }
 
 gpuc_nv_present() {
@@ -51,7 +78,20 @@ gpuc_env_session() {
   export AQ_SCOPE_EGL_VENDOR_DIRS="$GPUC_VENDOR_DIR"
   export AQ_SCOPE_EGL_PLATFORM_DIRS="$GPUC_PLATFORM_DIR"
   export AQ_SCOPE_GBM_BACKENDS_PATH="$GPUC_GBM_DIR"
+  # G0.1 measured: NVIDIA's EGL device names /dev/dri/card0 for the tegra-drm device that is card1 (renderD128), so Hyprland's own
+  # eglDeviceFromDRMFD() finds no match and takes its GBM-platform fallback (gbm_create_device on the render node), which needs the NVIDIA
+  # GBM backend in ITS process: this one variable cannot be scoped (children inherit it; only Mesa gbm_create_device callers see it).
+  export GBM_BACKENDS_PATH="$GPUC_GBM_DIR"
+  export AQ_GBM_RENDER_NODE=1
+  # G2 measured: Hyprland 0.57.2 initDRMFormats() sorts the EGL modifiers with a comparator that is true for every pair (not a strict
+  # weak ordering); with NVIDIA's 24 renderable + LINEAR + INVALID modifiers libstdc++'s unguarded insertion sort runs off the array and the
+  # compositor SEGVs at start (core: memchr on string data from std::sort). <= 16 modifiers sort safely: HYPRLAND_EGL_NO_MODIFIERS=1
+  # advertises {LINEAR, INVALID} only (clients and the output swapchain then use implicit modifiers); AQ_GBM_QUERY_MODIFIER (patch 0002)
+  # makes aquamarine read back the modifier NVIDIA's GBM really picked (0x3000000004fe014) so AddFB2WithModifiers gets it.
+  export HYPRLAND_EGL_NO_MODIFIERS=1
+  export AQ_GBM_QUERY_MODIFIER=1
   export AQ_DRM_DEVICES="$GPUC_DRM_DEVICE"
-  export AQ_SCANOUT_COPY="${AQ_SCANOUT_COPY:-auto}"
+  # G0.3/G0.4 measured: the plane takes NVIDIA's kind-0xfe GBM bo directly (60 fps at 3840x2160, 0 missed vblanks); the CPU copy costs 14-30 ms/frame
+  export AQ_SCANOUT_COPY="${AQ_SCANOUT_COPY:-off}"
   export XAVIER_GPU_SESSION=1
 }

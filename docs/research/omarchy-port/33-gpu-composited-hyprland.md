@@ -1,6 +1,6 @@
 # 33 — GPU-composited Hyprland on the Xavier (GV11B through NVIDIA EGL)
 
-Status: **PHASE 1 complete (off-board, zero board contact). PHASE 2 (board runs) not started: it waits for Main's "BOARD GO".**
+Status: **PHASE 1 (off-board) and PHASE 2 G0, G1, G2 (board, after Main's BOARD GO) done; §11 holds the measurements.** An opt-in GPU-composited Hyprland session runs on the Xavier (direct scanout of NVIDIA's block-linear buffers); the default session is still the software one.
 Date: 2026-11-13. Author: GpuComposite. Scope: D06 (GPU-accelerated desktop), ADR 0016 (Proposed).
 
 **What is verified, and what is not.** Verified in Phase 1: the source trace below (read from the exact versions installed on the board, aquamarine 0.16.0 / Hyprland 0.57.2 / hyprutils 0.14.3), that the patch series applies to pristine aquamarine v0.16.0 and reproduces the working tree byte for byte, the session wrapper's guard logic (`tests/session_test.sh`, 8 checks, ran on the dev host), and what the aarch64 container build of §8 reports. **Nothing that touches the GPU, EGL, KMS or the board has been run.** Every statement about runtime behaviour of NVIDIA EGL/GBM is from report 28's measurements or is labelled `[INFERENCE]`. Effort and odds in §6 are re-estimates from reading the code, not measurements.
@@ -120,9 +120,62 @@ Built on build-host (`~/xavier-build/GpuComposite/`, Docker `--platform linux/ar
 * Patched aquamarine 0.16.0 (patches 0001-0004) compiles; the unit tests `scanoutCopy` (new), `output`, `attachments` print `UNIT TESTS: PASS`. `libaquamarine.so.0.16.0` (1 736 416 B, sha256 `883f229f405df527c3fe6691789d4de72eb6f2120060a548674f3ce5131652c4`, SONAME `libaquamarine.so.15`, NEEDED libEGL/libGLESv2/libgbm/libdrm/libhyprutils.so.13/...) is in `out/aquamarine-xavier-gpu/opt/xavier-gpu/lib/`.
 * The five G0/G1 programs compiled (`out/probes/`: `egl_probe`, `dmabuf_probe`, `copy_bench`, `kms_present`, `aq_gpu_test`). The first build attempts found two real defects, fixed in the patches: a wrong `CDRMRenderer::attempt` overload in the GBM-platform fallback of 0001, and the cursor swapchain not using the dumb allocator in copy mode.
 * **Build-environment finding:** GCC 16.1.1 `cc1plus` under qemu-user segfaults on `src/backend/drm/DRM.cpp` at every -O level, also for pristine upstream aquamarine (not our patches); a 1 GiB guest stack (`QEMU_STACK_SIZE=1073741824`, set in `scripts/build.sh`) lets it compile.
-* Candidate package `aquamarine-xavier-gpu` (`build.sh pkg`, qemu, no ccache hits): **still compiling when this report was committed, so no package file or checksum is claimed here.** Result: `~/xavier-build/GpuComposite/logs/pkg1.log`, file in `out/pkg/`. Not installed anywhere.
+* Candidate package `aquamarine-xavier-gpu-0.16.0-1-aarch64.pkg.tar.xz` (388 672 B, sha256 `5b7c460c98742f6c09587949cd9b36fd9697163cf659e5958e1cbb832eeb3a6f`, built in the container with the unit tests as `check()`): files `/opt/xavier-gpu/lib/libaquamarine.so.0.16.0` + `.so.15` + the licence only. Installed on the board in Phase 2 (§11); stock `aquamarine 0.16.0-1` is untouched.
 
 ## 10. Open items for Main
 
-* Counts in `docs/status/FEATURES.md` change (two NOT-TESTED rows added): sync CURRENT.md / AGENTS.md counts.
-* Phase 2 needs: BOARD GO after the soak (about 2026-11-14T00:20Z), and an explicit go for `g2-install` (system change) and for stopping SDDM in `g0-kms`/`g1-aq`.
+* Counts in `docs/status/FEATURES.md` changed (D09 now WORKS-WITH-CAVEAT, D10 NOT-TESTED): sync CURRENT.md / AGENTS.md counts (see the table in FEATURES.md).
+* A human must look at the TV in the GPU session (opt-in entry "Omarchy (GPU compositing, experimental)"): scanout pixel correctness (tiling artefacts, cursor) is NOT machine-verified, see §11.6.
+
+## 11. PHASE 2 results (board, 2026-11-13 14:37-15:13Z, kernel 6.18.63-xavier3-gpu, evidence in `xavier_os/gpu-composite/evidence/2026-11-13/`)
+
+Snapshots: `docs/research/state-snapshots/pre-gpu-composite-20261113.txt` and `post-gpu-composite-20261113.txt`. All CmaFree values are read after `sync; echo 1 > drop_caches` (Main's finding: clean page cache lands in the CMA pool); the wrapper, `metrics.sh` and `phase2.sh` do the same and log the cached MiB.
+
+### 11.1 G0a probes (desktop running, no DRM master)
+
+* `egl_probe`: NVIDIA EGL 1.5, GLES 3.2 NVIDIA 540.5.0 "NVIDIA Tegra Xavier (nvgpu)/integrated"; every `AQ_REQUIRED_PROCS` entry present; `eglDupNativeFenceFDANDROID` returns a real fd that signals; `eglWaitSyncKHR` on an imported fence OK. GBM backend `tegra`, bo XR24 flags SCANOUT|RENDERING gets modifier `0x3000000004fe013/14`; explicit LINEAR allocation works. EGL XR24 table: 24 renderable (kind 0xfe and compressed 0xdb) + LINEAR external-only. **Blocker 2 resolved differently from the guess:** NVIDIA's EGL device 0 reports `drm-file=/dev/dri/card0` (tegra-drm is card1) and `render-node=/dev/dri/renderD128`; the device-platform display on renderD128 and the GBM-platform display on renderD128 both initialise, on the card node the GBM-platform display fails (EGL_NO_DISPLAY). Consequence: aquamarine's and Hyprland's `EGL_DRM_DEVICE_FILE_EXT` match finds nothing; aquamarine needs our GBM-platform fallback (0001), Hyprland falls back by itself (§2.2) but needs `GBM_BACKENDS_PATH` in its own process.
+* `dmabuf_probe` (the decisive result): **the display plane accepts XR24 modifiers LINEAR, NVIDIA kind 0, kind 0xfe (`0x3000000000fe010..15`, `0x3000000004fe010..15`)**, so patch 0402 is live; `AddFB2WithModifiers` of NVIDIA's own GBM bo (`0x3000000004fe014`) is **accepted** (T6 PASS). A GBM bo imports as a renderbuffer FBO, complete, `glClear` readback correct. **The GPU cannot render into a dumb LINEAR dma-buf** (renderbuffer FBO status 0x8cd6; LINEAR is external-only; it can only sample it through `GL_TEXTURE_EXTERNAL_OES`, T3 PASS, T2 `GL_TEXTURE_2D` fails): the GPU-copy path is dead, only a CPU readback can fill a KMS dumb buffer.
+* `copy_bench` (synthetic 6 layer 9-tap blur frame; ms per frame, readback rows are the cost of the CPU copy only): 1920x1080: render 9.52 ms; readback to malloc 10.21 ms (775 MB/s); readback into the mmap'd dumb buffer 14.42 ms (549 MB/s); 5 % damage band 3.26 ms. 3840x2160: render 19.92 ms; readback to malloc 20.07 ms; into the dumb buffer 30.53 ms (1036 MB/s); damage band 9.19 ms. **Copy mode cannot hold 4K60 and is marginal at 1080p60** (render + 14.4 ms > 16.7 ms on a heavy frame). CmaFree unchanged, kernel log clean, temps 41-44 C.
+
+### 11.2 G0b `kms_present direct` (SDDM stopped by the trap-guarded runner, restored)
+
+Two GBM bos with a plane-accepted modifier (12 modifiers in the intersection), modeset to **3840x2160@60** and 181 frames of the animated 6-layer scene: **60.0 fps, 0 missed vblanks**, render 5.64 ms avg (p95 6.32), flip interval 16.67 ms, process CPU 32 % of one core, original CRTC state restored, kernel log clean, CmaFree back (-56 MiB during, 406 after). The display CRC debugfs was not available, so equality with a CPU-rendered frame was not machine-checked. The `cpu`/`gpu` kms modes were not run: §11.1 already shows them as dead or marginal.
+
+### 11.3 G1 `aq_gpu_test` (patched libaquamarine alone, via seatd-launch)
+
+(`LIBSEAT_BACKEND=builtin` does not exist in this libseat: the runner uses `seatd-launch`.) Aquamarine with patches 0001-0004: tegra driver detected, explicit device list, render-node GBM allocator, swapchain of 3 XR24 3840x2160 kind-0xfe buffers (`0x3000000004fe014`), the EGL device lookup fails as predicted and our GBM-platform fallback creates the renderer on renderD128 ("NVIDIA Tegra Xavier (nvgpu)"), the first frame is committed with a modeset (the plane takes the buffer). The test program's own GL then stopped after 1 frame (swapchain FBO incomplete: its EGL context was no longer current after aquamarine's commit; the program was fixed to re-make its context current each frame but not re-run, G2 supersedes it); the aquamarine side of the test was fine.
+
+### 11.4 G2 Hyprland, opt-in session `omarchy-gpu`
+
+Install: `pacman -U` of the candidate package (stock `aquamarine 0.16.0-1` recorded, untouched), our NVIDIA-only vendor JSON in `~/.local/share/xavier-gpu`, SDDM entry `/usr/share/wayland-sessions/omarchy-gpu.desktop` (the stock `omarchy.desktop` Exec wrapped by `/opt/xavier-gpu/session/xavier-gpu-session`), one-shot autologin override `/etc/sddm.conf.d/99-xavier-gpu-once.conf` (removed again).
+
+* **Hyprland 0.57.2 bug found and worked around (no Hyprland patch):** with NVIDIA's 24 renderable + LINEAR + INVALID modifiers (26 > 16) `CHyprOpenGLImpl::initDRMFormats()` SEGVs at start: its modifier sort comparator returns true for every pair (not a strict weak ordering), libstdc++'s unguarded insertion sort runs off the array (core: `memchr` on the characters of a modifier name; gdb on the coredump). Workaround in the session env: `HYPRLAND_EGL_NO_MODIFIERS=1` (Hyprland advertises LINEAR + INVALID only) and `AQ_GBM_QUERY_MODIFIER=1` (our patch 0002 reads back the modifier NVIDIA picked, so `AddFB2WithModifiers` is right).
+* **uwsm passes the wrapper's environment to the compositor unit** (and to every user unit of the session): `LD_LIBRARY_PATH`, `GBM_BACKENDS_PATH`, `HYPRLAND_EGL_NO_MODIFIERS`, `AQ_*`. The vendor-dir variables stay aquamarine-scoped, `GBM_BACKENDS_PATH` could not be scoped (Hyprland's own GBM fallback needs it), so it is session-global. Clients that call Mesa `gbm_create_device` on the tegra node would get NVIDIA's backend; none was seen failing, not systematically tested.
+* **Result:** the session starts (about 25 s from `systemctl restart sddm`), Hyprland has `/dev/nvgpu/igpu0/ctrl`, `/dev/nvmap` and 3 nvgpu GV11B TSG channels open and maps `libEGL_nvidia`/`libnvidia-eglcore`/`libnvidia-glsi` (the software session has 0 nvgpu fds and llvmpipe); `hyprctl systeminfo`: "Explicit sync: supported" (EGL fence), GL 3.2, FP16 supported, backend drm; `grim` of the real output: 1080p, 203 816 colours. `[INFERENCE]` Hyprland's own EGL took its GBM-platform fallback (the device-file mismatch of §11.1 says so; its own log lines after config load are not written to `hyprland.log`).
+* **Load comparison** (same script `scripts/anim_bench.sh`: workspace slide animation every 0.5 s with two `foot` windows, Hyprland 0.57 Lua `hyprctl eval`; the first two GPU lines in `anim_bench.txt` (1 % CPU) are INVALID, the old `hyprctl dispatch` syntax did nothing):
+
+| session | mode | Hyprland CPU (% of one core) | whole machine (% of 8 cores) |
+|---|---|---|---|
+| software (llvmpipe) | 1080p60 | 89 | 20 |
+| GPU, direct scanout | 1080p60 | 14 | 14 |
+| software (llvmpipe) | 3840x2160@60 | **553** | **84** |
+| GPU, direct scanout | 3840x2160@60 | **13** (30 s) / 13 (150 s) | **15** |
+
+  The GV11B `load` node read max 47 % during the 150 s 4K run (it reads 0 between samples at light load). 150 s at 4K60 with animation: no crash, no kernel message (nvgpu/nvmap/host1x/tegra/drm/BUG/WARN/fault/smmu filter empty), temps 42-43 C, CmaFree 404 -> 376 MiB after dropping caches (the 4K buffers and two `foot` windows; not tracked further), 1080p restored by Lua `hl.monitor`.
+* The GPU session is NOT the default: after the runs the one-shot autologin override was removed, SDDM restarted into the stock session and verified with a `grim` screenshot (203 730 colours, 1080p, 0 nvgpu fds). `omarchy-gpu` stays selectable in the greeter; the kill switch is `phase2.sh rollback`.
+
+### 11.5 Hazards seen
+
+* After a GPU session the **first** `systemctl restart sddm` twice ended with "Auth: sddm-helper exited with 1" (no session, no greeter); a second restart fixed it (a lingering user manager session `363 ... manager`). `g2-select` + restart therefore needs a check and a retry; the runner now waits for Hyprland and restarts again if absent.
+* The wrapper's crash-loop guard (2 sessions < 45 s) never triggered a software fallback in these runs because the two early crashes were caught and fixed in between; the fallback logic itself was only tested hardware-free.
+
+### 11.6 Not verified (honest list)
+
+* **Scanout pixels:** `grim` copies the compositor's buffer (the same memory the plane scans), the DC CRC debugfs file was absent: whether the TV shows the block-linear image without tiling artefacts is **not machine-verified**. A human looking at the TV in the GPU session is the check; the 60 fps / 0 missed vblank / accepted modeset results say the display controller consumes the buffers.
+* Hardware cursor (cursor plane takes 64x64 AR24 only; whether NVIDIA's cursor bo lands on it) and cursor sync in direct mode: not checked; Hyprland falls back to a software cursor by itself if the plane rejects the buffer.
+* GL clients on the GPU and explicit sync (G3): not attempted: needs kernel patch 0410 (a module change, outside Main's GO) and NVIDIA clients without egl-wayland. All clients stay llvmpipe.
+* Soak: 150 s at 4K60 only, no multi-hour run of the GPU session.
+
+### 11.7 Re-estimate after measurement
+
+Compositor-only GPU rendering was done in one board session with direct scanout (no copy), against the Phase-1 estimate of 2-3 board-days at ~65 %: the largest costs were two Hyprland/aquamarine integration bugs (the EGL device naming and the sort UB), not the GPU stack. What remains of "D06" is clients: G3 stays 2-4+ weeks at ~25 % (unchanged, not measured).
