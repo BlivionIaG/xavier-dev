@@ -86,7 +86,7 @@ cmd_c0() {
   label=c0-$variant
   need_gpu_session; guard
   [[ -x $G3/bin/wl_egl_client ]] || die "$G3/bin/wl_egl_client missing (build.sh g3 on the build host, rsync out/g3 to $G3)"
-  [[ -d $GPUC_PLATFORM_ROOT/$variant ]] || die "run g3-stage first"
+  [[ -d $GPUC_PKG_PLATFORM_ROOT/$variant || -d $GPUC_PLATFORM_ROOT/$variant ]] || die "no EGL platform dir for '$variant' (packaged: $GPUC_PKG_PLATFORM_ROOT, hand-staged: run g3-stage)"
   m_begin "$label"
   ls "$HOME/.cache/hyprland" 2>/dev/null | sort > "$GPUC_OUT/$label.crashreports.before"
   (
