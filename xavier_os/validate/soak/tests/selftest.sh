@@ -92,5 +92,36 @@ check "E: event inside the step window -> PASS"           0 "$rc"
 D=$W/f; mkrun "$D"; ev "$D" 150 NOTE dmesg "$SM"
 check "F: no ERROR at all -> PASS"                        0 "$(adj "$D" >/dev/null; echo $?)"
 
+# --- page-cache aware CmaFree abort rule (report 31) ------------------------------------------------------------------------------------------
+# meminfo fixture: raw CmaFree 28 MiB filled by 9000 MiB of clean cache; the drop command either gives the pool back (402 MiB) or does nothing
+mem() { printf 'MemTotal: 31867088 kB\nCmaTotal: 524288 kB\nCmaFree: %d kB\nCached: %d kB\n' "$(($2 * 1024))" "$(($3 * 1024))" >"$1"; } # FILE CMA_MIB CACHED_MIB
+guard() { SOAK_RUN_DIR=$1 SOAK_MEMINFO=$2 SOAK_DROP_WAIT=0 SOAK_DROP_CMD=$3 bash "$SOAK" _guard >/dev/null 2>&1; } # RUNDIR MEMINFO DROPCMD
+M=$W/meminfo; GR=$W/g1
+mem "$M" 28 9000
+guard "$GR" "$M" "printf 'CmaTotal: 524288 kB\nCmaFree: %d kB\nCached: 1024 kB\n' $((402 * 1024)) >\"\$SOAK_MEMINFO\""
+check "G1: low CmaFree that drop_caches gives back: no abort"          "no" "$([[ -e $GR/abort.reason ]] && echo yes || echo no)"
+check "G1: NOTE event names the cache size and both readings"          1 "$(grep -c 'NOTE.*CmaFree low but recovered after drop_caches (cache 9000 MiB): 28 -> 402 MiB' "$GR/events.tsv")"
+GR=$W/g2; mem "$M" 28 9000
+guard "$GR" "$M" true
+check "G2: still low after the drop: abort"                            "yes" "$([[ -e $GR/abort.reason ]] && echo yes || echo no)"
+check "G2: abort reason names raw, post-drop value and cache"          1 "$(grep -c 'CmaFree 28 MiB < 128 MiB, still 28 MiB after sync + drop_caches (page cache 9000 MiB)' "$GR/abort.reason")"
+GR=$W/g3; mem "$M" 402 300
+guard "$GR" "$M" "echo drop-must-not-run >\"$W/dropped\""
+check "G3: healthy CmaFree: no abort, no event, no drop"               "no no no" "$([[ -e $GR/abort.reason ]] && echo yes || echo no) $([[ -s $GR/events.tsv ]] && echo yes || echo no) $([[ -e $W/dropped ]] && echo yes || echo no)"
+
+# summary: the new samples columns give the post-drop CmaFree trend; old columns are untouched
+D=$W/s; mkdir -p "$D"
+printf 'ts\tepoch\telapsed_s\tphase\tstep\tcma_free_mib\tcached_mib\tcma_free_after_drop_mib\n' >"$D/samples.tsv"
+for r in "0 idle 400 100 400" "600 idle 380 2000 401" "1200 load-cuda 30 9000 -" "1800 idle 120 5000 402"; do
+  set -- $r; printf 'x\t%s\t%s\t%s\t-\t%s\t%s\t%s\n' "$((1000 + $1))" "$1" "$2" "$3" "$4" "$5" >>"$D/samples.tsv"
+done
+printf 'PLAN_S=1800\n' >"$D/run.env"; : >"$D/events.tsv"; : >"$D/steps.tsv"
+bash "$SOAK" summarize "$D" >/dev/null 2>&1
+check "S: summary.tsv keeps the raw CMA first/last (cache-polluted)"   "400 120" "$(awk -F'\t' '$1=="cma_first_last_mib"{print $2}' "$D/summary.tsv")"
+check "S: summary.tsv has the post-drop first/last"                    "400 402" "$(awk -F'\t' '$1=="cma_after_drop_first_last_mib"{print $2}' "$D/summary.tsv")"
+check "S: summary.json post-drop last"                                 402 "$(jq -r .cma.after_drop_last_mib "$D/summary.json" 2>/dev/null)"
+check "S: cached_mib is a summarized metric"                           9000 "$(jq -r .metrics.cached_mib.max "$D/summary.json" 2>/dev/null)"
+check "S: post-drop samples count only the numeric rows (n=3)"         3 "$(jq -r .metrics.cma_free_after_drop_mib.n "$D/summary.json" 2>/dev/null)"
+
 echo "soak selftest: $pass passed, $fail failed"
 ((fail == 0))

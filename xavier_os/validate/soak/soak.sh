@@ -33,8 +33,9 @@
 #             fan PWM/state, docker containers, nv-update-verifier state, Hyprland pid/mode/DPMS/lock, new dmesg and journal-error lines (cumulative counters).
 #             Every 10 s the guard checks the abort rules and classifies new dmesg lines: FATAL (Oops/BUG/hung task/panic/lockup), ERROR (nvgpu/drm/oom/cma/
 #             storage/thermal errors, kernel WARNINGs), NOTE (known benign: nvgpu `sm err state` while cuda-extended runs, eqosw, CQE recovery, ...).
-# Abort     : temperature > 80 C, CmaFree < 128 MiB, any FATAL line: the running load is killed, no further load starts, sampling goes on for --post-abort-min,
-#             the run is marked FAIL (abort.reason, verdict). Any ERROR event or failed workload step also gives FAIL; WARN/NOTE do not.
+# Abort     : temperature > 80 C, CmaFree < 128 MiB **after `sync; drop_caches 1`** (clean page cache in the CMA pool counts as used: a low raw reading is first re-read after the
+#             drop and only a still-low value aborts; the recovered case is a NOTE event with the cache size), any FATAL line: the running load is killed, no further load starts,
+#             sampling goes on for --post-abort-min, the run is marked FAIL (abort.reason, verdict). Any ERROR event or failed workload step also gives FAIL; WARN/NOTE do not.
 # Output    : $OUT_ROOT/<UTC>-<kernel>-soak[-TAG]/{samples.tsv,events.tsv,steps.tsv,steps/,cudx/,shots/,tegrastats.log,runner.log,run.env,verdict,summary.json,summary.tsv}
 # Exit      : 0 PASS, 1 FAIL, 2 usage or prerequisite problem, 3 ssh/launch problem, 4 INCOMPLETE (stopped early, nothing failed).
 # Rules kept: no nvpmodel/jetson_clocks/MAXN, no /dev/mem of ours (the retry counter is read by retry_counter_read.sh = nvbootctrl, start and end only), no
@@ -51,7 +52,7 @@ SELF=$HERE/$(basename "${BASH_SOURCE[0]}")
 ROOT=$(cd "$HERE/.." && pwd)
 
 MODE=run
-case ${1:-} in run | launch | status | stop | summarize | _workload | _classify) MODE=$1; shift ;; esac
+case ${1:-} in run | launch | status | stop | summarize | _workload | _classify | _guard) MODE=$1; shift ;; esac
 
 HOST=${XAVIER_HOST:-xavier}
 OUT_ROOT=/var/tmp/xavier-soak HOURS=12 MINUTES='' IDLE_MIN=30 SAMPLE_S=60 GUARD_S=10 TAG='' IDLE2_S=120 HOURLY_S=3600
@@ -215,7 +216,7 @@ do_summarize() {
   fatal=$(awk -F'\t' '$3=="FATAL"' "$E" | wc -l | tr -d ' '); err=$(awk -F'\t' '$3=="ERROR"' "$E" | wc -l | tr -d ' ')
   warn=$(awk -F'\t' '$3=="WARN"' "$E" | wc -l | tr -d ' '); note=$(awk -F'\t' '$3=="NOTE"' "$E" | wc -l | tr -d ' ')
   verdict=$(verdict_of "$abort" "$fatal" "$err" "$dur" "$planned")
-  local m cols=(temp_cpu temp_gpu temp_aux temp_board temp_diode temp_nvme temp_max gpu_mhz gpu_util cpu_mhz_avg cpu_mhz_max cpu_busy emc_mhz emc_util load1 load5 cma_free_mib mem_avail_mib swap_used_mib fan_pwm fan_state docker_running)
+  local m cols=(temp_cpu temp_gpu temp_aux temp_board temp_diode temp_nvme temp_max gpu_mhz gpu_util cpu_mhz_avg cpu_mhz_max cpu_busy emc_mhz emc_util load1 load5 cma_free_mib mem_avail_mib swap_used_mib fan_pwm fan_state docker_running cached_mib cma_free_after_drop_mib)
   local j='' tsv=''
   tsv+="verdict	$verdict"$'\n'"abort	${abort:--}"$'\n'"samples	$nsamp"$'\n'"duration_s	$dur"$'\n'"planned_s	$planned"$'\n'
   tsv+="events_fatal	$fatal"$'\n'"events_error	$err"$'\n'"events_warn	$warn"$'\n'"events_note	$note"$'\n'
@@ -229,6 +230,10 @@ do_summarize() {
   cs_all=$(col_slope "$S" cma_free_mib '.*'); cs_idle=$(col_slope "$S" cma_free_mib '^idle')
   read -r cm_first cm_last <<<"$(col_first_last "$S" cma_free_mib)"
   tsv+="cma_slope_mib_per_h_all	$cs_all"$'\n'"cma_slope_mib_per_h_idle	$cs_idle"$'\n'"cma_first_last_mib	$cm_first $cm_last"$'\n'
+  # the raw CmaFree includes page cache in the pool; the idle phases are also read after sync + drop_caches (samples column cma_free_after_drop_mib): that is the leak trend
+  local cs_ad ad_first ad_last
+  cs_ad=$(col_slope "$S" cma_free_after_drop_mib '.*'); read -r ad_first ad_last <<<"$(col_first_last "$S" cma_free_after_drop_mib)"
+  tsv+="cma_after_drop_slope_mib_per_h_idle	$cs_ad"$'\n'"cma_after_drop_first_last_mib	$ad_first $ad_last"$'\n'
   local ms_all ms_idle
   ms_all=$(col_slope "$S" mem_avail_mib '.*'); ms_idle=$(col_slope "$S" mem_avail_mib '^idle')
   tsv+="memavail_slope_mib_per_h_all	$ms_all"$'\n'"memavail_slope_mib_per_h_idle	$ms_idle"$'\n'
@@ -255,7 +260,7 @@ do_summarize() {
     printf '"host":%s,"kernel":%s,"boot_id":%s,"start_utc":%s,"end_utc":%s,"duration_s":%d,"planned_s":%d,"samples":%d,"cycles":%d,"idle_s":%d,"load_s":%d,' \
       "$(jstr "$host")" "$(jstr "$kernel")" "$(jstr "$bootid")" "$(jstr "$start_utc")" "$(jstr "$end_utc")" "$dur" "$planned" "$nsamp" "$cycles" "$idle_s" "$load_s"
     printf '"events":{"fatal":%d,"error":%d,"warn":%d,"note":%d},' "$fatal" "$err" "$warn" "$note"
-    printf '"cma":{"slope_mib_per_h_all":%s,"slope_mib_per_h_idle":%s,"first_mib":%s,"last_mib":%s},' "$(jnum "$cs_all")" "$(jnum "$cs_idle")" "$(jnum "$cm_first")" "$(jnum "$cm_last")"
+    printf '"cma":{"slope_mib_per_h_all":%s,"slope_mib_per_h_idle":%s,"first_mib":%s,"last_mib":%s,"slope_after_drop_mib_per_h_idle":%s,"after_drop_first_mib":%s,"after_drop_last_mib":%s},' "$(jnum "$cs_all")" "$(jnum "$cs_idle")" "$(jnum "$cm_first")" "$(jnum "$cm_last")" "$(jnum "$cs_ad")" "$(jnum "$ad_first")" "$(jnum "$ad_last")"
     printf '"memavail_slope_mib_per_h_idle":%s,"temp_max_slope_c_per_h_idle":%s,' "$(jnum "$ms_idle")" "$(jnum "$tm_slope")"
     printf '"metrics":{%s},"steps":{%s},"flagged_events":[%s]}\n' "${j%,}" "${steps_json%,}" "$ev_json"
   } >"$d/summary.json"
@@ -337,7 +342,17 @@ as_user() { # CMD... : run as the desktop user inside its session environment
   if ((EUID == 0)); then runuser -u "$DESK_USER" -- env "${e[@]}" "$@"; else env "${e[@]}" "$@"; fi
 }
 hyj() { as_user timeout 8 hyprctl -j "$@" 2>/dev/null; }
-cma_free_mib() { awk '/^CmaFree:/ {printf "%d", $2/1024}' /proc/meminfo; }
+MEMINFO=${SOAK_MEMINFO:-/proc/meminfo}
+cma_free_mib() { awk '/^CmaFree:/ {printf "%d", $2/1024}' "$MEMINFO"; }
+cached_mib() { awk '/^Cached:/ {printf "%d", $2/1024}' "$MEMINFO"; }
+# CmaFree counts clean page cache in the CMA pool as used (report 31). drop_cache = sync + drop the clean cache (harmless), wait SOAK_DROP_WAIT s (2) for the pool to settle;
+# cma_free_dropped = the reading taken after it. SOAK_DROP_CMD replaces the drop (selftest).
+drop_cache() {
+  if [[ -n ${SOAK_DROP_CMD:-} ]]; then bash -c "$SOAK_DROP_CMD" >/dev/null 2>&1 || true
+  else sync; echo 1 | "${SUDO[@]}" tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true; fi
+  sleep "${SOAK_DROP_WAIT:-2}"
+}
+cma_free_dropped() { drop_cache; cma_free_mib; }
 rdnum() { local v; v=$(cat "$1" 2>/dev/null) && [[ $v =~ ^-?[0-9]+$ ]] && printf '%s' "$v" || printf -- '-'; }
 milli() { [[ $1 =~ ^-?[0-9]+$ ]] && awk -v v="$1" 'BEGIN{printf "%.1f", v/1000}' || printf -- '-'; }
 find_llama_bench() {
@@ -436,7 +451,7 @@ wl_modeset() { # 1080p -> 720p -> managed default (hyprctl reload); CmaFree judg
   local out c0 c1 c2 want start now drift
   out=$(display_name); [[ -n $out ]] || { echo "no output in hyprctl monitors"; return 1; }
   start=$(hyj monitors | jq -r --arg o "$out" '.[] | select(.name == $o) | "\(.width)x\(.height)"')
-  c0=$(cma_free_mib)
+  c0=$(cma_free_dropped)
   ((c0 > MODESET_MIN_CMA_MIB)) || { echo "SKIP: CmaFree $c0 MiB <= $MODESET_MIN_CMA_MIB MiB"; return 3; }
   hyj monitors | jq -e --arg o "$out" '.[] | select(.name == $o) | .availableModes[] | select(startswith("1280x720@"))' >/dev/null 2>&1 || { echo "SKIP: 1280x720 not advertised by $out"; return 3; }
   touch "$OUT_ROOT/.modeset-active"
@@ -444,11 +459,11 @@ wl_modeset() { # 1080p -> 720p -> managed default (hyprctl reload); CmaFree judg
   as_user hyprctl eval "hl.monitor({output=\"$out\", mode=\"1280x720@60\", position=\"auto\", scale=1})" >/dev/null 2>&1 || true
   sleep 6
   now=$(hyj monitors | jq -r --arg o "$out" '.[] | select(.name == $o) | "\(.width)x\(.height)"')
-  c1=$(cma_free_mib)
+  c1=$(cma_free_dropped)
   as_user hyprctl reload >/dev/null 2>&1 || true
   sleep 6
   want=$(hyj monitors | jq -r --arg o "$out" '.[] | select(.name == $o) | "\(.width)x\(.height)"')
-  c2=$(cma_free_mib)
+  c2=$(cma_free_dropped)
   rm -f "$OUT_ROOT/.modeset-active"
   drift=$((c0 - c2))
   echo "RESULT modeset $out $start -> $now -> $want, CmaFree $c0 -> $c1 -> $c2 MiB (drift $drift MiB)"
@@ -522,8 +537,8 @@ abort_now() { # REASON
 }
 
 # --- sampler -------------------------------------------------------------------------------------------------------------------------------------
-SAMPLE_HEADER=(ts epoch elapsed_s phase step temp_cpu temp_gpu temp_aux temp_board temp_diode temp_nvme temp_max gpu_mhz gpu_util cpu_mhz_avg cpu_mhz_max cpu_busy emc_mhz emc_util load1 load5 cma_free_mib mem_avail_mib swap_used_mib fan_pwm fan_state docker_running verifier hypr_pid mode dpms locked dmesg_new dmesg_fatal dmesg_error dmesg_note jerr_new jerr_unknown uptime_s)
-LAST_TS=0 D_NEW=0 D_FATAL=0 D_ERR=0 D_NOTE=0 J_NEW=0 J_UNK=0 PREV_TOTAL=0 PREV_IDLE=0 LAST_J=0 PREV_HYPR=''
+SAMPLE_HEADER=(ts epoch elapsed_s phase step temp_cpu temp_gpu temp_aux temp_board temp_diode temp_nvme temp_max gpu_mhz gpu_util cpu_mhz_avg cpu_mhz_max cpu_busy emc_mhz emc_util load1 load5 cma_free_mib mem_avail_mib swap_used_mib fan_pwm fan_state docker_running verifier hypr_pid mode dpms locked dmesg_new dmesg_fatal dmesg_error dmesg_note jerr_new jerr_unknown uptime_s cached_mib cma_free_after_drop_mib)
+LAST_TS=0 D_NEW=0 D_FATAL=0 D_ERR=0 D_NOTE=0 J_NEW=0 J_UNK=0 PREV_TOTAL=0 PREV_IDLE=0 LAST_J=0 PREV_HYPR='' LAST_CMA_NOTE=0
 
 zone_temps() { # sets T_CPU T_GPU T_AUX T_MAX_MILLI from the thermal zones
   local z ty v mx=0
@@ -575,7 +590,7 @@ journal_scan() { # new journal priority<=err lines (not kernel: dmesg covers tho
 
 sample() {
   local now el ph st cpu_avg cpu_max n=0 sum=0 mx=0 f kh busy tot idl dt di tg gpu_util emc_util emc_mhz gpu_hz verif h hd fan_pwm fan_state
-  local l1 l5 rest cma mem swp dock hp mode dpms locked tmax diode board nv
+  local l1 l5 rest cma mem swp dock hp mode dpms locked tmax diode board nv cached cma_ad
   now=$(date +%s); el=$((now - T0_EPOCH))
   ph=$(cat "$RUN/.phase" 2>/dev/null || echo "-"); st=$(cat "$RUN/.step" 2>/dev/null || true); [[ -n $st ]] || st=-
   zone_temps
@@ -603,7 +618,9 @@ sample() {
   [[ -n $tg ]] || emc_util=-
   emc_mhz=$("${SUDO[@]}" cat /sys/kernel/debug/bpmp/debug/clk/emc/rate 2>/dev/null || true); [[ $emc_mhz =~ ^[0-9]+$ ]] && emc_mhz=$((emc_mhz / 1000000)) || emc_mhz=-
   read -r l1 l5 rest </proc/loadavg
-  cma=$(cma_free_mib)
+  cma=$(cma_free_mib); cached=$(cached_mib); cma_ad=-
+  # the CmaFree trend of the idle phases is read after sync + drop_caches (page cache in the CMA pool counts as used, report 31); load phases keep the raw reading only
+  if [[ $ph == idle* ]]; then drop_cache; cma_ad=$(cma_free_mib); fi
   mem=$(awk '/^MemAvailable:/ {printf "%d", $2/1024}' /proc/meminfo)
   swp=$(awk '/^SwapTotal:/ {t=$2} /^SwapFree:/ {f=$2} END {printf "%d", (t-f)/1024}' /proc/meminfo)
   hd=$(hwmon_by_name pwmfan || true); fan_pwm=-; [[ -n $hd ]] && fan_pwm=$(rdnum "$hd/pwm1")
@@ -626,19 +643,29 @@ sample() {
   local row=("$(ts)" "$now" "$el" "$ph" "$st" "$T_CPU" "$T_GPU" "$T_AUX" "$board" "$diode" "$nv" "$tmax"
     "$gmhz" "$gpu_util" "$cpu_avg" "$cpu_max" "$busy" "$emc_mhz" "$emc_util" "$l1" "$l5"
     "$cma" "$mem" "$swp" "$fan_pwm" "$fan_state" "$dock" "$verif" "$hp" "$mode" "$dpms" "$locked"
-    "$D_NEW" "$D_FATAL" "$D_ERR" "$D_NOTE" "$J_NEW" "$J_UNK" "$(cut -d. -f1 /proc/uptime)")
+    "$D_NEW" "$D_FATAL" "$D_ERR" "$D_NOTE" "$J_NEW" "$J_UNK" "$(cut -d. -f1 /proc/uptime)" "$cached" "$cma_ad")
   ((${#row[@]} == ${#SAMPLE_HEADER[@]})) || event WARN sampler "sample row has ${#row[@]} fields, header ${#SAMPLE_HEADER[@]}"
   ( IFS=$'\t'; printf '%s\n' "${row[*]}" ) >>"$RUN/samples.tsv"
 }
 
 guard() { # abort rules (every GUARD_S): temperature, CmaFree (the kernel log is checked by sample() and here through dmesg_scan)
-  local tmax cma
+  local tmax cma cached after
   zone_temps
   tmax=$(awk -v z="$T_MAX_MILLI" 'BEGIN {printf "%d", z/1000}')
   if ((tmax > TEMP_ABORT_C)); then abort_now "temperature ${tmax} C > ${TEMP_ABORT_C} C"; fi
   cma=$(cma_free_mib)
-  if ((cma < CMA_ABORT_MIB)); then abort_now "CmaFree ${cma} MiB < ${CMA_ABORT_MIB} MiB"; fi
+  if ((cma < CMA_ABORT_MIB)); then
+    # clean page cache sitting in the CMA pool counts as used (report 31: 14 GB of file I/O took CmaFree 402 -> 12 MiB, drop_caches returned it, modesets still worked):
+    # only a value that is STILL low after sync + drop_caches is an exhaustion
+    cached=$(cached_mib); after=$(cma_free_dropped)
+    if ((after < CMA_ABORT_MIB)); then abort_now "CmaFree ${cma} MiB < ${CMA_ABORT_MIB} MiB, still ${after} MiB after sync + drop_caches (page cache ${cached} MiB)"
+    elif (($(date +%s) - LAST_CMA_NOTE >= 60)); then LAST_CMA_NOTE=$(date +%s); event NOTE cma "CmaFree low but recovered after drop_caches (cache ${cached} MiB): ${cma} -> ${after} MiB"; fi
+  fi
 }
+if [[ $MODE == _guard ]]; then # selftest hook: SOAK_RUN_DIR=DIR [SOAK_MEMINFO=FILE SOAK_DROP_CMD=CMD SOAK_DROP_WAIT=0] soak.sh _guard -> one guard() pass (tests/selftest.sh)
+  RUN=${SOAK_RUN_DIR:?SOAK_RUN_DIR not set} T0_SEC=$SECONDS T0_EPOCH=$(date +%s)
+  mkdir -p "$RUN"; guard; exit 0
+fi
 
 sampler_loop() {
   set +e
@@ -746,7 +773,7 @@ print_plan() {
   echo "prerequisites:"
   # shellcheck disable=SC2329
   ok() { printf '  %-5s %s\n' "$1" "$2"; }
-  [[ -r /proc/meminfo ]] && ok OK "CmaFree $(cma_free_mib) MiB (abort below $CMA_ABORT_MIB)"
+  [[ -r $MEMINFO ]] && ok OK "CmaFree $(cma_free_mib) MiB, page cache $(cached_mib) MiB (abort below $CMA_ABORT_MIB, judged after sync + drop_caches)"
   "${SUDO[@]}" true 2>/dev/null && ok OK "passwordless sudo" || ok MISS "passwordless sudo (sudo -n true fails)"
   "${SUDO[@]}" dmesg >/dev/null 2>&1 && ok OK "dmesg readable (sudo)" || ok MISS "dmesg not readable"
   zone_temps; ok OK "hottest thermal zone $(awk -v z="$T_MAX_MILLI" 'BEGIN{printf "%.1f", z/1000}') C"
@@ -774,7 +801,7 @@ main_run() {
   "${SUDO[@]}" true 2>/dev/null || { echo "soak.sh: passwordless sudo is required (sudo -n true failed)" >&2; exit 2; }
   zone_temps
   ((T_MAX_MILLI / 1000 < TEMP_ABORT_C)) || { echo "soak.sh: board already at $((T_MAX_MILLI / 1000)) C (abort $TEMP_ABORT_C)" >&2; exit 2; }
-  (($(cma_free_mib) >= CMA_ABORT_MIB)) || { echo "soak.sh: CmaFree $(cma_free_mib) MiB is below the abort limit $CMA_ABORT_MIB MiB: reboot first" >&2; exit 2; }
+  (($(cma_free_dropped) >= CMA_ABORT_MIB)) || { echo "soak.sh: CmaFree $(cma_free_mib) MiB is below the abort limit $CMA_ABORT_MIB MiB even after sync + drop_caches: reboot first" >&2; exit 2; }
   mkdir -p "$OUT_ROOT"
   exec 9>"$OUT_ROOT/.runner.lock"
   flock -n 9 || { echo "soak.sh: another soak runner holds $OUT_ROOT/.runner.lock" >&2; exit 2; }
