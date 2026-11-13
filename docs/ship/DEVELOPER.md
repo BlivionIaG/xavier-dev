@@ -226,8 +226,10 @@ How it works (`lib/export.sh`):
 What `export` does not do: sign anything, upload or push anything, rewrite file contents, or decide that a tree is fit to share. A passing scrub is necessary, not sufficient:
 read the MANIFEST and `docs/ship/SCRUB.md`.
 
-**State of the real tree**: the scrub refuses the repository at `HEAD` at the time of writing (see section 6). The export is therefore exercised end to end on fixture
-repositories (pass, fail, determinism, rule semantics), and on the real tree up to the scrub step, where the staged trees of two runs are compared and are identical.
+**State of the real tree**: the scrub gate **passes on `HEAD`** (680 files staged, 0 findings, checked 2026-11-13 at commit `f7bb6c7`), and two exports of that commit give a byte-identical
+tarball (same sha256). The tarball contains no `.git`, no `docs/research`, `docs/status`, `docs/projects`, `docs/upstream`, and the generated public `AGENTS.md`. `scrub_check.sh --history`
+(git history) is **expected to report findings**: the history holds the maintainers' identity, so only the export is ever handed out, never a clone. What the gate cannot prove: that a
+value it has no pattern for is absent (it knows hostnames, accounts, addresses, MACs, UUIDs, host-key fingerprints, key paths, e-mail), or that a document is fit to share (section 6).
 
 ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -254,9 +256,10 @@ Isolation: `HOME`, `XOS_*`, git config and `PATH` are replaced; `ssh` and `curl`
 | export fixture repo | committed bytes only (uncommitted edit, untracked file), exclusions and `!`, generated `AGENTS.md`, modes, symlink, spaces, a path longer than 100 characters, MANIFEST fields and per-file hashes, `SHA256SUMS`, tarball extracts to the tree, **two exports with different umask, output directory, working-tree state and time give identical trees, MANIFESTs and byte-identical `.tar.gz` and `.sha256`**, `HEAD` and its hash give the same export, different commits differ, refusals, scrub failure leaves nothing, `--keep-failed`, the real scrub tool on a clean and on a dirty repository |
 | export real repo | two exports of `HEAD`: identical result; if refused by the scrub, the staged trees and MANIFESTs of the two runs are identical and no tarball exists; if accepted, tarballs are byte-identical |
 
-**Last recorded run** (`make -C xavier_os ship-test`, macOS arm64, bash 5.3, bsdtar, shellcheck installed, system make 3.81): 344 assertions passed, 0 failed, 0 skipped. In that run the
-real `HEAD` export was refused by the scrub hook, as designed (see section 6); the staged trees and MANIFESTs of two runs were identical. The fixture-repository exports were
-byte-identical across runs with different umask, output directory, working-tree state and time. Nothing else was run: no board, no NVIDIA server, no docker build.
+**Last recorded run** (2026-11-13, commit `f7bb6c7` plus the PKGBUILD checksum fix; macOS arm64, bash 5.3, bsdtar, shellcheck installed, system make 3.81):
+`make -C xavier_os ship-test`: 351 assertions passed, 0 failed, 0 skipped. The real `HEAD` export **passed** the scrub hook and two exports gave the same sha256.
+`make -C xavier_os validate-test`: 1785 assertions passed, 0 failed (`bash xavier_os/validate/tests/run_tests.sh --no-static`: 1742 passed, 0 failed). The fixture-repository exports were
+byte-identical across runs with different umask, output directory, working-tree state and time. Nothing else was run in those suites: no board, no NVIDIA server, no docker build.
 Not covered, by design: anything that needs a board, root, USB, NVIDIA's servers, docker builds, the on-board scripts' real behaviour, GNU tar (the machine used had only bsdtar: the
 GNU tar branch of `export_make_tar` is [UNTESTED]), non-Linux `build`/`flash-plan --yes` host guards beyond a stubbed `uname`.
 
@@ -264,16 +267,18 @@ GNU tar branch of `export_make_tar` is [UNTESTED]), non-Linux `build`/`flash-pla
 
 ## 6. What is blocked, and what is [UNTESTED]
 
-**Blocked on a decision or on a change in files this tool does not own**
+**Open decisions and gaps** (the scrub gate is **not** one of them any more)
 
-| Item | Blocker | Owner |
+| Item | State | Owner |
 |---|---|---|
-| `build --kernel prebuilt` (exit 4) | ADR 0017 D2/D6: no kernel binary is distributed until the licence audit and a user decision | ShipDesign / ShipLicense / the user |
-| `export` passing the scrub on the real tree | the findings in `docs/ship/SCRUB.md` (identity defaults, build-host mentions, fixtures, decision records) are rewrites in files owned by others; the exclusion and allowlist files are ShipLicense's | ShipLicense and the owners of `xavier_os/scripts`, `validate`, `lock`, `packages`, `scripts/flash`, docs |
-| `image` and the on-board migration for a second board | rows 4, 9, 10, 12 of section 1 | owners of `scripts/migrate`, `scripts/usb`, `scripts/flash` |
-| a per-board validate baseline | no capture command (row 14) | validation owner |
-| the Linux serial-reader helper | none exists for a stranger (row 11) | open |
-| the pipeline scripts' own defaults | rows 1, 2, 3, 5 still default to the authors' values when run by hand; the CLI never relies on them | owners |
+| `build --kernel prebuilt` (exit 4) | ADR 0017 D2/D6: no kernel binary is distributed until the licence audit and a user decision | the maintainer |
+| Copyright owner, author line, project URL (`docs/ship/OPEN-QUESTIONS.md` 1 to 3) | placeholders in `LICENSE`, the package `LICENSE` of `omarchy-jetson-platform` and the author fields; **must be answered before a copy leaves the maintainer's machines**. Changing that package `LICENSE` changes its PKGBUILD checksum and the package hash: refresh the lock (`make lock-artifacts`, `make repro-check WHAT=packages`) after | the maintainer |
+| A second board | `image`, the on-board migration, flash, kernel staging and `validate` were run by the maintainers on one board and against fixtures and stubs; **nobody else's board has ever been tried** | open |
+| Per-board baselines | `validate --capture-baseline` writes `common.env` and `<profile>.env` under `~/.config/xavier-os/baselines`; tested against the maintainer's board and fixtures, not against another board; without the files the identity checks SKIP | validation |
+| The serial-reader helper | `scripts/usb/e1_serial.sh` is still the maintainers' helper (config keys `XOS_SERIAL_SSH`, `XOS_SERIAL_DEVICE`); a stranger needs his own adapter and any terminal (row 11) | open |
+| Staging a self-built kernel on the board | not part of `install-onboard`; the stage scripts read `SHA256SUMS.kernel` / `.oot` of the build output; exercised on fixtures and on the maintainer's board with his own artifacts only | open |
+| Comments citing excluded reports | many script comments cite research reports by number; harmless, unreadable in an export (row 20) | cosmetic |
+| The package hashes of `lock/artifacts.lock` for `omarchy-jetson-platform` and `xavier-userland-select` | refreshed after the `url=` and `LICENSE` text changes (see the lock commit) | done |
 
 **[UNTESTED]**: every real run of `build` (docker, qemu, sudo), `fetch` against NVIDIA's servers, `flash-plan --yes`, `image --yes`, `install-onboard --yes`, `validate` against a real board, the
 kernel build with a user's key, the GNU-tar branch of `export`, and any use of this tool on a machine or board other than the authors'. What is exercised: the logic of all of it
