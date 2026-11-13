@@ -53,7 +53,7 @@ variables, nvpmodel, clocks, partitions or the existing rootfs.
   `cuda-nvcc-12-2` ships `include/xavier-shim/bits/math-vector.h` (only the empty libmvec stubs) and puts it first in `nvcc.profile` `INCLUDES`.
 * The NVIDIA binaries are **not redistributable**: keep the repo private (never push `repo/` anywhere public).
 
-## Build (on build-host or any docker host with qemu-user aarch64 binfmt)
+## Build (on the build host or any docker host with qemu-user aarch64 binfmt)
 
 ```bash
 # once: sync this tree to the build host, then
@@ -61,13 +61,13 @@ export XB=~/xavier-build/rootfs                      # dl/ + repo/ live here
 xavier_os/scripts/build_packages.sh image            # ALARM tarball (md5 + gpg checked) -> builder image
 xavier_os/scripts/build_packages.sh build l4t cuda/cuda-compat-12-2 cuda/cuda-toolkit-12-2 cuda/gcc12
 xavier_os/scripts/verify_packages.sh                 # pacman -S the stack, -Qkk, ldd, nvcc sm_72 compile
-SSH_PUBKEY_FILE=~/.ssh/<SSH_KEY>.pub xavier_os/scripts/build_rootfs.sh --tar   # -> $XB/rootfs-tree (+ tar.zst)
+SSH_PUBKEY_FILE=<YOUR_PUBKEY>.pub xavier_os/scripts/build_rootfs.sh --tar   # -> $XB/rootfs-tree (+ tar.zst)
 ```
 
 `build_rootfs.sh` is idempotent (a stamp over tarball, repo checksums, script and settings decides whether to rebuild).
 It: extracts the ALARM tarball, initialises/populates the pacman keyring offline, drops ALARM's kernel/u-boot, installs
 `l4t-jetson-cuda-runtime cuda-toolkit-12-2 gcc12` + a base set from the local repo, writes machine config
-(hostname `xavier-board`, user `user` (locked password, key-only ssh, `authorized_keys` placeholder unless
+(hostname `<BOARD_HOST>`, user `<USER>` (locked password, key-only ssh, `authorized_keys` placeholder unless
 `SSH_PUBKEY_FILE` is given), networkd DHCP, zram-generator, `serial-getty@ttyTCU0`), removes ALARM's default `alarm`/`root`
 passwords and calls an optional `OMARCHY_HOOK` (OmarchyLayer's installer) inside the chroot. **No secrets are written.**
 The local repo is copied to `/var/lib/xavier-repo` and registered as `[xavier-os]` in the target `pacman.conf`.

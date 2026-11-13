@@ -13,7 +13,7 @@ exactly as `nvbuild.sh` does), so `/lib/modules/5.10.216-tegra`, NVIDIA userland
 **Nothing here was installed on or booted by the board** (only read-only `zcat /proc/config.gz`, `/proc/version`,
 `sudo cat /proc/kallsyms`, `lsmod`, `find`/`modinfo` under `/lib/modules`, `sysfs` listing were run there).
 
-Artifacts (not in git; sha256 + sizes in [MANIFEST.md](MANIFEST.md)) are on build-host in `~/xavier-build/kernel/out/`.
+Artifacts (not in git; sha256 + sizes in [MANIFEST.md](MANIFEST.md)) are on the build host in `~/xavier-build/kernel/out/`.
 
 ## Results in one screen
 
@@ -24,7 +24,7 @@ Artifacts (not in git; sha256 + sizes in [MANIFEST.md](MANIFEST.md)) are on buil
 * Stage-2: every symbol of `arch.config` verified `=y/=m` after `olddefconfig` and again from the Image's embedded `/proc/config.gz`;
   1169 modules (1103 stock + 67 new - `zstd_compress.ko`, now built-in), `nvgpu.ko`/`nvmap.ko` `license: GPL v2`,
   `vermagic: 5.10.216-tegra SMP preempt mod_unload modversions aarch64` (== the board's).
-* Build time on build-host (8 cores shared, container `--cpus 4 --memory 8g`, `nice 19`): **~43 min per full build**.
+* Build time on the build host (8 cores shared, container `--cpus 4 --memory 8g`, `nice 19`): **~43 min per full build**.
 
 ## Inputs (pinned)
 
@@ -54,11 +54,11 @@ normal `modules` target. **`kernel/nvlink` is listed in `kernel-overlays.txt` bu
 | `reports/` | board `/proc/config.gz`, `lsmod`, module list, parity report, config diffs, NVLINK-only symbol list |
 | `MANIFEST.md` | artifact names, sizes, sha256 |
 
-## Recipe (exact commands, on build-host)
+## Recipe (exact commands, on the build host)
 
 ```bash
 # 0. one-time: copy this directory to the build host
-rsync -a xavier_os/kernel/ builder@build-host:xavier-build/kernel/recipe/
+rsync -a xavier_os/kernel/ <BUILD_USER>@<BUILD_HOST>:xavier-build/kernel/recipe/
 cd ~/xavier-build/kernel/recipe
 ./fetch.sh                      # ~1 min, 484 MB download, extracts to ~/xavier-build/kernel/{src,ks,toolchain}
 ./build.sh image                # ~30-50 s
@@ -84,7 +84,7 @@ make ... INSTALL_MOD_PATH=<stage> INSTALL_MOD_STRIP=1 modules_install   # strips
 * **stock** banner identity is replayed from the board's `/proc/version` (`KBUILD_BUILD_USER=buildbrain`,
   `KBUILD_BUILD_HOST=mobile-u64-6200-d8000`, `KBUILD_BUILD_TIMESTAMP='Wed Jul  1 02:07:52 PDT 2026'`, `TZ=America/Los_Angeles`) so that
   the only banner difference is the compiler ident.
-* **arch** banner: `xavier-os@build-host`, timestamp = mtime of `kernel-5.10/Makefile` (override with `SOURCE_DATE_EPOCH`).
+* **arch** banner: `<BUILD_USER>@<BUILD_HOST>` (the authors' real builds used their own builder name; yours is `KBUILD_BUILD_USER@KBUILD_BUILD_HOST`, default `xavier-os@xavier-build`), timestamp = mtime of `kernel-5.10/Makefile` (override with `SOURCE_DATE_EPOCH`).
 * **arch signing key**: `CONFIG_MODULE_SIG_KEY="/keys/signing_key.pem"` (a persistent RSA-4096 key generated on first run into
   `~/xavier-build/kernel/keys/`, mode 600, **never in git**). Same sources + same toolchain + same key + same container paths => same Image/System.map/DTB
   (verified, see "Reproducibility check"; modules not re-verified from scratch). Out-of-tree/DKMS modules built later can be signed with it; **back the key up, or the
@@ -135,7 +135,7 @@ The three Orin display modules `extra/opensrc-disp/nvidia*.ko` from the `nvidia-
 7. `CONFIG_MODULE_SIG_ALL=y`: modules are signed with the key whose certificate is embedded in the Image. With another key nothing is rejected
    (`MODULE_SIG_FORCE` unset) but the kernel is tainted; always ship Image + modules of one build.
 8. What cannot be rebuilt from public material: the `kernel/nvlink` overlay, NVIDIA's exact compiler ident string, NVIDIA's throw-away signing key.
-9. Do not run `docker builder prune`/`system prune` on build-host: it is a production host with other users' images/cache. `build.sh clean` only removes this project's build dirs.
+9. Do not run `docker builder prune`/`system prune` on the build host: it is a production host with other users' images/cache. `build.sh clean` only removes this project's build dirs.
 
 ## Reproducibility check
 
@@ -148,7 +148,7 @@ identical (`142007f1...c8`; the shipped boot tarball contains this DTB). Repacka
 all ~1100 modules compared byte-for-byte (module signatures are deterministic only because the key is fixed; the build path
 `/work/ks` is also part of `.ko` strings, so keep the container paths unchanged).
 
-## Timings / disk (build-host, `--cpus 4`, nice 19)
+## Timings / disk (the build host, `--cpus 4`, nice 19)
 
 | step | wall |
 |---|---|

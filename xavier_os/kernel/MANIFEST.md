@@ -1,6 +1,6 @@
 # Artifact manifest
 
-Location: build-host (`ssh -i ~/.ssh/<ANSIBLE_KEY> builder@192.0.2.50`), `/home/builder/xavier-build/kernel/out/`.
+Location: the build host (`ssh -i <BUILD_KEY> <BUILD_USER>@<BUILD_HOST>`), `~/xavier-build/kernel/out/`.
 Artifacts are not committed. Built 2026-11-11 with `./build.sh {stock,arch}` + `./build.sh package {stock,arch}`; recipe: `README.md`.
 Kernel release string of every artifact: `5.10.216-tegra`. Toolchain: Bootlin gcc 9.3.0 / binutils 2.33.1.
 Nothing in this table has been installed on or booted by the Xavier board.
@@ -8,8 +8,8 @@ Nothing in this table has been installed on or booted by the Xavier board.
 ## Stage-2 (arch) - the base for the Arch port
 
 Config = NVIDIA `tegra_defconfig` + `fragments/arch.config` (sha256 of the resolved config below). Banner:
-`Linux version 5.10.216-tegra (xavier-os@build-host) (aarch64-buildroot-linux-gnu-gcc.br_real (Buildroot 2020.08-14-ge5a2a90) 9.3.0, GNU ld (GNU Binutils) 2.33.1) #1 SMP PREEMPT Wed Jul 1 02:05:33 PDT 2026`
-Module signing key: `~/xavier-build/kernel/keys/signing_key.pem` on build-host (CN `xavier-os kernel module signing key`, not in git, back it up).
+`Linux version 5.10.216-tegra (<BUILD_USER>@<BUILD_HOST>) (aarch64-buildroot-linux-gnu-gcc.br_real (Buildroot 2020.08-14-ge5a2a90) 9.3.0, GNU ld (GNU Binutils) 2.33.1) #1 SMP PREEMPT Wed Jul 1 02:05:33 PDT 2026`
+Module signing key: `~/xavier-build/kernel/keys/signing_key.pem` on the build host (CN `xavier-os kernel module signing key`, not in git, back it up).
 
 | artifact | bytes | sha256 |
 |---|---|---|
@@ -20,7 +20,7 @@ Module signing key: `~/xavier-build/kernel/keys/signing_key.pem` on build-host (
 | `config-5.10.216-tegra` = `config-arch-merged` (resolved `.config`) | 226 124 | `4609fb6fbb7c3b7f8d24b1dda5dab70a93f3fcb2fdee1d4103aa0e2186d206bd` |
 | `System.map-5.10.216-tegra` | 6 528 746 | `0fc105183d70eac743dd2afcf9e09f0cacb7708695874e7d420a987357fa828a` |
 
-(`SHA256SUMS-5.10.216-tegra-arch1` on build-host lists the first four.) Spot checks: `modinfo nvgpu.ko`/`nvmap.ko`: `license: GPL v2`,
+(`SHA256SUMS-5.10.216-tegra-arch1` on the build host lists the first four.) Spot checks: `modinfo nvgpu.ko`/`nvmap.ko`: `license: GPL v2`,
 `vermagic: 5.10.216-tegra SMP preempt mod_unload modversions aarch64`, `signer: xavier-os kernel module signing key`;
 `wireguard.ko`, `nf_tables.ko`, `vsock.ko`, `xfs.ko` present. New modules vs the board: `reports/modules-added-by-arch-config.txt` (67).
 Config embedded in the Image (`scripts/extract-ikconfig`) shows `PSI=y`, `CGROUP_BPF=y`, `NF_TABLES=m`, `WIREGUARD=m`, `VSOCKETS=m`,

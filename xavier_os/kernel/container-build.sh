@@ -32,7 +32,7 @@ stock)
   ./nvbuild.sh -o "$OUT"
   ;;
 arch)
-  export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-xavier-os} KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-build-host}
+  export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-xavier-os} KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-xavier-build}
   # Deterministic banner timestamp: default = mtime of the kernel Makefile in NVIDIA's source drop.
   SDE=${SOURCE_DATE_EPOCH:-$(stat -c %Y "$SRCDIR/Makefile")}
   export KBUILD_BUILD_TIMESTAMP="$(date -d @"$SDE")"

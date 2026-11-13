@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Download + verify + extract the inputs of the kernel build into $WORK (default
-# ~/xavier-build/kernel). Idempotent. Run on the build host (build-host), no root needed.
+# ~/xavier-build/kernel). Idempotent. Run on the build host, no root needed.
 # Layout afterwards:
 #   $WORK/src/            downloaded tarballs
 #   $WORK/ks/             kernel_src.tbz2 contents: hardware/ kernel/{kernel-5.10,nvgpu,nvidia,nvethernetrm} nvbuild.sh

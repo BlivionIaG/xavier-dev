@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host-side driver (run on the build host, e.g. build-host). Politeness for a shared production
+# Host-side driver (run on the build host). Politeness for a shared production
 # host: nice 19, container capped at CPUS cpus / MEM memory, everything under $WORK.
 #   ./build.sh image            build the docker image
 #   ./build.sh stock            reproduce NVIDIA's stock build (nvbuild.sh, tegra_defconfig)
@@ -21,7 +21,7 @@ run() { # args to container-build.sh; ":z" = relabel our own dirs for SELinux (F
   nice -n 19 docker run --rm --name "xavier-kernel-$$" --platform linux/amd64 \
     --cpus "$CPUS" --memory "$MEM" --memory-swap "$MEM" \
     --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-$((CPUS+2))}" \
-    ${SOURCE_DATE_EPOCH:+-e SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH} ${CONFIG_ONLY:+-e CONFIG_ONLY=1} ${TARGETS:+-e "TARGETS=$TARGETS"} \
+    ${SOURCE_DATE_EPOCH:+-e SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH} ${KBUILD_BUILD_USER:+-e KBUILD_BUILD_USER=$KBUILD_BUILD_USER} ${KBUILD_BUILD_HOST:+-e KBUILD_BUILD_HOST=$KBUILD_BUILD_HOST} ${CONFIG_ONLY:+-e CONFIG_ONLY=1} ${TARGETS:+-e "TARGETS=$TARGETS"} \
     -v "$WORK/ks:/work/ks:z" -v "$WORK/out:/work/out:z" \
     -v "$WORK/toolchain:/toolchain:ro,z" -v "$HERE:/kernel:ro,z" -v "$WORK/keys:/keys:z" \
     "$IMG" /kernel/container-build.sh "$@"

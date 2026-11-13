@@ -9,10 +9,10 @@ destructive steps are printed by `make flash-plan`, `make image-key` and `make n
 
 | Role | Machine | Needs |
 |---|---|---|
-| builder | build-host (Fedora, x86_64, 8 cores, `builder@192.0.2.50`), any Linux x86_64 with docker works | docker, qemu-user binfmt for aarch64, GNU make and GNU tar, curl, zstd, rsync, 80 GB free (kernels: +40 GB). `make check-host` tests all of it. build-host had no `make`: `sudo dnf install make` (2 MiB, the only package added for this work) |
+| builder | the build host (Fedora, x86_64, 8 cores, `<BUILD_USER>@<BUILD_HOST>`), any Linux x86_64 with docker works | docker, qemu-user binfmt for aarch64, GNU make and GNU tar, curl, zstd, rsync, 80 GB free (kernels: +40 GB). `make check-host` tests all of it. the build host had no `make`: `sudo dnf install make` (2 MiB, the only package added for this work) |
 | editing host | the Mac | git, rsync, ssh; optional `pip install -r xavier_os/ansible/requirements.txt` for `make ansible-check` (ansible-core 2.19.11, ansible-lint 26.11.0). `make remote TARGET=<t>` runs a target on the builder |
-| board | Jetson AGX Xavier, NVMe installed, `ssh xavier` (192.0.2.11, user `user`, key `~/.ssh/<BOARD_KEY>`) | physical access for recovery mode, cold power-cycle, the serial menu |
-| key | Kingston DataTraveler 55-60 GiB plugged into build-host | `prepare_usb.sh` refuses any other disk |
+| board | Jetson AGX Xavier, NVMe installed, `ssh <BOARD_HOST>` (`<BOARD_IP>`, user `<USER>`, key `<BOARD_KEY>`) | physical access for recovery mode, cold power-cycle, the serial menu |
+| key | USB stick of 55-60 GiB plugged into the build host | `prepare_usb.sh` refuses any other disk |
 
 The builder is a **shared production Docker host**: every recipe runs `nice -n 19`, caps itself at 4 CPUs (`--cpus 4`), writes only below `~/xavier-build/`,
 never touches `nvme0n1`, `/dev/sdb` or `/dev/ttyUSB*`, and never stops containers it did not create. Do the same by hand.
@@ -48,13 +48,13 @@ Steps 1-8 and 14 (check mode) can run **while the board is busy**: they never to
 ## 2. Build everything (steps 1-8)
 
 ```bash
-# on build-host (or: make remote TARGET=packages from the Mac, which rsyncs the tree and runs make there)
+# on the build host (or: make remote TARGET=packages from the Mac, which rsyncs the tree and runs make there)
 cd ~/xavier-build/<checkout>/xavier_os
 make check-host
 make fetch                       # = lock/fetch.sh --group build ; sha256 of every file is checked against lock/inputs.lock
 make alarm-snapshot              # ALARM has no archive: the exact files of lock/packages-base.lock are mirrored while the mirror still serves them
 make packages                    # incremental: one stamp per PKGBUILD directory, rebuilt when a file in it changes
-make rootfs                      # $XB/rootfs-tree + $XB/rootfs-xavier-board.tar.zst (+ .sha256), ALARM from the snapshot, not from the mirror
+make rootfs                      # $XB/rootfs-tree + $XB/rootfs-<BOARD_HOST>.tar.zst (+ .sha256), ALARM from the snapshot, not from the mirror
 make verify-lock ROOTFS=$XB/rootfs-tree
 ```
 
@@ -81,7 +81,7 @@ against `lock/artifacts.lock` before extraction) or the older `stage_mainline_e1
 ### New keys (module signing)
 
 Every kernel embeds the public certificate of its module-signing key and every module is signed with it; the keys are generated once and live only on
-build-host (`~/xavier-build/mainline/keys/modsign/xavier-module-signing.pem`, `~/xavier-build/kernel/keys/signing_key.pem`, mode 0600, never in git).
+the build host (`~/xavier-build/mainline/keys/modsign/xavier-module-signing.pem`, `~/xavier-build/kernel/keys/signing_key.pem`, mode 0600, never in git).
 If they are lost or you rebuild on another machine, `make kernel-mainline` runs `build.sh keygen` **and prints a NOTE**. What changes: the certificate
 fingerprint (`lock/inputs.lock` rows `modsign-*`), **every Image and module hash** (all `kernel-*` rows of `lock/artifacts.lock`), the `SHA_BOOT`/`SHA_MODS`
 defaults of `scripts/usb/stage_mainline_e1.sh` and `xavier_boot_kernels` in your vars. What does not change: sources, config, behaviour. Old kernels signed
@@ -118,7 +118,7 @@ EMC pin overlay, rendered by `stage_mainline_e1.sh print`), `xavier_boot` (mainl
 ```bash
 cd xavier_os/ansible
 pip install -r requirements.txt            # ansible-core 2.19.11 + ansible-lint 26.11.0 (venv recommended)
-printf 'xavier_authorized_keys:\n  - %s\n' "$(cat ~/.ssh/<BOARD_KEY>.pub)" > local.yml     # local.yml is not committed
+printf 'xavier_authorized_keys:\n  - %s\n' "$(cat <BOARD_KEY>.pub)" > local.yml     # local.yml is not committed
 ansible-playbook site.yml -e @local.yml --check --diff        # what would change
 ansible-playbook site.yml -e @local.yml                       # converge
 ansible-playbook site.yml -e @local.yml --tags cuda           # one role
