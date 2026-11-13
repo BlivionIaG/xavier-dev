@@ -33,3 +33,8 @@ nvgpu third-party/nv-nvgpu-0008-nvgpu-check-ltc-arithmetic-and-u64-subtraction.p
 nvidia-oot 0200-nvhost-ctrl-legacy-syncpt-node.patch
 nvidia-oot 0300-tegra-drm-skip-engines-param.patch
 nvidia-oot 0301-tegra-drm-engines-guard-devfreq-rate-table.patch
+nvidia-oot 0401-tegra-drm-sor-hdmi-mode-valid-tmds-limit.patch
+nvidia-oot 0402-tegra-drm-accept-nvidia-kind-0xfe-block-linear-modifiers.patch
+nvidia-oot 0403-tegra-drm-enable-the-cmu-srgb-output-lut-on-nvdisplay.patch
+nvidia-oot 0405-tegra-drm-gem-cached-pin-mapping-must-not-hold-a-bo-reference.patch
+nvidia-oot 0406-tegra-drm-sor-hdmi-tmds-termadj-module-parameter.patch

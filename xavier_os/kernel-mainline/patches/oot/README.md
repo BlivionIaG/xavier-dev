@@ -177,3 +177,16 @@ The DRM syncpoint/fence ioctls that the R36.5.2 `libnvrm_host1x` DRM backend use
 zero fuzz on the pristine `3428d019` files (docker `patch -p1 -F0`); the full OOT build (96 modules) has 0 `error:` lines; the signed
 `tegra-drm.ko` carries `parm=skip_engines`; `depmod -e -E` of the display set against the kernel gives 0 messages (`../../MANIFEST.md` 5d).
 **Not run on hardware** (that is the E4 boot).
+
+## `0401`, `0402`, `0403`, `0405`, `0406` - display max-spec and the CMA-leak fix (in `series`, for `-xavier2-gpu`; report 30, design in report 28)
+
+Copies of `xavier_os/display-spec/patches/040{1,2,3,5}-*.patch` (the reference and rationale stay there; `0404` is the DTB change and is **not** part of this
+series: it is built as a separate DTB artifact, `display-spec/dt/build_l6_dtb.sh`) plus one new patch of ours. All apply to `nvidia-oot` (`-p1`) after 0300/0301.
+
+| patch | file(s) | effect |
+|---|---|---|
+| 0401 | `sor.c` | HDMI `mode_valid`: reject modes above 600 MHz TMDS (and above 340 MHz without SCDC / above the EDID max TMDS clock): removes the 6 modes the link cannot carry from the list |
+| 0402 | `fb.c`, `hub.c` | planes accept NVIDIA GBM's block-linear modifiers (kind 0xfe) as the legacy 16Bx2 layouts (scanout of GPU-rendered buffers; unproven on hardware) |
+| 0403 | `dc.c`, `dc.h`, `sor.c` | backport of linux-7.3's default sRGB output LUT through the nvdisplay CMU |
+| 0405 | `gem.c` | **CMA leak**: `tegra_bo_pin()` no longer takes a GEM reference per mapping (the DC keeps mappings in its host1x_bo_cache, so every scanned-out buffer stayed alive and `dma_free_wc()` never ran); mainline semantics |
+| 0406 | `sor.c` | module parameter `hdmi_tmds_termadj` (`-1` = settings table = default, `0..15`; `/sys/module/tegra_drm/parameters/hdmi_tmds_termadj`, read at every HDMI modeset) to A/B the 4K60 TMDS termination without a rebuild (report 28 section 4) |

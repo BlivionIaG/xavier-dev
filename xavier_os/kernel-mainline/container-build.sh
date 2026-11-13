@@ -17,7 +17,7 @@ S=/work/tree/linux-$TAG; B=/work/tree/build-$TAG; O=${OOT_DIR:-/work/tree/oot-$T
 USB_BUILTIN_FW=${USB_BUILTIN_FW:-1}
 case $PROFILE in
   boot) PROFILE_FRAGS="00-boot 10-tegra194 20-systemd-arch 40-hardening 32-mainline-display" ;;
-  gpu)  PROFILE_FRAGS="00-boot 10-tegra194 20-systemd-arch 40-hardening 30-gpu-oot 31-oot-owns-host1x" ;;
+  gpu)  PROFILE_FRAGS="00-boot 10-tegra194 20-systemd-arch 40-hardening 30-gpu-oot 31-oot-owns-host1x 33-display-spec" ;;
   *) echo "PROFILE must be boot|gpu" >&2; exit 2 ;;
 esac
 SERIES=$K/patches/linux/$KMM/series.$PROFILE; SERIES_EXTRA=
