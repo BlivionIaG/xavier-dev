@@ -186,7 +186,8 @@ backend_tests() {
 
 # ---------------------------------------------------------------- 4. extlinux label mainline-l4 on a fixture file
 label_tests() {
-  local X=$T/extlinux.conf K=$T/kdir P=a0000000-0000-4000-8000-000000000012 U=a0000000-0000-4000-8000-000000000011 stock cur l123 l1234 b
+  local X=$T/extlinux.conf K=$T/kdir stock cur l123 l1234 b P U
+  P=$(cat /proc/sys/kernel/random/uuid) U=$(cat /proc/sys/kernel/random/uuid)
   mkdir -p "$K"
   cat >"$X" <<'EOF'
 TIMEOUT 30
@@ -244,9 +245,9 @@ EOF
   $SUDO env EXTLINUX="$X" bash "$LABEL" remove --target mainline-l4 >/dev/null
   check "L4 --kdir/--krel defaults on --extlinux (no file checks)" bash -c "bash '$LABEL' render --target mainline-l4 --partuuid '$P' --extlinux '$X' | grep -q 'LINUX /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu'"
   # ---- L5 (report 28): TEST entry for the xavier2 kernel, added after L4, L4 untouched, removing it is the whole rollback
-  check "L5 test: add L4 (with the board's extra arg), then L5 last" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && $SUDO env EXTLINUX='$X' bash '$LABEL' status --extlinux '$X' >/dev/null"
+  check "L5 test: add L4 (with the board's extra arg), then L5 last" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=DP-9:e' >/dev/null && $SUDO env EXTLINUX='$X' bash '$LABEL' status --extlinux '$X' >/dev/null"
   l4only=$(cat "$X")
-  check "add mainline-l5" "${L[@]}" add --target mainline-l5 --partuuid "$P" --no-device-check --extlinux "$X" --extra-args 'video=HDMI-A-1:e'
+  check "add mainline-l5" "${L[@]}" add --target mainline-l5 --partuuid "$P" --no-device-check --extlinux "$X" --extra-args 'video=DP-9:e'
   [[ $(cat "$X") == "$l4only"* ]] && ok "  L4 block and everything before it byte-identical after adding L5" || bad "  adding L5 changed the file before its own block"
   check "L5 is the LAST menu entry (digit 2 after primary=0, L4=1); DEFAULT/TIMEOUT unchanged" bash -c "bash '$LABEL' status --extlinux '$X' | grep -Fx -e '  1 = arch-mainline-L4' -e '  2 = arch-mainline-L5' | wc -l | grep -qx 2 && grep -qx 'DEFAULT primary' '$X' && grep -qx 'TIMEOUT 30' '$X'"
   b4=$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' "$X")
@@ -254,8 +255,8 @@ EOF
   check "L5 label: MENU, LINUX, FDT point into the xavier2 directory only" bash -c "
     [[ '$b5' == *'MENU LABEL Arch Linux ARM (NVMe, mainline 6.18.63-xavier2-gpu, L5 test)'* && '$b5' == *'LINUX /boot/omarchy/mainline-6.18.63-xavier2-gpu/Image-6.18.63-xavier2-gpu'* && '$b5' == *'FDT /boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb'* && '$b5' != *mainline-6.18.63-gpu* && '$b5' != *xavier1* ]]"
   check "L5 APPEND is byte-identical to L4's (same cmdline, only the kernel differs)" bash -c "[[ \$(printf '%s\n' '$b5' | grep APPEND) == \$(printf '%s\n' '$b4' | grep APPEND) ]]"
-  check "L5 cmdline holds back the GPU stack and tegra_drm, has cma=512M and no initrd" bash -c "l=\$(printf '%s\n' '$b5' | grep APPEND); [[ \$l == *modprobe.blacklist=*nvgpu*tegra_drm* && \$l == *cma=512M* && \$l == *video=HDMI-A-1:e* && '$b5' != *INITRD* ]]"
-  check "add L5 again: no change" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l5 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' | grep -q 'no change'"
+  check "L5 cmdline holds back the GPU stack and tegra_drm, has cma=512M and no initrd" bash -c "l=\$(printf '%s\n' '$b5' | grep APPEND); [[ \$l == *modprobe.blacklist=*nvgpu*tegra_drm* && \$l == *cma=512M* && \$l == *video=DP-9:e* && '$b5' != *INITRD* ]]"
+  check "add L5 again: no change" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l5 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=DP-9:e' | grep -q 'no change'"
   check "remove L5: the file is exactly the L4-only state (rollback)" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' remove --target mainline-l5 >/dev/null && [[ \$(cat '$X') == '$l4only' ]]"
   $SUDO env EXTLINUX="$X" bash "$LABEL" remove --target mainline-l4 >/dev/null
   check "L4 and L5 removed: stock file restored" bash -c "[[ \$(sha256sum <'$X') == '$stock' ]]"
@@ -263,34 +264,34 @@ EOF
   # ---- promotion (report 30): the xavier2 kernel becomes arch-mainline-L4 IN PLACE (DEFAULT stays L4), xavier1 stays as arch-mainline-L4-prev for rollback
   local K1=/boot/omarchy/mainline-6.18.63-gpu K2=/boot/omarchy/mainline-6.18.63-xavier2-gpu
   lab() { local c=$1; shift; $SUDO env EXTLINUX="$X" bash "$LABEL" "$c" --partuuid "$P" --no-device-check --extlinux "$X" "$@"; }
-  lab add --target mainline-l4 --extra-args 'video=HDMI-A-1:e' >/dev/null
+  lab add --target mainline-l4 --extra-args 'video=DP-9:e' >/dev/null
   $SUDO sed -i 's/^DEFAULT .*/DEFAULT arch-mainline-L4/' "$X"
   local pre; pre=$(cat "$X")
-  check "promote: rewrite the L4 block in place to xavier2 (it is the DEFAULT label's own block)" lab add --target mainline-l4 --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=HDMI-A-1:e'
+  check "promote: rewrite the L4 block in place to xavier2 (it is the DEFAULT label's own block)" lab add --target mainline-l4 --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=DP-9:e'
   local post; post=$(cat "$X")
   check "  DEFAULT and TIMEOUT unchanged; L4 block points at the xavier2 directory only" bash -c "grep -qx 'DEFAULT arch-mainline-L4' '$X' && grep -qx 'TIMEOUT 30' '$X' && b=\$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' '$X') && [[ \$b == *'LINUX $K2/Image-6.18.63-xavier2-gpu'* && \$b == *'FDT $K2/tegra194-p2972-0000.dtb'* && \$b != *mainline-6.18.63-gpu* ]]"
   check "  everything outside the L4 block is byte-identical" bash -c "[[ \$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} !f{print} /END xavier-arch-mainline-L4/{f=0}' <<<'$pre') == \$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} !f{print} /END xavier-arch-mainline-L4/{f=0}' '$X') ]]"
   check "  the APPEND line is unchanged (same cmdline, only the kernel differs)" bash -c "[[ \$(grep APPEND <<<'$pre' | tail -1) == \$(grep APPEND '$X' | tail -1) ]]"
-  check "add L4-prev (xavier1 files) after the promoted L4" lab add --target mainline-l4-prev --extra-args 'video=HDMI-A-1:e'
+  check "add L4-prev (xavier1 files) after the promoted L4" lab add --target mainline-l4-prev --extra-args 'video=DP-9:e'
   check "  L4-prev: own label and markers, xavier1 directory, DEFAULT still L4, LAST menu entry" bash -c "p=\$(awk '/BEGIN xavier-arch-mainline-prev-L4/{f=1} f{print} /END xavier-arch-mainline-prev-L4/{exit}' '$X') && [[ \$p == *'LABEL arch-mainline-L4-prev'* && \$p == *'LINUX $K1/Image-6.18.63-xavier1-gpu'* && \$p == *'FDT $K1/tegra194-p2972-0000.dtb'* ]] && grep -qx 'DEFAULT arch-mainline-L4' '$X' && bash '$LABEL' status --extlinux '$X' | grep -Fx -e '  1 = arch-mainline-L4  [DEFAULT]' -e '  2 = arch-mainline-L4-prev' | wc -l | grep -qx 2"
   check "  L4-prev APPEND identical to the promoted L4's" bash -c "[[ \$(awk '/BEGIN xavier-arch-mainline-prev-L4/{f=1} f{print} /END xavier-arch-mainline-prev-L4/{exit}' '$X' | grep APPEND) == \$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' '$X' | grep APPEND) ]]"
-  check "  add L4-prev again: no change" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4-prev --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' | grep -q 'no change'"
+  check "  add L4-prev again: no change" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4-prev --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=DP-9:e' | grep -q 'no change'"
   check "  status of the promoted L4 verifies (xavier2 files named in the block)" bash -c "bash '$LABEL' status --target mainline-l4 --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --extlinux '$X' >/dev/null"
   check "remove L4-prev: the promoted state is exactly back" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' remove --target mainline-l4-prev >/dev/null && [[ \$(cat '$X') == '$post' ]]"
-  check "rollback by rewriting L4 back to xavier1: the file is byte-identical to the pre-promotion state" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && [[ \$(cat '$X') == '$pre' ]]"
+  check "rollback by rewriting L4 back to xavier1: the file is byte-identical to the pre-promotion state" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=DP-9:e' >/dev/null && [[ \$(cat '$X') == '$pre' ]]"
 
   # ---- second promotion (xavier3 into L4, xavier2 moves to L4-prev, xavier1 leaves the menu; its files stay on disk): both blocks rewritten IN PLACE
   local K3=/boot/omarchy/mainline-6.18.63-xavier3-gpu
-  lab add --target mainline-l4 --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=HDMI-A-1:e' >/dev/null
-  lab add --target mainline-l4-prev --extra-args 'video=HDMI-A-1:e' >/dev/null
+  lab add --target mainline-l4 --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=DP-9:e' >/dev/null
+  lab add --target mainline-l4-prev --extra-args 'video=DP-9:e' >/dev/null
   local s2; s2=$(cat "$X")
-  check "promote 2: L4 block to xavier3" lab add --target mainline-l4 --kdir "$K3" --krel 6.18.63-xavier3-gpu --extra-args 'video=HDMI-A-1:e'
-  check "promote 2: L4-prev block to xavier2 (rewritten in place)" lab add --target mainline-l4-prev --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=HDMI-A-1:e'
+  check "promote 2: L4 block to xavier3" lab add --target mainline-l4 --kdir "$K3" --krel 6.18.63-xavier3-gpu --extra-args 'video=DP-9:e'
+  check "promote 2: L4-prev block to xavier2 (rewritten in place)" lab add --target mainline-l4-prev --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=DP-9:e'
   check "  L4 = xavier3, L4-prev = xavier2, no xavier1 path left, DEFAULT and TIMEOUT untouched, order L4 then L4-prev" bash -c "l4=\$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' '$X'); pv=\$(awk '/BEGIN xavier-arch-mainline-prev-L4/{f=1} f{print} /END xavier-arch-mainline-prev-L4/{exit}' '$X'); [[ \$l4 == *'LINUX $K3/Image-6.18.63-xavier3-gpu'* && \$pv == *'LINUX $K2/Image-6.18.63-xavier2-gpu'* && \$pv == *'FDT $K2/tegra194-p2972-0000.dtb'* ]] && ! grep -q 'mainline-6.18.63-gpu' '$X' && grep -qx 'DEFAULT arch-mainline-L4' '$X' && grep -qx 'TIMEOUT 30' '$X' && bash '$LABEL' status --extlinux '$X' | grep -Fx -e '  1 = arch-mainline-L4  [DEFAULT]' -e '  2 = arch-mainline-L4-prev' | wc -l | grep -qx 2"
   check "  status of the promoted L4 (xavier3) and of L4-prev (xavier2) verify" bash -c "bash '$LABEL' status --target mainline-l4 --kdir '$K3' --krel 6.18.63-xavier3-gpu --partuuid '$P' --extlinux '$X' >/dev/null && bash '$LABEL' status --target mainline-l4-prev --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --extlinux '$X' >/dev/null"
-  check "rollback of promotion 2 (prev back to xavier1, L4 back to xavier2): byte-identical to the state before it" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4-prev --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && $SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && [[ \$(cat '$X') == '$s2' ]]"
+  check "rollback of promotion 2 (prev back to xavier1, L4 back to xavier2): byte-identical to the state before it" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4-prev --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=DP-9:e' >/dev/null && $SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=DP-9:e' >/dev/null && [[ \$(cat '$X') == '$s2' ]]"
   lab remove --target mainline-l4-prev >/dev/null
-  lab add --target mainline-l4 --extra-args 'video=HDMI-A-1:e' >/dev/null
+  lab add --target mainline-l4 --extra-args 'video=DP-9:e' >/dev/null
   lab remove --target mainline-l4 >/dev/null; $SUDO sed -i 's/^DEFAULT .*/DEFAULT primary/' "$X"
   check "promotion tests cleaned up: stock file restored" bash -c "[[ \$(sha256sum <'$X') == '$stock' ]]"
   check_fail "unknown target mainline-l9 refused" bash "$LABEL" render --target mainline-l9 --partuuid "$P" --extlinux "$X"
@@ -346,7 +347,7 @@ rw() { $SUDO mount "$LOOP" "$T/mnt"; "$@"; local rc=$?; $SUDO umount "$T/mnt"; r
 loop_tests() {
   local have_art=1 f
   for f in boot modules; do [[ -f $ART3/xavier-mainline-gpu-$f-$KREL.tar.zst ]] || have_art=0; done
-  [[ -f $ART4/xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst ]] || have_art=0
+  [[ -f $ART4/xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst && -f $ART3/SHA256SUMS.kernel && -f $ART4/SHA256SUMS.oot ]] || have_art=0
   mkdir -p "$T/mnt" "$T/ro"
   truncate -s 480M "$T/app.img"
   mkfs.ext4 -q -L NVME-APP-TEST -O ^metadata_csum_seed "$T/app.img" 2>/dev/null || mkfs.ext4 -q -L NVME-APP-TEST "$T/app.img"
@@ -435,11 +436,13 @@ loop_tests() {
   mkdir -p "$T/art"
   for f in xavier-mainline-gpu-boot-$KREL.tar.zst xavier-mainline-gpu-modules-$KREL.tar.zst; do cp "$ART3/$f" "$T/art/"; done
   cp "$ART4/xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst" "$T/art/"
+  # the stage scripts take the tarball sha256 from the build's own sums files next to the tarballs: kernel sums of the E3 build, OOT sums of the display set
+  cp "$ART3/SHA256SUMS.kernel" "$ART4/SHA256SUMS.oot" "$T/art/"
   snap 0
   check "stage --dry-run" st stage --dir "$T/art" --dry-run
   grep -q '\[dry-run\]' "$T/last.out" && ok "  dry-run lines printed" || bad "  no dry-run lines"
   snap 1; cmp -s "$T/snap.0" "$T/snap.1" && ok "  stage --dry-run changed nothing" || { bad "  stage --dry-run changed the fixture"; diff "$T/snap.0" "$T/snap.1" | head -5; }
-  mkdir -p "$T/bad"; for f in xavier-mainline-gpu-modules-$KREL.tar.zst xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst; do ln -sf "$T/art/$f" "$T/bad/"; done
+  mkdir -p "$T/bad"; for f in xavier-mainline-gpu-modules-$KREL.tar.zst xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst SHA256SUMS.kernel SHA256SUMS.oot; do ln -sf "$T/art/$f" "$T/bad/"; done
   { cat "$ART3/xavier-mainline-gpu-boot-$KREL.tar.zst"; printf x; } >"$T/bad/xavier-mainline-gpu-boot-$KREL.tar.zst"
   check_fail "stage refuses a tarball with a wrong sha256" st stage --dir "$T/bad"
   snap 1; cmp -s "$T/snap.0" "$T/snap.1" && ok "  nothing written before the refusal" || bad "  the refusal came after writes"
@@ -464,9 +467,9 @@ loop_tests() {
   grep -q 'merged (kernel+OOT display) OK' "$T/last.out" && ok "  status reports the merged modules.dep" || bad "  status does not report the merged modules.dep"
   # an E3 module dir (compute set only) is refused, --replace turns it into the E4 one
   st unstage >/dev/null
-  if [[ -f $ART3OOT/xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst ]]; then
+  if [[ -f $ART3OOT/xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst && -f $ART3OOT/SHA256SUMS.oot ]]; then
     mkdir -p "$T/art3"; for f in xavier-mainline-gpu-boot-$KREL.tar.zst xavier-mainline-gpu-modules-$KREL.tar.zst; do ln -f "$T/art/$f" "$T/art3/$f"; done
-    cp "$ART3OOT/xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst" "$T/art3/"
+    cp "$ART3OOT/xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst" "$ART3OOT/SHA256SUMS.oot" "$T/art3/"; ln -f "$T/art/SHA256SUMS.kernel" "$T/art3/SHA256SUMS.kernel"
     check "E3 stage (compute set) on the fixture" st3 stage --dir "$T/art3"
     check_fail "E4 stage refuses the E3 module dir (different modules.dep)" st stage --dir "$T/art"
     check "E4 stage --replace turns it into the display set" st stage --dir "$T/art" --replace
@@ -497,8 +500,9 @@ loop_tests() {
   snap 7; cmp -s "$T/snap.0" "$T/snap.7" && ok "  fixture identical to the original after the full round trip" || { bad "  fixture differs after the full round trip"; diff "$T/snap.0" "$T/snap.7" | head; }
 
   # ---- L5 / xavier2 (report 28): the second kernel is staged NEXT to xavier1; unstaging it is the rollback and never touches xavier1
-  if [[ -f $ART5/xavier-mainline-gpu-boot-$KREL2.tar.zst && -f $ART5/xavier-mainline-gpu-modules-$KREL2.tar.zst && -f $ART5/xavier-mainline-gpu-oot-modules-display-$KREL2.tar.zst ]]; then
+  if [[ -f $ART5/xavier-mainline-gpu-boot-$KREL2.tar.zst && -f $ART5/xavier-mainline-gpu-modules-$KREL2.tar.zst && -f $ART5/xavier-mainline-gpu-oot-modules-display-$KREL2.tar.zst && -f $ART5/SHA256SUMS.kernel && -f $ART5/SHA256SUMS.oot ]]; then
     mkdir -p "$T/art2"; for f in boot modules oot-modules-display; do cp "$ART5/xavier-mainline-gpu-$f-$KREL2.tar.zst" "$T/art2/"; done
+    cp "$ART5"/SHA256SUMS.kernel "$ART5"/SHA256SUMS.oot "$T/art2/"
     D1=boot/omarchy/mainline-6.18.63-gpu D2=boot/omarchy/mainline-6.18.63-xavier2-gpu
     check_fail "xavier2: --build bogus refused" st stage --build bogus --dir "$T/art2"
     check_fail "xavier2: the xavier1 tarballs are not accepted as xavier2 (names/pins differ)" st stage --build xavier2 --dir "$T/art"
@@ -535,8 +539,9 @@ loop_tests() {
   fi
 
   # ---- xavier3 (report 30 sec 8): staged NEXT to xavier1 and xavier2; unstaging it never touches either
-  if [[ -f $ART6/xavier-mainline-gpu-boot-$KREL3.tar.zst && -f $ART6/xavier-mainline-gpu-modules-$KREL3.tar.zst && -f $ART6/xavier-mainline-gpu-oot-modules-display-$KREL3.tar.zst && -f $ART5/xavier-mainline-gpu-boot-$KREL2.tar.zst ]]; then
+  if [[ -f $ART6/xavier-mainline-gpu-boot-$KREL3.tar.zst && -f $ART6/xavier-mainline-gpu-modules-$KREL3.tar.zst && -f $ART6/xavier-mainline-gpu-oot-modules-display-$KREL3.tar.zst && -f $ART5/xavier-mainline-gpu-boot-$KREL2.tar.zst && -f $ART6/SHA256SUMS.kernel && -f $ART6/SHA256SUMS.oot && -f $ART5/SHA256SUMS.kernel && -f $ART5/SHA256SUMS.oot ]]; then
     mkdir -p "$T/art3" "$T/art2"; for f in boot modules oot-modules-display; do cp "$ART6/xavier-mainline-gpu-$f-$KREL3.tar.zst" "$T/art3/"; cp "$ART5/xavier-mainline-gpu-$f-$KREL2.tar.zst" "$T/art2/"; done
+    cp "$ART6"/SHA256SUMS.kernel "$ART6"/SHA256SUMS.oot "$T/art3/"; cp "$ART5"/SHA256SUMS.kernel "$ART5"/SHA256SUMS.oot "$T/art2/"
     D3=boot/omarchy/mainline-6.18.63-xavier3-gpu
     check_fail "xavier3: the xavier2 tarballs are not accepted as xavier3 (names/pins differ)" st stage --build xavier3 --dir "$T/art2"
     check "xavier3: stage --dry-run" st stage --build xavier3 --dir "$T/art3" --dry-run

@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# e1_serial.sh - serial capture, extlinux-menu key press and log waits for the Xavier debug console. Runs ON BUILD-HOST
-# (builder, needs sudo for /dev/ttyUSB3). Owner: E1Boot. Why: every mainline boot step needs exactly one tty reader, a fresh
+# e1_serial.sh - serial capture, extlinux-menu key press and log waits for the Xavier debug console. Runs ON THE BUILD HOST (the machine
+# that reads the board UART; needs sudo for $TTY). Owner: E1Boot. Why: every mainline boot step needs exactly one tty reader, a fresh
 # log file, and the menu digit sent inside L4TLauncher's 3 s window (report 14, 07 section 4 step 7).
 #
-#   e1_serial.sh start NAME          stop every `cat /dev/ttyUSB3` reader, open a NEW log ~/xavier-build/serial/NAME-<UTC>.log,
-#                                    start one reader (stty 115200 8N1 raw), remember the path in ~/xavier-build/serial/current
+#   e1_serial.sh start NAME          stop every `cat /dev/ttyUSB3` reader, open a NEW log ~/$XOS_BUILDER_DIR/serial/NAME-<UTC>.log,
+#                                    start one reader (stty 115200 8N1 raw), remember the path in ~/$XOS_BUILDER_DIR/serial/current
 #   e1_serial.sh pick DIGIT [SECS]   wait (default 300 s) for a NEW "Press 0-N within" line in the current log, then send DIGIT once.
-#                                    One-shot: the next boot (default label) is NOT pressed. Result in ~/xavier-build/serial/pick.out
+#                                    One-shot: the next boot (default label) is NOT pressed. Result in ~/$XOS_BUILDER_DIR/serial/pick.out
 #   e1_serial.sh await REGEX [SECS]  wait (default 120 s) for REGEX in the log text written after this command started; exit 0/1
 #   e1_serial.sh show [N]            last N (default 60) log lines, CRs stripped
 #   e1_serial.sh stop                stop the reader(s)
-# The serial password (build-host ~/xavier-build/usb/serial-password) is never read or printed by this script.
+# The serial password (on the build host, ~/$XOS_BUILDER_DIR/usb/serial-password) is never read or printed by this script.
 set -euo pipefail
 
 PROG=e1_serial.sh
-TTY=${TTY:-/dev/ttyUSB3}
-DIR=${DIR:-$HOME/xavier-build/serial}
+TTY=${TTY:-${XOS_SERIAL_DEVICE:-/dev/ttyUSB3}}
+DIR=${DIR:-$HOME/${XOS_BUILDER_DIR:-xavier-build}/serial}
 die() { echo "$PROG: $*" >&2; exit 1; }
 
 current() { [[ -f $DIR/current ]] || die "no $DIR/current: run 'start NAME' first"; cat "$DIR/current"; }

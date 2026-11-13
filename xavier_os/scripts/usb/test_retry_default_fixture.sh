@@ -47,7 +47,8 @@ KD=$MNT/boot/omarchy/mainline-6.18.63-gpu
 $SUDO mkdir -p "$MNT/boot/extlinux" "$KD"
 # stock-shaped extlinux.conf (the board's, report 14 section 7), real files behind every path
 $SUDO bash -c "printf 'stock-image' >'$MNT/boot/Image'; printf 'stock-initrd' >'$MNT/boot/initrd'; printf 'mainline-image' >'$KD/Image-6.18.63-xavier1-gpu'; printf 'dtb' >'$KD/tegra194-p2972-0000.dtb'"
-$SUDO tee "$X" >/dev/null <<'EOF'
+PU=$(cat /proc/sys/kernel/random/uuid)   # synthetic key PARTUUID
+$SUDO tee "$X" >/dev/null <<EOF
 TIMEOUT 30
 DEFAULT primary
 
@@ -57,17 +58,17 @@ LABEL primary
       MENU LABEL primary kernel
       LINUX /boot/Image
       INITRD /boot/initrd
-      APPEND ${cbootargs} root=/dev/nvme0n1p1 rw rootwait rootfstype=ext4 mminit_loglevel=4 console=ttyTCU0,115200n8 console=tty0 fbcon=map:0 net.ifnames=0 rootfstype=ext4 video=efifb:off
+      APPEND \${cbootargs} root=/dev/nvme0n1p1 rw rootwait rootfstype=ext4 mminit_loglevel=4 console=ttyTCU0,115200n8 console=tty0 fbcon=map:0 net.ifnames=0 rootfstype=ext4 video=efifb:off
 
 # BEGIN xavier-arch-usb (managed by apply_extlinux_label.sh; undo with: apply_extlinux_label.sh remove)
 LABEL arch-usb
       MENU LABEL Arch Linux ARM (USB key, stock kernel)
       LINUX /boot/Image
       INITRD /boot/initrd
-      APPEND ${cbootargs} root=PARTUUID=a0000000-0000-4000-8000-000000000011 rw rootwait rootfstype=ext4 console=ttyTCU0,115200n8 console=tty0 net.ifnames=0
+      APPEND \${cbootargs} root=PARTUUID=$PU rw rootwait rootfstype=ext4 console=ttyTCU0,115200n8 console=tty0 net.ifnames=0
 # END xavier-arch-usb
 EOF
-$SUDO bash "$APPLY" add --target mainline-l4 --partuuid a0000000-0000-4000-8000-000000000011 --extlinux "$X" >/dev/null
+$SUDO bash "$APPLY" add --target mainline-l4 --partuuid "$PU" --extlinux "$X" >/dev/null
 ORIG=$T/orig.conf
 $SUDO cat "$X" >"$ORIG"
 L4=arch-mainline-L4
@@ -116,7 +117,7 @@ check "  byte-identical to the original again, state file gone" bash -c "sudo cm
 
 # apply_extlinux_label.sh next to a moved DEFAULT: it never touches DEFAULT, restore still works
 S set "$L4" --i-understand-recovery-needs-serial >/dev/null
-check "apply_extlinux_label.sh add L2 while DEFAULT=L4 leaves DEFAULT alone" bash -c "sudo bash '$APPLY' add --target mainline-l2 --partuuid a0000000-0000-4000-8000-000000000011 --extlinux '$X' >/dev/null && sudo grep -qx 'DEFAULT $L4' '$X' && sudo grep -q '^LABEL arch-mainline-L2' '$X'"
+check "apply_extlinux_label.sh add L2 while DEFAULT=L4 leaves DEFAULT alone" bash -c "sudo bash '$APPLY' add --target mainline-l2 --partuuid $PU --extlinux '$X' >/dev/null && sudo grep -qx 'DEFAULT $L4' '$X' && sudo grep -q '^LABEL arch-mainline-L2' '$X'"
 check "restore afterwards puts DEFAULT back and keeps the L2 block" bash -c "sudo bash '$SET' restore --extlinux '$X' >/dev/null && sudo grep -qx 'DEFAULT primary' '$X' && sudo grep -q '^LABEL arch-mainline-L2' '$X'"
 $SUDO bash "$APPLY" remove --target mainline-l2 --extlinux "$X" >/dev/null
 [[ $(cur | cmp - "$ORIG" && echo same) == same ]] && ok "  after removing the L2 block the file equals the original" || bad "  file differs from the original after remove"

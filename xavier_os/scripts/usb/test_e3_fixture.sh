@@ -178,7 +178,8 @@ EOS
 
 # ---------------------------------------------------------------- 4. extlinux label mainline-l3 on a fixture file
 label_tests() {
-  local X=$T/extlinux.conf K=$T/kdir P=a0000000-0000-4000-8000-000000000012 U=a0000000-0000-4000-8000-000000000011 stock cur l12
+  local X=$T/extlinux.conf K=$T/kdir stock cur l12 P U
+  P=$(cat /proc/sys/kernel/random/uuid) U=$(cat /proc/sys/kernel/random/uuid)
   mkdir -p "$K"
   cat >"$X" <<'EOF'
 TIMEOUT 30

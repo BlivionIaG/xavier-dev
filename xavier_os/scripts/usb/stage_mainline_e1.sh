@@ -13,7 +13,7 @@
 #   stage_mainline_e1.sh unstage                remove exactly what `stage` wrote (APP files + directory if empty, key modules dir)
 #   stage_mainline_e1.sh config [--mac MAC] [--root DIR]
 #                                               E2 overlay into the key's rootfs (mounts the key rw, fsck -fn after; no tarball, no APP, no extlinux):
-#                                                 etc/systemd/network/10-eth0.link (+ networkd drop-in): MACAddress=00:00:5e:00:53:01 (the board's MAC)
+#                                                 etc/systemd/network/10-eth0.link (+ networkd drop-in): MACAddress=<the board's MAC: --mac or XOS_BOARD_MAC>
 #                                                 usr/local/sbin/xavier-emc-pin, xavier-emc-pin.service (enabled), etc/xavier/emc-pin.conf (EMC pin)
 #                                                 nvpmodel.service drop-in (skipped on kernels whose release contains "xavier")
 #                                               every file carries the marker "managed by stage_mainline_e1.sh config"; a same-named file without it is
@@ -21,21 +21,30 @@
 #   stage_mainline_e1.sh unconfig [--root DIR]  remove exactly what `config` wrote
 #   stage_mainline_e1.sh print link|networkd|emc-pin|emc-service|emc-conf|nvpmodel      show one payload (no root needed)
 # Options: --dir DIR  --replace (overwrite a staged modules dir whose modules.dep differs; refresh emc-pin.conf)  --no-fsck  --keep-mounted
-#          --mac MAC  --root DIR     env: KREL SHA_BOOT SHA_MODS (another build), KDIR KEY_PARTUUID KEYDEV MNT (loop-device tests)
+#          --mac MAC  --root DIR  --sums FILE  --partuuid GUID     env: KREL SHA_BOOT SHA_MODS (override), KDIR KEY_PARTUUID XOS_KEY_PARTUUID XOS_BOARD_MAC KEYDEV MNT
 #
-# The sha256 below are the E1 artifacts of 2026-11-11 (build-host ~/xavier-build/mainline/out/6.18.63-boot/SHA256SUMS.kernel); E2a reuses them.
+# The sha256 of the artifacts come from SHA256SUMS.kernel next to the tarballs (the build's own file), see sums_sha below.
 # Idempotent: a second `stage` or `config` changes nothing. Never touches extlinux.conf (apply_extlinux_label.sh does) or /boot/Image,
 # /boot/initrd, UEFI variables, partitions or filesystem features.
 set -euo pipefail
 
 PROG=stage_mainline_e1.sh
+# Config reader (this script runs on the board: use the xavier-os lib when it was copied along, else the environment alone).
+if [[ -r ${BASH_SOURCE[0]%/*}/../../ship/lib/xos-env.sh ]]; then
+  # shellcheck source=/dev/null
+  . "${BASH_SOURCE[0]%/*}/../../ship/lib/xos-env.sh"
+else
+  xos_cfg() { local v=${!1:-}; [[ -n $v ]] && printf %s "$v"; }
+  xos_cfg_any() { local k; for k in "$@"; do xos_cfg "$k" && return 0; done; return 1; }
+fi
 KREL=${KREL:-6.18.63-xavier1}                          # env overrides: another build of the same recipe (e.g. VARIANT=e2 -xavier2)
-SHA_BOOT=${SHA_BOOT:-ec93ef125b4eb41c8ef388ab56b6476a36e8964c4d83ffa18692f25ea322e0d9}
-SHA_MODS=${SHA_MODS:-81f974bc7c22f1f096a1d546d26dd8512779a96060ee0dd998e8474ab26f02a8}
+SHA_BOOT=${SHA_BOOT:-}   # optional override; default: the SHA256SUMS.kernel entry of the tarball
+SHA_MODS=${SHA_MODS:-}
+SUMS=()
 TAR_BOOT=xavier-mainline-boot-boot-$KREL.tar.zst
 TAR_MODS=xavier-mainline-boot-modules-$KREL.tar.zst
 KDIR=${KDIR:-/boot/omarchy/mainline-6.18.63}          # env overrides exist for loop-device tests only
-KEY_PARTUUID=${KEY_PARTUUID:-a0000000-0000-4000-8000-000000000011}
+KEY_PARTUUID=${KEY_PARTUUID:-$(xos_cfg XOS_KEY_PARTUUID || true)}   # the ARCH-ROOT partition of the key (prepare_usb.sh prints it)
 MNT=${MNT:-/mnt/arch-key}
 DIR=/tmp/e1 REPLACE=0 FSCK=1 KEEP=0 ROOT= PRINT_ARG=
 
@@ -51,6 +60,8 @@ while (($#)); do
     --replace) REPLACE=1; shift ;;
     --root) (($# >= 2)) || die "--root needs a mounted rootfs directory"; ROOT=${2%/}; shift 2 ;;
     --mac) (($# >= 2)) || die "--mac needs xx:xx:xx:xx:xx:xx"; ETH_MAC=${2,,}; shift 2 ;;
+    --sums) (($# >= 2)) || die "--sums needs a sha256sum-format file"; SUMS+=("$2"); shift 2 ;;
+    --partuuid) (($# >= 2)) || die "--partuuid needs the key's PARTUUID"; KEY_PARTUUID=${2,,}; shift 2 ;;
     link | networkd | emc-pin | emc-service | emc-conf | nvpmodel) PRINT_ARG=$1; shift ;;
     --no-fsck) FSCK=0; shift ;;
     --keep-mounted) KEEP=1; shift ;;
@@ -60,7 +71,7 @@ while (($#)); do
 done
 ((EUID == 0)) || [[ $cmd == status || $cmd == print ]] || die "run as root (sudo)"
 
-KEYDEV=${KEYDEV:-/dev/disk/by-partuuid/$KEY_PARTUUID}   # env override for loop-device tests only
+KEYDEV=${KEYDEV:-${KEY_PARTUUID:+/dev/disk/by-partuuid/$KEY_PARTUUID}}   # env override for loop-device tests only
 WORK= MOUNTED=0
 cleanup() {
   if ((MOUNTED && !KEEP)); then sync; umount "$MNT" 2>/dev/null && say "unmounted $MNT"; fi
@@ -74,11 +85,25 @@ zstd_dc() { # $1 file -> stdout; Ubuntu 20.04 has no tar --zstd, and may lack zs
   else die "no zstd on the board and the key is not mounted yet (use the key's zstd, or send an uncompressed tar)"; fi
 }
 
+# sha256 of the artifacts: <DIR>/SHA256SUMS.kernel as written by xavier_os/kernel-mainline/container-build.sh (sha256sum -c format), or the
+# files named with --sums FILE (repeatable). Env SHA_BOOT / SHA_MODS override one entry. A missing sums file or entry stops the run.
+sums_sha() { # NAME -> its sha256 from the sums files (first hit); rc 1 when there is none
+  local f s
+  for f in ${SUMS[@]+"${SUMS[@]}"} "$DIR/SHA256SUMS.kernel"; do
+    [[ -f $f ]] || continue
+    s=$(awk -v n="$1" '{ sub(/^\*/, "", $2); if ($2 == n) { print $1; exit } }' "$f")
+    [[ -n $s ]] && { printf '%s' "$s"; return 0; }
+  done
+  return 1
+}
+tar_sha() { local v=${!2:-}; [[ -n $v ]] || v=$(sums_sha "$1" || true); printf '%s' "$v"; }   # $1 file name, $2 name of the SHA_* override variable
+
 check_tarballs() {
   local f exp
-  for f in "$TAR_BOOT:$SHA_BOOT" "$TAR_MODS:$SHA_MODS"; do
-    exp=${f#*:}; f=${f%%:*}
-    [[ -f $DIR/$f ]] || die "$DIR/$f missing (scp it from build-host ~/xavier-build/mainline/out/6.18.63-boot/)"
+  for f in "$TAR_BOOT:SHA_BOOT" "$TAR_MODS:SHA_MODS"; do
+    exp=$(tar_sha "${f%%:*}" "${f#*:}"); f=${f%%:*}
+    [[ -f $DIR/$f ]] || die "$DIR/$f missing (copy it from the build output, next to its SHA256SUMS.kernel)"
+    [[ -n $exp ]] || die "no sha256 for $f: put the build's SHA256SUMS.kernel in $DIR or pass --sums FILE (or set SHA_BOOT / SHA_MODS)"
     [[ $(sha256sum "$DIR/$f" | cut -d' ' -f1) == "$exp" ]] || die "$DIR/$f: sha256 mismatch (expected $exp)"
     say "sha256 OK $f"
   done
@@ -93,6 +118,7 @@ wake_usb() { # a hot-plugged key is not seen until the xHCI root hubs are awake 
 
 find_key() {
   local i
+  [[ -n $KEYDEV ]] || die "no key partition: set XOS_KEY_PARTUUID (the ARCH-ROOT PARTUUID) in the environment or the xavier-os config, or pass --partuuid"
   [[ -e $KEYDEV ]] || wake_usb
   for i in $(seq 1 20); do [[ -e $KEYDEV ]] && break; sleep 1; done
   [[ -e $KEYDEV ]] || die "key $KEYDEV not found (not plugged in? dmesg | tail)"
@@ -177,15 +203,18 @@ finish_key() { # umount, then a read-only fsck of the key
 }
 
 cmd_status() {
-  local f
+  local f exp v
   echo "artifacts in $DIR:"
-  for f in "$TAR_BOOT:$SHA_BOOT" "$TAR_MODS:$SHA_MODS"; do
+  for f in "$TAR_BOOT:SHA_BOOT" "$TAR_MODS:SHA_MODS"; do
     if [[ -f $DIR/${f%%:*} ]]; then
-      echo "  ${f%%:*} sha256 $([[ $(sha256sum "$DIR/${f%%:*}" | cut -d' ' -f1) == "${f#*:}" ]] && echo OK || echo MISMATCH)"
+      exp=$(tar_sha "${f%%:*}" "${f#*:}")
+      if [[ -z $exp ]]; then v="UNKNOWN (no SHA256SUMS.kernel entry; --sums FILE)"
+      elif [[ $(sha256sum "$DIR/${f%%:*}" | cut -d' ' -f1) == "$exp" ]]; then v=OK; else v=MISMATCH; fi
+      echo "  ${f%%:*} sha256 $v"
     else echo "  ${f%%:*} absent"; fi
   done
   echo "APP $KDIR:"; ls -l "$KDIR" 2>/dev/null || echo "  absent"
-  echo "key $KEYDEV: $([[ -e $KEYDEV ]] && echo present || echo absent)"
+  echo "key ${KEYDEV:-<unset: XOS_KEY_PARTUUID or --partuuid>}: $([[ -n $KEYDEV && -e $KEYDEV ]] && echo present || echo absent)"
   echo "extlinux filesystem: $(findmnt -no SOURCE,FSTYPE / )"
 }
 
@@ -213,14 +242,15 @@ cmd_unstage() {
 # E2 overlay (report 15): files written into the key's rootfs by `config`. Every file carries MARK, so `unconfig` and a
 # re-run of `config` only ever touch what this script wrote; a file of the same name without MARK is never replaced.
 MARK='managed by stage_mainline_e1.sh config'
-ETH_MAC=${ETH_MAC:-00:00:5e:00:53:01}                  # the board's real MAC (UEFI /chosen/nvidia,ether-mac, Ubuntu eth0)
+ETH_MAC=${ETH_MAC:-$(xos_cfg_any ETH_MAC EXPECT_MAC XOS_BOARD_MAC || true)}   # the board's own MAC (UEFI /chosen/nvidia,ether-mac); no built-in value
+need_mac() { [[ -n $ETH_MAC ]] || die "no MAC for the eth0 link file: pass --mac MAC or set XOS_BOARD_MAC (the board's own MAC) in the environment or in the xavier-os config"; }
 # ROOT (--root DIR, an already mounted rootfs tree) is set by the option parser; mount_key sets it to $MNT.
 
 gen_link() {
   cat <<EOF
 # $MARK (E2, report 15); remove with: stage_mainline_e1.sh unconfig
 # Mainline stmmac ignores UEFI's /chosen/nvidia,ether-mac and invents a random MAC (report 14 section 7.3). Pin the board's own
-# MAC so the DHCP lease (192.0.2.11) survives. Matched by the platform path of the EQOS (udev ID_PATH), not by Driver=:
+# MAC so the DHCP lease survives. Matched by the platform path of the EQOS (udev ID_PATH), not by Driver=:
 # udev's Driver= compares the ethtool driver name (st_gmac), not the platform driver name dwc-eth-dwmac.
 [Match]
 Path=platform-2490000.ethernet
@@ -469,6 +499,7 @@ put() { # $1 mode, $2 path relative to $ROOT, $3 generator; atomic, idempotent, 
 
 overlay_apply() {
   local e mode rel gen link
+  need_mac
   valid_mac "$ETH_MAC" || die "--mac '$ETH_MAC' is not a unicast xx:xx:xx:xx:xx:xx lower-case MAC"
   for e in "${OVERLAY[@]}"; do
     mode=${e%%:*}; e=${e#*:}; rel=${e%%:*}; gen=${e#*:}
@@ -530,7 +561,7 @@ cmd_unconfig() {
 
 cmd_print() { # print NAME: the payload as it would be written (link | networkd | emc-pin | emc-service | emc-conf | nvpmodel)
   case ${PRINT_ARG:-} in
-    link) gen_link ;; networkd) gen_networkd_dropin ;; emc-pin) gen_emc_pin ;; emc-service) gen_emc_service ;;
+    link) need_mac; gen_link ;; networkd) need_mac; gen_networkd_dropin ;; emc-pin) gen_emc_pin ;; emc-service) gen_emc_service ;;
     emc-conf) gen_emc_conf ;; nvpmodel) gen_nvpmodel_dropin ;;
     *) die "print needs one of: link networkd emc-pin emc-service emc-conf nvpmodel" ;;
   esac

@@ -36,10 +36,10 @@
 # Options: --dir DIR  --pkgdir DIR  --compat V  --root DIR (an already mounted rootfs tree; fixtures)  --replace  --force  --dry-run  -h
 #          --build xavier1|xavier2|xavier3  which kernel build stage/unstage/status act on (default xavier1 = 6.18.63-xavier1-gpu, label L4; xavier2 = 6.18.63-xavier2-gpu; xavier3 =
 #                                    6.18.63-xavier3-gpu (report 30 sec 8): own /boot/omarchy dir, own modules dir, own tarballs; the other builds are never touched). Same as env E4_BUILD.
-# Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP KDIR_REL (override a pin of the chosen build), E4_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
+# Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP (override an entry of the chosen build) KDIR_REL, E4_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
 #
-# The sha256 below are the artifacts of 2026-11-12: boot/modules from build-host ~/xavier-build/mainline/out/6.18.63-gpu/SHA256SUMS.kernel (E3, unchanged),
-# the display OOT set from ~/xavier-build/DisplayCuda/work/out/6.18.63-gpu/SHA256SUMS.oot (patch series incl. 0200 nvhost-ctrl, 0300/0301 tegra-drm).
+# The sha256 of the tarballs come from SHA256SUMS.kernel / SHA256SUMS.oot next to them (the build's own files, see sums_sha below); option --sums FILE adds more.
+# xavier1 boot/modules = the E3 kernel build (unchanged); the display OOT set carries the patch series incl. 0200 nvhost-ctrl, 0300/0301 tegra-drm.
 # Why the overlay carries no `options ...` in /etc/modprobe.d: that file would also apply on the stock kernel (whose nvgpu has no devfreq_timer, whose
 # tegra-drm has no skip_engines) and the primary entry's modprobe would then fail. The loader passes the arguments on its own command line.
 # Idempotent: a second run changes nothing. --dry-run prints every write and changes nothing (needs no root).
@@ -51,33 +51,17 @@ BUILD=${E4_BUILD:-xavier1}
 # argument parse; every pin can still be overridden from the environment. The two builds use different KREL, module directories and /boot directories, so staging one
 # never touches the other (that is the rollback: L4 keeps /boot/omarchy/mainline-6.18.63-gpu and /usr/lib/modules/6.18.63-xavier1-gpu).
 pick_build() {
+  SHA_BOOT=${SHA_BOOT:-} SHA_MODS=${SHA_MODS:-} SHA_OOT=${SHA_OOT:-}   # optional overrides; default: the SHA256SUMS.kernel / .oot entry of the tarball
+  SHA_IMAGE=${SHA_IMAGE:-} SHA_DTB=${SHA_DTB:-} SHA_DEP=${SHA_DEP:-}   # optional pins; default: derived from the verified tarballs (derive_pins)
   case $BUILD in
     xavier1)
       : "${KREL:=6.18.63-xavier1-gpu}"
-      : "${SHA_BOOT:=a61151e89f1da5cdb4d605329148d61a06fc1b7f98a45e9be55e31741804ac86}"
-      : "${SHA_MODS:=c9b94d6ae410fa86c98f983518b384b9bb0585e2a13c63bdcf76587de9d0ea3e}"
-      : "${SHA_OOT:=48dd6e34e39a55f02bb2eaad14af8ba08d8ad4c6c099e02fef4818fb76dda509}"       # ...-oot-modules-display-<krel>.tar.zst (14 OOT modules)
-      : "${SHA_IMAGE:=7c7ab4aa018523e45f04ba3cf2f8960d70f268954135b0729312cc6e1f0b3166}"     # Image-6.18.63-xavier1-gpu inside the boot tarball
-      : "${SHA_DTB:=5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}"       # padded tegra194-p2972-0000.dtb
-      : "${SHA_DEP:=0523b7874c96185e5170f6483678ebfb5d235de24548ba0921410bbbb9c236b8}"       # merged modules.dep (the display OOT tarball's)
       : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-gpu}" ;;
     xavier2)
       : "${KREL:=6.18.63-xavier2-gpu}"
-      : "${SHA_BOOT:=68a9a166c8471a96772620840cb1b24c59ba2db6c1997fa128dbc4c5d99769af}"
-      : "${SHA_MODS:=d139a96381416b158ced6edfaecc50db2dd0892b6baeb80a80ac2d448c33ead3}"
-      : "${SHA_OOT:=7d2b9ed7dabeae3fb98c59b90f0dcd4c063b7424ed80afe026add010d785cd4c}"       # ...-oot-modules-display-<krel>.tar.zst (14 OOT modules, patches 0401-0406 in tegra-drm)
-      : "${SHA_IMAGE:=ed95fc59637fc3eb119d877092265dd2819fa175a45365a1b1fa9f2be8b8da8e}"     # Image-6.18.63-xavier2-gpu inside the boot tarball
-      : "${SHA_DTB:=5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}"       # padded tegra194-p2972-0000.dtb: byte-identical to xavier1's (no DT patch changed)
-      : "${SHA_DEP:=100de33cf64dc5dc1bd780df92fe2f28f6353bfe2183a17242ca8579f7dd06a0}"       # merged modules.dep (the display OOT tarball's, 964 lines)
       : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier2-gpu}" ;;
     xavier3)
       : "${KREL:=6.18.63-xavier3-gpu}"
-      : "${SHA_BOOT:=bf665891935cf1e60b3715b2323bdb2c0d538daed169380491c69f87ac332530}"
-      : "${SHA_MODS:=177797d65fa67ea0364b1e13e78daf7bbd1aed93e0b956ff0a81efcf2e8a8ac4}"       # has ip6t_rt.ko / xt_hl.ko (ufw before6.rules)
-      : "${SHA_OOT:=9368e972766c9aaf4e95d828558e7c6d4fd3492d6206e6cf82c6daa7dcce3661}"       # ...-oot-modules-display-<krel>.tar.zst (same OOT source as xavier2, rebuilt for this release string)
-      : "${SHA_IMAGE:=c029106061f4f138ada9e6f03d7b59f5cae2ddf3d95d3bb2a25705f94b5195f5}"     # Image-6.18.63-xavier3-gpu inside the boot tarball (DRM DESTROY_DUMB render-allowed, xavier-0002)
-      : "${SHA_DTB:=5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}"       # padded tegra194-p2972-0000.dtb: byte-identical to xavier1's and xavier2's
-      : "${SHA_DEP:=f3b4619b248330db8488fd718d611331d77e5f4f703d37a120dbb9711501425a}"       # merged modules.dep (the display OOT tarball's, 966 lines)
       : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier3-gpu}" ;;
     *) die "--build $BUILD: expected xavier1 (L4), xavier2 or xavier3" ;;
   esac
@@ -86,6 +70,7 @@ pick_build() {
   TAR_OOT=xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst
 }
 DIR=/tmp/e4 PKGDIR= COMPAT=none ROOT= REPLACE=0 FORCE=0 DRY=0 PRINT_ARG= ARG2=
+SUMS=()
 
 # R36 userland packages built by xavier_os/packages/l4t-r36 (pacman -U needs the exact files). name-version-release-arch.pkg.tar.zst
 PKG_PINS=(
@@ -108,6 +93,7 @@ shift
 while (($#)); do
   case $1 in
     --dir) (($# >= 2)) || die "--dir needs a directory"; DIR=${2%/}; shift 2 ;;
+    --sums) (($# >= 2)) || die "--sums needs a sha256sum-format file"; SUMS+=("$2"); shift 2 ;;
     --pkgdir) (($# >= 2)) || die "--pkgdir needs a directory"; PKGDIR=${2%/}; shift 2 ;;
     --compat) (($# >= 2)) || die "--compat needs 12.6|12.9|both|none"; COMPAT=$2; shift 2 ;;
     --build) (($# >= 2)) || die "--build needs xavier1|xavier2|xavier3"; BUILD=$2; shift 2 ;;
@@ -138,14 +124,44 @@ trap cleanup EXIT
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 zstd_dc() { command -v zstd >/dev/null 2>&1 || die "zstd not installed (pacman -S zstd)"; zstd -dc <"$1"; }
 running_gpu_kernel() { [[ -z $ROOT && $(uname -r) == "$KREL" ]]; }
-need_pins() { [[ $SHA_OOT != __* && $SHA_DEP != __* ]] || die "SHA_OOT/SHA_DEP are not set in this script (build the display set: report 24)"; }
+# sha256 of the artifacts: SHA256SUMS.kernel / SHA256SUMS.oot in <DIR> as written by xavier_os/kernel-mainline/container-build.sh (sha256sum -c
+# format), or the files named with --sums FILE (repeatable). Env SHA_BOOT/SHA_MODS/SHA_OOT override one entry. A missing sums file or entry stops
+# the run. SHA_IMAGE / SHA_DTB / SHA_DEP (Image, padded DTB and merged modules.dep) are not in those files: they are derived from the verified
+# tarballs (the same bytes), unless the env pins them.
+sums_sha() { # NAME -> its sha256 from the sums files (first hit); rc 1 when there is none
+  local f s
+  for f in ${SUMS[@]+"${SUMS[@]}"} "$DIR/SHA256SUMS.kernel" "$DIR/SHA256SUMS.oot"; do
+    [[ -f $f ]] || continue
+    s=$(awk -v n="$1" '{ sub(/^\*/, "", $2); if ($2 == n) { print $1; exit } }' "$f")
+    [[ -n $s ]] && { printf '%s' "$s"; return 0; }
+  done
+  return 1
+}
+tar_sha() { local v=${!2:-}; [[ -n $v ]] || v=$(sums_sha "$1" || true); printf '%s' "$v"; }   # $1 file name, $2 name of the SHA_* override variable
+verdict() { # FILE PIN OK-TEXT BAD-TEXT
+  [[ -n $2 ]] || { echo "unknown (no sums entry / artifact to take the sha256 from)"; return 0; }
+  [[ $(sha "$1") == "$2" ]] && echo "$3" || echo "$4"
+}
+derive_pins() {
+  local t
+  if [[ -z $SHA_IMAGE || -z $SHA_DTB ]] && [[ -f $DIR/$TAR_BOOT ]]; then
+    t=$(mktemp -d /tmp/pins-e4.XXXXXX)
+    zstd_dc "$DIR/$TAR_BOOT" | tar -xf - -C "$t" "boot/Image-$KREL" boot/tegra194-p2972-0000.dtb
+    [[ -n $SHA_IMAGE ]] || SHA_IMAGE=$(sha "$t/boot/Image-$KREL")
+    [[ -n $SHA_DTB ]] || SHA_DTB=$(sha "$t/boot/tegra194-p2972-0000.dtb")
+    rm -rf "$t"
+  fi
+  if [[ -z $SHA_DEP && -f $DIR/$TAR_OOT ]]; then
+    SHA_DEP=$(zstd_dc "$DIR/$TAR_OOT" | tar -xOf - "lib/modules/$KREL/modules.dep" | sha256sum | cut -d' ' -f1)
+  fi
+}
 
 check_tarballs() {
   local f exp
-  need_pins
-  for f in "$TAR_BOOT:$SHA_BOOT" "$TAR_MODS:$SHA_MODS" "$TAR_OOT:$SHA_OOT"; do
-    exp=${f#*:}; f=${f%%:*}
-    [[ -f $DIR/$f ]] || die "$DIR/$f missing (scp it from build-host: boot/modules ~/xavier-build/mainline/out/6.18.63-gpu/, display set ~/xavier-build/DisplayCuda/work/out/6.18.63-gpu/)"
+  for f in "$TAR_BOOT:SHA_BOOT" "$TAR_MODS:SHA_MODS" "$TAR_OOT:SHA_OOT"; do
+    exp=$(tar_sha "${f%%:*}" "${f#*:}"); f=${f%%:*}
+    [[ -f $DIR/$f ]] || die "$DIR/$f missing (copy it from the build output, next to its SHA256SUMS.kernel / SHA256SUMS.oot)"
+    [[ -n $exp ]] || die "no sha256 for $f: put the build's SHA256SUMS.kernel / SHA256SUMS.oot in $DIR or pass --sums FILE (or set SHA_BOOT/SHA_MODS/SHA_OOT)"
     [[ $(sha "$DIR/$f") == "$exp" ]] || die "$DIR/$f: sha256 mismatch (expected $exp)"
     say "sha256 OK $f"
   done
@@ -233,6 +249,7 @@ stage_modules() {
 
 cmd_stage() {
   check_tarballs
+  derive_pins
   WORK=$(mktemp -d /tmp/stage-e4.XXXXXX)
   stage_modules      # first: it is the check that can fail on the filesystem; the APP files are small and idempotent
   stage_app
@@ -708,20 +725,21 @@ cmd_print() {
 }
 
 cmd_status() {
-  local f n v
+  local f n v exp
+  derive_pins || true
   echo "artifacts in $DIR:"
-  for f in "$TAR_BOOT:$SHA_BOOT" "$TAR_MODS:$SHA_MODS" "$TAR_OOT:$SHA_OOT"; do
-    if [[ -f $DIR/${f%%:*} ]]; then echo "  ${f%%:*} sha256 $([[ $(sha "$DIR/${f%%:*}") == "${f#*:}" ]] && echo OK || echo MISMATCH)"
+  for f in "$TAR_BOOT:SHA_BOOT" "$TAR_MODS:SHA_MODS" "$TAR_OOT:SHA_OOT"; do
+    if [[ -f $DIR/${f%%:*} ]]; then echo "  ${f%%:*} sha256 $(verdict "$DIR/${f%%:*}" "$(tar_sha "${f%%:*}" "${f#*:}")" OK MISMATCH)"
     else echo "  ${f%%:*} absent"; fi
   done
   echo "APP $KDIR:"
   for f in "Image-$KREL:$SHA_IMAGE" "tegra194-p2972-0000.dtb:$SHA_DTB"; do
-    if [[ -f $KDIR/${f%%:*} ]]; then echo "  ${f%%:*} $([[ $(sha "$KDIR/${f%%:*}") == "${f#*:}" ]] && echo 'sha256 OK' || echo 'sha256 DIFFERS')"
+    if [[ -f $KDIR/${f%%:*} ]]; then echo "  ${f%%:*} $(verdict "$KDIR/${f%%:*}" "${f#*:}" 'sha256 OK' 'sha256 DIFFERS')"
     else echo "  ${f%%:*} absent"; fi
   done
   echo "modules $DEST:"
   if [[ -f $DEST/modules.dep ]]; then
-    echo "  $(find "$DEST" ! -type d | wc -l) files; modules.dep $([[ $(sha "$DEST/modules.dep") == "$SHA_DEP" ]] && echo 'merged (kernel+OOT display) OK' || echo 'NOT the E4 merged one (E3 set or other)')"
+    echo "  $(find "$DEST" ! -type d | wc -l) files; modules.dep $(verdict "$DEST/modules.dep" "$SHA_DEP" 'merged (kernel+OOT display) OK' 'NOT the E4 merged one (E3 set or other)')"
     for f in "${OOT_MODULES[@]}"; do
       [[ -f $DEST/$f ]] && echo "  has $f" || echo "  MISSING $f"
     done

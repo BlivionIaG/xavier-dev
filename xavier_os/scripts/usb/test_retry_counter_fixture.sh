@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test_retry_counter_fixture.sh - prove retry_counter_read.sh against the REAL nvbootctrl binary with NO hardware access
 #
-# How: run on build-host (x86_64). The aarch64 nvbootctrl runs under qemu-user inside a chroot built from the board's own
+# How: run on the x86_64 build host. The aarch64 nvbootctrl runs under qemu-user inside a chroot built from the board's own
 #      binary + libc; the chroot's /dev/mem is a plain SPARSE FILE, not the device (checked with stat before every run),
 #      so the binary's open/mmap/ldr hit a file. `qemu -strace` records every syscall, which proves: exactly one open of
 #      the memory node, one mmap of 4096 bytes at 0xc390000, no read/write on it, no verify path, six variable reads.

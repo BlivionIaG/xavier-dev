@@ -3,5 +3,5 @@ LABEL arch-usb
       MENU LABEL Arch Linux ARM (USB key, stock kernel)
       LINUX /boot/Image
       INITRD /boot/initrd
-      APPEND ${cbootargs} root=PARTUUID=a0000000-0000-4000-8000-000000000011 rw rootwait rootfstype=ext4 mminit_loglevel=4 console=ttyTCU0,115200n8 console=tty0 fbcon=map:0 net.ifnames=0 rootfstype=ext4 video=efifb:off
+      APPEND ${cbootargs} root=PARTUUID=<KEY_PARTUUID> rw rootwait rootfstype=ext4 mminit_loglevel=4 console=ttyTCU0,115200n8 console=tty0 fbcon=map:0 net.ifnames=0 rootfstype=ext4 video=efifb:off
 # END xavier-arch-usb

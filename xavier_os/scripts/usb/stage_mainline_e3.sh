@@ -30,9 +30,9 @@
 #   stage_mainline_e3.sh nvidia on|off          GPU_NVIDIA in /etc/xavier/gpu.conf (X2: load the NVRM-only nvidia.ko as well; default off)
 #   stage_mainline_e3.sh print loader|unit|conf|sddm   show one payload (no root needed)
 # Options: --dir DIR  --pkgdir DIR  --compat V  --root DIR (an already mounted rootfs tree; fixtures)  --replace  --force  --dry-run  -h
-# Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP KDIR_REL (another build), E3_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
+# Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP (overrides) KDIR_REL (another build), E3_PKG_PINS (file with "sha256  name" lines instead of the built-in pins). Option --sums FILE.
 #
-# The sha256 below are the artifacts of 2026-11-12 (build-host ~/xavier-build/mainline/out/6.18.63-gpu/SHA256SUMS.kernel + .oot).
+# The sha256 of the tarballs come from SHA256SUMS.kernel / SHA256SUMS.oot next to them (the build's own files), see sums_sha below.
 # Why the module overlay carries no `options nvgpu ...` in /etc/modprobe.d: that file would also apply on the stock kernel, whose nvgpu has no
 # devfreq_timer parameter, and the primary entry's modprobe would then fail. The loader passes the arguments on its own command line.
 # Idempotent: a second run changes nothing. --dry-run prints every write and changes nothing (needs no root).
@@ -40,17 +40,14 @@ set -euo pipefail
 
 PROG=stage_mainline_e3.sh
 KREL=${KREL:-6.18.63-xavier1-gpu}
-SHA_BOOT=${SHA_BOOT:-a61151e89f1da5cdb4d605329148d61a06fc1b7f98a45e9be55e31741804ac86}
-SHA_MODS=${SHA_MODS:-c9b94d6ae410fa86c98f983518b384b9bb0585e2a13c63bdcf76587de9d0ea3e}
-SHA_OOT=${SHA_OOT:-99708b89fed776d3a8927ac03296096d3626c2ec8198c66f9782f24722c9d97f}   # ...-nvhost1: host1x-nvhost.ko also serves /dev/nvhost-ctrl (report 23)
-SHA_IMAGE=${SHA_IMAGE:-7c7ab4aa018523e45f04ba3cf2f8960d70f268954135b0729312cc6e1f0b3166}   # Image-6.18.63-xavier1-gpu inside the boot tarball
-SHA_DTB=${SHA_DTB:-5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}       # padded tegra194-p2972-0000.dtb
-SHA_DEP=${SHA_DEP:-bce66e2db2c83cc3785e12300b579f09bcd741b52517b970413ffda57d95dcd0}       # merged modules.dep (the OOT tarball's)
+SHA_BOOT=${SHA_BOOT:-} SHA_MODS=${SHA_MODS:-} SHA_OOT=${SHA_OOT:-}   # optional overrides; default: the SHA256SUMS.kernel / .oot entry of the tarball
+SHA_IMAGE=${SHA_IMAGE:-} SHA_DTB=${SHA_DTB:-} SHA_DEP=${SHA_DEP:-}   # optional pins; default: derived from the verified tarballs (derive_pins)
 TAR_BOOT=xavier-mainline-gpu-boot-$KREL.tar.zst
 TAR_MODS=xavier-mainline-gpu-modules-$KREL.tar.zst
 TAR_OOT=xavier-mainline-gpu-oot-modules-$KREL-nvhost1.tar.zst
 KDIR_REL=${KDIR_REL:-boot/omarchy/mainline-6.18.63-gpu}
 DIR=/tmp/e3 PKGDIR= COMPAT=none ROOT= REPLACE=0 FORCE=0 DRY=0 PRINT_ARG= ARG2=
+SUMS=()
 
 # R36 userland packages built by xavier_os/packages/l4t-r36 (pacman -U needs the exact files). name-version-release-arch.pkg.tar.zst
 PKG_PINS=(
@@ -73,6 +70,7 @@ shift
 while (($#)); do
   case $1 in
     --dir) (($# >= 2)) || die "--dir needs a directory"; DIR=${2%/}; shift 2 ;;
+    --sums) (($# >= 2)) || die "--sums needs a sha256sum-format file"; SUMS+=("$2"); shift 2 ;;
     --pkgdir) (($# >= 2)) || die "--pkgdir needs a directory"; PKGDIR=${2%/}; shift 2 ;;
     --compat) (($# >= 2)) || die "--compat needs 12.6|12.9|both|none"; COMPAT=$2; shift 2 ;;
     --root) (($# >= 2)) || die "--root needs a mounted rootfs directory"; ROOT=${2%/}; shift 2 ;;
@@ -102,11 +100,44 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 zstd_dc() { command -v zstd >/dev/null 2>&1 || die "zstd not installed (pacman -S zstd)"; zstd -dc "$1"; }
 running_gpu_kernel() { [[ -z $ROOT && $(uname -r) == "$KREL" ]]; }
 
+# sha256 of the artifacts: SHA256SUMS.kernel / SHA256SUMS.oot in <DIR> as written by xavier_os/kernel-mainline/container-build.sh (sha256sum -c
+# format), or the files named with --sums FILE (repeatable). Env SHA_BOOT/SHA_MODS/SHA_OOT override one entry. A missing sums file or entry stops
+# the run. SHA_IMAGE / SHA_DTB / SHA_DEP (Image, padded DTB and merged modules.dep) are not in those files: they are derived from the verified
+# tarballs (the same bytes), unless the env pins them.
+sums_sha() { # NAME -> its sha256 from the sums files (first hit); rc 1 when there is none
+  local f s
+  for f in ${SUMS[@]+"${SUMS[@]}"} "$DIR/SHA256SUMS.kernel" "$DIR/SHA256SUMS.oot"; do
+    [[ -f $f ]] || continue
+    s=$(awk -v n="$1" '{ sub(/^\*/, "", $2); if ($2 == n) { print $1; exit } }' "$f")
+    [[ -n $s ]] && { printf '%s' "$s"; return 0; }
+  done
+  return 1
+}
+tar_sha() { local v=${!2:-}; [[ -n $v ]] || v=$(sums_sha "$1" || true); printf '%s' "$v"; }   # $1 file name, $2 name of the SHA_* override variable
+verdict() { # FILE PIN OK-TEXT BAD-TEXT
+  [[ -n $2 ]] || { echo "unknown (no sums entry / artifact to take the sha256 from)"; return 0; }
+  [[ $(sha "$1") == "$2" ]] && echo "$3" || echo "$4"
+}
+derive_pins() {
+  local t
+  if [[ -z $SHA_IMAGE || -z $SHA_DTB ]] && [[ -f $DIR/$TAR_BOOT ]]; then
+    t=$(mktemp -d /tmp/pins-e3.XXXXXX)
+    zstd_dc "$DIR/$TAR_BOOT" | tar -xf - -C "$t" "boot/Image-$KREL" boot/tegra194-p2972-0000.dtb
+    [[ -n $SHA_IMAGE ]] || SHA_IMAGE=$(sha "$t/boot/Image-$KREL")
+    [[ -n $SHA_DTB ]] || SHA_DTB=$(sha "$t/boot/tegra194-p2972-0000.dtb")
+    rm -rf "$t"
+  fi
+  if [[ -z $SHA_DEP && -f $DIR/$TAR_OOT ]]; then
+    SHA_DEP=$(zstd_dc "$DIR/$TAR_OOT" | tar -xOf - "lib/modules/$KREL/modules.dep" | sha256sum | cut -d' ' -f1)
+  fi
+}
+
 check_tarballs() {
   local f exp
-  for f in "$TAR_BOOT:$SHA_BOOT" "$TAR_MODS:$SHA_MODS" "$TAR_OOT:$SHA_OOT"; do
-    exp=${f#*:}; f=${f%%:*}
-    [[ -f $DIR/$f ]] || die "$DIR/$f missing (scp it from build-host ~/xavier-build/mainline/out/6.18.63-gpu/)"
+  for f in "$TAR_BOOT:SHA_BOOT" "$TAR_MODS:SHA_MODS" "$TAR_OOT:SHA_OOT"; do
+    exp=$(tar_sha "${f%%:*}" "${f#*:}"); f=${f%%:*}
+    [[ -f $DIR/$f ]] || die "$DIR/$f missing (copy it from the build output, next to its SHA256SUMS.kernel / SHA256SUMS.oot)"
+    [[ -n $exp ]] || die "no sha256 for $f: put the build's SHA256SUMS.kernel / SHA256SUMS.oot in $DIR or pass --sums FILE (or set SHA_BOOT/SHA_MODS/SHA_OOT)"
     [[ $(sha "$DIR/$f") == "$exp" ]] || die "$DIR/$f: sha256 mismatch (expected $exp)"
     say "sha256 OK $f"
   done
@@ -192,6 +223,7 @@ stage_modules() {
 
 cmd_stage() {
   check_tarballs
+  derive_pins
   WORK=$(mktemp -d /tmp/stage-e3.XXXXXX)
   stage_modules      # first: it is the check that can fail on the filesystem; the APP files are small and idempotent
   stage_app
@@ -499,20 +531,21 @@ cmd_print() {
 }
 
 cmd_status() {
-  local f n v
+  local f n v exp
+  derive_pins || true
   echo "artifacts in $DIR:"
-  for f in "$TAR_BOOT:$SHA_BOOT" "$TAR_MODS:$SHA_MODS" "$TAR_OOT:$SHA_OOT"; do
-    if [[ -f $DIR/${f%%:*} ]]; then echo "  ${f%%:*} sha256 $([[ $(sha "$DIR/${f%%:*}") == "${f#*:}" ]] && echo OK || echo MISMATCH)"
+  for f in "$TAR_BOOT:SHA_BOOT" "$TAR_MODS:SHA_MODS" "$TAR_OOT:SHA_OOT"; do
+    if [[ -f $DIR/${f%%:*} ]]; then echo "  ${f%%:*} sha256 $(verdict "$DIR/${f%%:*}" "$(tar_sha "${f%%:*}" "${f#*:}")" OK MISMATCH)"
     else echo "  ${f%%:*} absent"; fi
   done
   echo "APP $KDIR:"
   for f in "Image-$KREL:$SHA_IMAGE" "tegra194-p2972-0000.dtb:$SHA_DTB"; do
-    if [[ -f $KDIR/${f%%:*} ]]; then echo "  ${f%%:*} $([[ $(sha "$KDIR/${f%%:*}") == "${f#*:}" ]] && echo 'sha256 OK' || echo 'sha256 DIFFERS')"
+    if [[ -f $KDIR/${f%%:*} ]]; then echo "  ${f%%:*} $(verdict "$KDIR/${f%%:*}" "${f#*:}" 'sha256 OK' 'sha256 DIFFERS')"
     else echo "  ${f%%:*} absent"; fi
   done
   echo "modules $DEST:"
   if [[ -f $DEST/modules.dep ]]; then
-    echo "  $(find "$DEST" ! -type d | wc -l) files; modules.dep $([[ $(sha "$DEST/modules.dep") == "$SHA_DEP" ]] && echo 'merged (kernel+OOT) OK' || echo 'NOT the merged one')"
+    echo "  $(find "$DEST" ! -type d | wc -l) files; modules.dep $(verdict "$DEST/modules.dep" "$SHA_DEP" 'merged (kernel+OOT) OK' 'NOT the merged one')"
     for f in updates/nvgpu.ko updates/drivers/video/tegra/nvmap/nvmap.ko updates/drivers/gpu/host1x/host1x.ko updates/opensrc-disp/nvidia.ko; do
       [[ -f $DEST/$f ]] && echo "  has $f" || echo "  MISSING $f"
     done

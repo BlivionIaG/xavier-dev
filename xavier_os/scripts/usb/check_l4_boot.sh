@@ -90,8 +90,11 @@ if [[ -n $AUTOLOAD && -r $AUTOLOAD ]]; then
 fi
 
 # ---- desktop ---------------------------------------------------------------------------------------------------------------------
+# This runs on the board, where the config file is not copied: the desktop login user comes from the environment (XOS_USER, as exported by the caller).
+tu=${TARGET_USER:-${XOS_USER:-}}
+if ((DESKTOP)) && [[ -z $tu ]]; then fail H00 "set XOS_USER (the desktop login user) in the environment of this script: --desktop cannot guess it"; DESKTOP=0; fi
 if ((DESKTOP)); then
-  tu=user; uid=$(id -u "$tu" 2>/dev/null || echo 1000)
+  uid=$(id -u "$tu" 2>/dev/null || echo 1000)
   hp=""; for _ in $(seq 1 45); do hp=$(pgrep -x Hyprland | head -1); [[ -n $hp ]] && break; sleep 2; done
   if [[ -z $hp ]]; then fail H01 "no Hyprland process after 90 s"
   else

@@ -6,7 +6,7 @@
 #
 #   ssh ... 'sudo bash -s' < e2_collect.sh > e2-state.txt                         one snapshot + the automatic checklist
 #   ssh ... 'sudo bash -s -- --soak 600 30' < e2_collect.sh | tee e2-soak.txt     the snapshot, then a 10 min sampler (every 30 s)
-#   env: EXPECT_MAC (default 00:00:5e:00:53:01)  EXPECT_IP (192.0.2.11)  EXPECT_EMC (Hz; default from /etc/xavier/emc-pin.conf)
+#   env: XOS_BOARD_MAC (EXPECT_MAC), XOS_BOARD_IP (EXPECT_IP): the board's own MAC/IP, each check is skipped when unset;  EXPECT_EMC (Hz; default from /etc/xavier/emc-pin.conf)
 # The soak keeps the ssh session open for SECS: use ServerAliveInterval. Missing tools are "n/a", never an error. No password, key or token is read.
 set -uo pipefail
 
@@ -15,8 +15,8 @@ if [[ ${1:-} == --soak ]]; then
   SOAK=${2:-600}; INTERVAL=${3:-30}
   [[ $SOAK =~ ^[0-9]+$ && $INTERVAL =~ ^[0-9]+$ && $INTERVAL -ge 1 ]] || { echo "usage: --soak SECS [INTERVAL]" >&2; exit 2; }
 fi
-EXPECT_MAC=${EXPECT_MAC:-00:00:5e:00:53:01}
-EXPECT_IP=${EXPECT_IP:-192.0.2.11}
+EXPECT_MAC=${EXPECT_MAC:-${XOS_BOARD_MAC:-}}
+EXPECT_IP=${EXPECT_IP:-${XOS_BOARD_IP:-}}
 DBG=/sys/kernel/debug
 EMC_BPMP=$DBG/bpmp/debug/clk/emc
 
@@ -111,8 +111,10 @@ n=$(connected); ((n >= 1)) && pf "connector connected" PASS "$n connected ($(gre
 mode=$(cat /sys/class/drm/card*-HDMI*/modes 2>/dev/null | head -1); [[ -n $mode ]] && pf "HDMI mode list" PASS "first mode $mode" || pf "HDMI mode list" FAIL "no modes (EDID not read?)"
 [[ -e /dev/fb0 ]] && pf "fb0 (fbcon)" PASS "$(cat /sys/class/graphics/fb0/name 2>/dev/null) $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)" || pf "fb0 (fbcon)" FAIL "no /dev/fb0"
 mac=$(cat /sys/class/net/eth0/address 2>/dev/null)
-[[ $mac == "$EXPECT_MAC" ]] && pf "eth0 MAC" PASS "$mac (addr_assign_type $(cat /sys/class/net/eth0/addr_assign_type))" || pf "eth0 MAC" FAIL "$mac, expected $EXPECT_MAC"
-ip -4 -br addr show eth0 2>/dev/null | grep -q " $EXPECT_IP/" && pf "eth0 IPv4" PASS "$EXPECT_IP" || pf "eth0 IPv4" FAIL "$(ip -4 -br addr show eth0 2>&1), expected $EXPECT_IP"
+if [[ -z $EXPECT_MAC ]]; then pf "eth0 MAC" INFO "skipped: set XOS_BOARD_MAC (reads $mac)"
+elif [[ $mac == "$EXPECT_MAC" ]]; then pf "eth0 MAC" PASS "$mac (addr_assign_type $(cat /sys/class/net/eth0/addr_assign_type))" ; else pf "eth0 MAC" FAIL "$mac, expected $EXPECT_MAC"; fi
+if [[ -z $EXPECT_IP ]]; then pf "eth0 IPv4" INFO "skipped: set XOS_BOARD_IP ($(ip -4 -br addr show eth0 2>&1))"
+elif ip -4 -br addr show eth0 2>/dev/null | grep -q " $EXPECT_IP/"; then pf "eth0 IPv4" PASS "$EXPECT_IP" ; else pf "eth0 IPv4" FAIL "$(ip -4 -br addr show eth0 2>&1), expected $EXPECT_IP"; fi
 want=$(expect_emc); got=$(emc_rate)
 if [[ -z $want ]]; then pf "EMC rate" INFO "reads $got Hz (no pin configured / EXPECT_EMC empty)"
 elif [[ $got == "$want" ]]; then pf "EMC rate" PASS "$got Hz"; else pf "EMC rate" FAIL "reads $got Hz, expected $want"; fi

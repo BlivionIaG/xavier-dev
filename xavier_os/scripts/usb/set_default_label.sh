@@ -14,7 +14,7 @@
 #          --rescue LABEL    the label that must stay bootable as the way back (default primary)
 #          --dry-run         run every check, show the unified diff, write nothing
 #          --i-understand-recovery-needs-serial
-#                            acknowledge that a DEFAULT which hangs can only be left through the serial menu key (build-host e1_serial.sh pick 0)
+#                            acknowledge that a DEFAULT which hangs can only be left through the serial menu key (e1_serial.sh pick 0 on the serial reader machine)
 #
 # Guards for `set LABEL` (each refuses with a reason; the flag check comes last so that the other reasons are always shown):
 #   * exactly one DEFAULT line, no CR characters in the file, LABEL is one of the first 10 labels (L4TLauncher ignores the rest)
@@ -179,7 +179,7 @@ cmd_status() {
     echo "  $i = ${lab_names[i]}$([[ ${lab_names[i]} == "$d_default" ]] && echo '  [DEFAULT]')$([[ -z $bad ]] && echo '  files ok' || echo "  PROBLEM: $bad")"
   done
   if [[ $d_default != "$RESCUE" ]]; then
-    echo "NOTE: DEFAULT is not '$RESCUE': if it hangs, leaving it needs the serial menu key (build-host: e1_serial.sh pick <digit of $RESCUE>) after a cold power cycle."
+    echo "NOTE: DEFAULT is not '$RESCUE': if it hangs, leaving it needs the serial menu key (on the serial reader: e1_serial.sh pick <digit of $RESCUE>) after a cold power cycle."
   fi
 }
 

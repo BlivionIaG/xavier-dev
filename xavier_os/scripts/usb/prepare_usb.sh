@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# prepare_usb.sh - turn the Kingston DataTraveler 3.0 on the build host into the Phase-C Arch Linux ARM
+# prepare_usb.sh - turn a USB stick on the build host into the Phase-C Arch Linux ARM
 # boot key: GPT + ONE ext4 partition "ARCH-ROOT" holding the assembled rootfs, configured for the Xavier.
-# Runs on build-host (Fedora, x86_64) as root (re-execs itself with sudo). NOTHING here touches the board.
+# Runs on the build host (x86_64 Linux) as root (re-execs itself with sudo). NOTHING here touches the board.
 #
 #   prepare_usb.sh --device /dev/sdb [--yes] [options]
 #   prepare_usb.sh --device /dev/sdb --verify-only          fsck + read-only checks + chroot smoke test, no writes
@@ -10,8 +10,8 @@
 # PARTUUID, filesystem UUID, ssh host keys, machine-id and the serial password, and only re-syncs the rootfs and
 # re-applies the configuration. --reformat wipes and recreates partition + filesystem.
 #
-# Hard guards (any mismatch -> refuse): whole disk /dev/sdX, TRAN=usb, MODEL contains "DataTraveler",
-# size 55-60 GiB (the key reports 57.8 GiB), nothing on it mounted, not the disk of / or of /home.
+# Hard guards (any mismatch -> refuse): whole disk /dev/sdX, TRAN=usb, nothing on it mounted, not the disk of / /home /boot /var,
+# size inside XOS_USB_MIN_GIB..XOS_USB_MAX_GIB (default 14..2048), and, when XOS_USB_BYID is set, the disk matches that by-id glob.
 #
 # Inputs (defaults under $STATE=~/xavier-build/usb, rootfs from build_rootfs.sh):
 #   --rootfs DIR        assembled rootfs tree (needs .xavier-rootfs-stamp = build finished)   [~/xavier-build/rootfs/rootfs-tree]
@@ -19,13 +19,21 @@
 #   --pubkey FILE       public key for the login user                                         [$STATE/id_board_key.pub]
 #   --extlinux-ref FILE copy of the board's extlinux.conf (for the snippet)                   [$STATE/extlinux.conf.board or the repo fixture]
 #   --partuuid GUID     lowercase GUID for the partition (default: keep existing, else random)
-#   --hostname NAME [xavier-board]   --user NAME [user]   --label NAME [ARCH-ROOT]
+#   --hostname NAME [XOS_HOSTNAME]   --user NAME [XOS_USER]   --label NAME [ARCH-ROOT]
 #   --emit-dir DIR      where arch-usb.extlinux.snippet is written                            [this script's directory]
 # Secrets stay out of git: the serial-console password of the login user is random, stored in $STATE
 # (mode 600) and as a SHA-512 hash on the key only; ssh host keys are kept in $STATE/hostkeys.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Config reader (runs on the build host: fall back to the environment alone when the lib was not copied along).
+if [[ -r $here/../../ship/lib/xos-env.sh ]]; then
+  # shellcheck source=/dev/null
+  . "$here/../../ship/lib/xos-env.sh"
+else
+  xos_cfg() { local v=${!1:-}; [[ -n $v ]] && printf %s "$v"; }
+  xos_need_cfg() { local w=$1 k; shift; for k in "$@"; do xos_cfg "$k" && return 0; done; echo "${0##*/}: set $1 in the environment ($w)" >&2; return 2; }
+fi
 repo_root=$(cd "$here/../../.." && pwd)
 CALLER_HOME=${SUDO_USER:+$(getent passwd "$SUDO_USER" | cut -d: -f6)}
 CALLER_HOME=${CALLER_HOME:-$HOME}
@@ -33,11 +41,12 @@ STATE=${STATE:-$CALLER_HOME/xavier-build/usb}
 ROOTFS=${ROOTFS:-$CALLER_HOME/xavier-build/rootfs/rootfs-tree}
 MODULES_TAR=${MODULES_TAR:-$STATE/modules-5.10.216-tegra.tar}
 KVER=5.10.216-tegra
+PUBKEY=${PUBKEY:-${SSH_PUBKEY_FILE:-$(xos_cfg XOS_SSH_PUBKEY || true)}}
 PUBKEY=${PUBKEY:-$STATE/id_board_key.pub}
 EXTLINUX_REF=${EXTLINUX_REF:-}
 EMIT_DIR=${EMIT_DIR:-$here}
-HOSTNAME_=${HOSTNAME_:-xavier-board}
-TARGET_USER=${TARGET_USER:-user}
+HOSTNAME_=${HOSTNAME_:-}
+TARGET_USER=${TARGET_USER:-}
 FS_LABEL=${FS_LABEL:-ARCH-ROOT}
 PARTUUID_ARG=
 DEVICE= YES=0 REFORMAT=0 VERIFY_ONLY=0
@@ -66,14 +75,40 @@ while (($#)); do
   esac
   shift
 done
-[[ -n $DEVICE ]] || die "--device is required (e.g. --device /dev/sdb)"
+# The device: --device, else XOS_USB_DEVICE, else the one disk matching the XOS_USB_BYID glob (a /dev/disk/by-id name). No vendor/model is built in.
+USB_BYID=$(xos_cfg XOS_USB_BYID || true)
+[[ -n $DEVICE ]] || DEVICE=$(xos_cfg XOS_USB_DEVICE || true)
+byid_devs=
+if [[ -n $USB_BYID ]]; then
+  for l in /dev/disk/by-id/$USB_BYID; do
+    [[ -e $l && $l != *-part* ]] || continue
+    d=$(readlink -f "$l")
+    [[ " $byid_devs " == *" $d "* ]] || byid_devs="$byid_devs $d"
+  done
+  [[ -n $byid_devs ]] || die "no disk under /dev/disk/by-id matches XOS_USB_BYID='$USB_BYID' (is the key plugged in?)"
+  if [[ -z $DEVICE ]]; then
+    # shellcheck disable=SC2086
+    set -- $byid_devs
+    (($# == 1)) || die "XOS_USB_BYID='$USB_BYID' matches $# disks ($byid_devs ): name one with --device"
+    DEVICE=$1
+  else
+    [[ " $byid_devs " == *" $(readlink -f "$DEVICE") "* ]] || die "$DEVICE is not a disk matching XOS_USB_BYID='$USB_BYID' (matches:$byid_devs)"
+  fi
+fi
+[[ -n $DEVICE ]] || die "no device: give --device /dev/sdX, or set XOS_USB_DEVICE / XOS_USB_BYID in ${XOS_CONFIG_FILE:-the xavier-os config} or the environment"
+MIN_GIB=$(xos_cfg XOS_USB_MIN_GIB || echo 14)
+MAX_GIB=$(xos_cfg XOS_USB_MAX_GIB || echo 2048)
+[[ $MIN_GIB =~ ^[0-9]+$ && $MAX_GIB =~ ^[0-9]+$ ]] || die "XOS_USB_MIN_GIB/XOS_USB_MAX_GIB must be whole numbers"
+[[ -n $HOSTNAME_ ]] || HOSTNAME_=$(xos_need_cfg "the login hostname baked into the key, or --hostname" HOSTNAME_ XOS_HOSTNAME) || exit 2
+[[ -n $TARGET_USER ]] || TARGET_USER=$(xos_need_cfg "the login user baked into the key, or --user" TARGET_USER XOS_USER) || exit 2
+export XOS_USB_DEVICE=$DEVICE XOS_USB_BYID=$USB_BYID XOS_USB_MIN_GIB=$MIN_GIB XOS_USB_MAX_GIB=$MAX_GIB HOSTNAME_ TARGET_USER PUBKEY
 if [[ -z $EXTLINUX_REF ]]; then
   if [[ -s $STATE/extlinux.conf.board ]]; then EXTLINUX_REF=$STATE/extlinux.conf.board
   else EXTLINUX_REF=$repo_root/xavier_os/packages/omarchy/test/fixtures/extlinux.conf.stock; fi
 fi
 
 if [[ $EUID -ne 0 ]]; then
-  exec sudo --preserve-env=STATE,ROOTFS,MODULES_TAR,PUBKEY,EXTLINUX_REF,EMIT_DIR,HOSTNAME_,TARGET_USER,FS_LABEL "$0" "${ORIG_ARGS[@]}"
+  exec sudo --preserve-env=STATE,ROOTFS,MODULES_TAR,PUBKEY,EXTLINUX_REF,EMIT_DIR,HOSTNAME_,TARGET_USER,FS_LABEL,XOS_USB_DEVICE,XOS_USB_BYID,XOS_USB_MIN_GIB,XOS_USB_MAX_GIB "$0" "${ORIG_ARGS[@]}"
 fi
 CALLER=${SUDO_USER:-root}
 
@@ -85,8 +120,7 @@ dtype=$(lsblk -dnro TYPE "$DEV"); model=$(lsblk -dnro MODEL "$DEV" | sed 's/\\x2
 bytes=$(lsblk -dnbro SIZE "$DEV"); vendor=$(lsblk -dnro VENDOR "$DEV" | sed 's/\\x20/ /g'); serial=$(lsblk -dnro SERIAL "$DEV")
 [[ $dtype == disk ]] || die "$DEV TYPE=$dtype"
 [[ $tran == usb ]] || die "$DEV TRAN=$tran, not usb"
-[[ $model == *DataTraveler* ]] || die "$DEV MODEL='$model' does not contain DataTraveler (this script only ever writes the Kingston key)"
-((bytes >= 55 * 1024 ** 3 && bytes <= 60 * 1024 ** 3)) || die "$DEV size $bytes bytes is outside 55-60 GiB"
+((bytes >= MIN_GIB * 1024 ** 3 && bytes <= MAX_GIB * 1024 ** 3)) || die "$DEV size $bytes bytes is outside $MIN_GIB-$MAX_GIB GiB (XOS_USB_MIN_GIB/XOS_USB_MAX_GIB)"
 if lsblk -nrpo MOUNTPOINTS "$DEV" | grep -q .; then die "$DEV has mounted partitions: $(lsblk -nrpo NAME,MOUNTPOINTS "$DEV" | awk 'NF>1' | tr '\n' ' ')"; fi
 for m in / /home /boot /var; do
   src=$(findmnt -nvo SOURCE --target "$m" 2>/dev/null || true)
@@ -273,7 +307,7 @@ EOF
   install -m600 -o 0 -g 0 "$STATE"/hostkeys/ssh_host_*_key etc/ssh/
   install -m644 -o 0 -g 0 "$STATE"/hostkeys/ssh_host_*_key.pub etc/ssh/
 
-  # network: eth0 comes from net.ifnames=0 on the stock cmdline (board: eth0 00:00:5e:00:53:01)
+  # network: eth0 comes from net.ifnames=0 on the stock cmdline (eth0 keeps the board's own MAC)
   install -d etc/systemd/network
   cat >etc/systemd/network/20-wired.network <<EOF
 [Match]
@@ -414,6 +448,6 @@ cat >&3 <<EOF
 
 KEY READY (unmounted, synced). PARTUUID=$PARTUUID  UUID=$FS_UUID  LABEL=$FS_LABEL
   extlinux root= value : root=PARTUUID=$PARTUUID
-  serial password      : $STATE/serial-password   (on build-host only)
+  serial password      : $STATE/serial-password   (on this machine only)
   next                 : move the key to the Xavier; follow docs/research/omarchy-port/07-phase-c-prep.md
 EOF

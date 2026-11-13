@@ -38,12 +38,12 @@
 #                cmdline to L4 (same GPU/display blacklist, cma=512M), its own dir (default --kdir /boot/omarchy/mainline-6.18.63-xavier2-gpu, --krel 6.18.63-xavier2-gpu), staged by
 #                `stage_mainline_e4.sh stage --build xavier2`. The L4 files (/boot/omarchy/mainline-6.18.63-gpu, modules 6.18.63-xavier1-gpu) are never touched: removing the
 #                L5 block is the whole rollback. Add it LAST (it never becomes DEFAULT here; set_default_label.sh owns DEFAULT). Pass the L4 label's extra args
-#                (`--extra-args 'video=HDMI-A-1:e'`) so L5 boots like L4.
+#                (`--extra-args "$XAVIER_VIDEO_ARGS"`, the video= argument of your display, if any) so L5 boots like L4.
 #   mainline-l4-prev  label arch-mainline-L4-prev, markers xavier-arch-mainline-prev-L4 (report 30, PROMOTION): the previous L4 kernel (default --kdir /boot/omarchy/mainline-6.18.63-gpu,
 #                --krel 6.18.63-xavier1-gpu) kept as a menu entry for rollback after arch-mainline-L4 was rewritten to the xavier2 kernel
 #                (`add --target mainline-l4 --kdir .../mainline-6.18.63-xavier2-gpu --krel 6.18.63-xavier2-gpu`: the DEFAULT label's own managed block is rewritten in place, DEFAULT/TIMEOUT untouched). Never DEFAULT. The markers are
 #                deliberately not a prefix extension of the L4 ones (block matching is by prefix).
-#   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid a0000000-0000-4000-8000-000000000011
+#   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid <KEY_PARTUUID>
 #
 # Options: --extlinux FILE   operate on FILE instead of /boot/extlinux/extlinux.conf (fixture tests, no root needed)
 #          --dry-run         show a unified diff, write nothing

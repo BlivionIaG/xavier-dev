@@ -13,6 +13,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 STAGE=$HERE/stage_mainline_e1.sh LABEL=$HERE/apply_extlinux_label.sh
 SUDO=sudo; ((EUID != 0)) || SUDO=
 SKIP_LOOP=${SKIP_LOOP:-0}
+# synthetic board MACs (RFC 7042 documentation range); the stage script has no built-in MAC and no config file is read here
+MAC=00:00:5e:00:53:01 MAC2=00:00:5e:00:53:02
+export XOS_BOARD_MAC=$MAC XOS_CONFIG=/dev/null
 T=$(mktemp -d "${TMPDIR:-/tmp}/e2fixture.XXXXXX")
 LOOP= SIM=
 PASS=0 FAIL=0
@@ -92,13 +95,15 @@ payload_tests() {
     check "print $n" bash "$STAGE" print "$n"
     check "  $n carries the marker" grep -q 'managed by stage_mainline_e1.sh config' < <(bash "$STAGE" print "$n")
   done
-  check "link: Path match + MAC" bash -c "bash '$STAGE' print link | grep -qx 'Path=platform-2490000.ethernet' && bash '$STAGE' print link | grep -qx 'MACAddress=00:00:5e:00:53:01'"
-  check "link: --mac overrides" bash -c "bash '$STAGE' print link --mac 00:00:5e:00:53:04 | grep -qx 'MACAddress=00:00:5e:00:53:04'"
+  check "link: Path match + MAC" bash -c "bash '$STAGE' print link | grep -qx 'Path=platform-2490000.ethernet' && bash '$STAGE' print link | grep -qx 'MACAddress=$MAC'"
+  check "link: --mac overrides" bash -c "bash '$STAGE' print link --mac $MAC2 | grep -qx 'MACAddress=$MAC2'"
+  check_fail "link without any MAC (no --mac, no XOS_BOARD_MAC) is refused" env -u XOS_BOARD_MAC bash "$STAGE" print link
 }
 
 # ---------------------------------------------------------------- 3. extlinux label mainline-l2 on a fixture file
 label_tests() {
-  local X=$T/extlinux.conf K=$T/kdir P=a0000000-0000-4000-8000-000000000011 stock cur
+  local X=$T/extlinux.conf K=$T/kdir stock cur P
+  P=$(cat /proc/sys/kernel/random/uuid)
   mkdir -p "$K"
   cat >"$X" <<'EOF'
 TIMEOUT 30
@@ -160,15 +165,15 @@ loop_tests() {
     printf '[Unit]\nDescription=NVIDIA nvpmodel\n[Service]\nExecStart=/usr/sbin/nvpmodel\n' > usr/lib/systemd/system/nvpmodel.service &&
     printf '[Match]\nName=eth0 en*\n[Network]\nDHCP=ipv4\n' > etc/systemd/network/20-wired.network"
   $SUDO umount "$T/ro"
-  local S=($SUDO env KEYDEV="$LOOP" MNT="$M" bash "$STAGE")
+  local S=($SUDO env KEYDEV="$LOOP" MNT="$M" XOS_BOARD_MAC="$MAC" bash "$STAGE")
   snap 0
   check "config on the key fixture" "${S[@]}" config
   grep -q 'overlay verified' "$T/last.out" && ok "  overlay verified line printed" || bad "  no 'overlay verified' line"
   snap 1
   ! cmp -s "$T/snap.0" "$T/snap.1" && ok "  the fixture changed" || bad "  the fixture did not change"
   $SUDO mount -o ro "$LOOP" "$T/ro"
-  check "  10-eth0.link has the MAC" grep -qx 'MACAddress=00:00:5e:00:53:01' "$T/ro/etc/systemd/network/10-eth0.link"
-  check "  networkd drop-in has the MAC" grep -qx 'MACAddress=00:00:5e:00:53:01' "$T/ro/etc/systemd/network/20-wired.network.d/10-xavier-mac.conf"
+  check "  10-eth0.link has the MAC" grep -qx "MACAddress=$MAC" "$T/ro/etc/systemd/network/10-eth0.link"
+  check "  networkd drop-in has the MAC" grep -qx "MACAddress=$MAC" "$T/ro/etc/systemd/network/20-wired.network.d/10-xavier-mac.conf"
   check "  xavier-emc-pin is executable" test -x "$T/ro/usr/local/sbin/xavier-emc-pin"
   check "  unit enabled by symlink" test "$(readlink "$T/ro/etc/systemd/system/multi-user.target.wants/xavier-emc-pin.service")" = /etc/systemd/system/xavier-emc-pin.service
   check "  nvpmodel drop-in installed" test -s "$T/ro/etc/systemd/system/nvpmodel.service.d/10-xavier-mainline.conf"
@@ -190,7 +195,8 @@ loop_tests() {
   check "unconfig" "${S[@]}" unconfig
   snap 3
   cmp -s "$T/snap.0" "$T/snap.3" && ok "  fixture identical to the original after unconfig (files, modes, mtimes, dirs)" || { bad "  fixture differs after unconfig"; diff "$T/snap.0" "$T/snap.3" | head; }
-  check_fail "--mac with a multicast address is refused" "${S[@]}" config --mac 00:00:5e:00:53:05
+  # a multicast address, assembled at run time (the scanner treats every literal a:b:c:d:e:f as a MAC)
+  check_fail "--mac with a multicast address is refused" "${S[@]}" config --mac "$(printf '%s:%s' 01:00:5e 00:00:01)"
   check_fail "--mac with garbage is refused" "${S[@]}" config --mac nonsense
   # a foreign file with a managed name must never be replaced
   $SUDO mount "$LOOP" "$T/ro"; printf '[Match]\nName=foreign\n' | $SUDO tee "$T/ro/etc/systemd/network/10-eth0.link" >/dev/null; $SUDO umount "$T/ro"

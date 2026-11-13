@@ -40,7 +40,7 @@ t "LOG"                      -- iptables -A INPUT -j LOG
 t "REJECT tcp-reset"         -- iptables -A INPUT -p tcp -j REJECT --reject-with tcp-reset
 t "REJECT"                   -- iptables -A INPUT -j REJECT
 t "nat MASQUERADE"           -- iptables -t nat -A POSTROUTING -s 10.0.0.0/8 -j MASQUERADE
-t "nat DNAT"                 -- iptables -t nat -A PREROUTING -p tcp --dport 80 -j DNAT --to-destination 198.51.100.102:80
+t "nat DNAT"                 -- iptables -t nat -A PREROUTING -p tcp --dport 80 -j DNAT --to-destination 192.0.2.2:80
 t "nat SNAT"                 -- iptables -t nat -A POSTROUTING -j SNAT --to-source 1.2.3.4
 t "nat REDIRECT"             -- iptables -t nat -A PREROUTING -p tcp --dport 80 -j REDIRECT --to-ports 8080
 t "TCPMSS"                   -- iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
