@@ -1,6 +1,6 @@
 # Omarchy desktop lock (lock_omarchy_desktop.sh): installed packages, then the sha256 of the files the install scripts placed.
 # kernel running at lock time: 6.18.63-xavier1-gpu
-# omarchy-desktop: 0.1.0-4, hyprland: 0.57.2-1, packages: 912
+# omarchy-desktop: 0.1.0-5, hyprland: 0.57.2-1, packages: 912
 # columns: name version repo
 abseil-cpp 20260817.0-2 extra
 acl 2.4.0-1 core
@@ -636,7 +636,7 @@ obsidian 1.15.0-1 omarchy:db-differs
 ocl-icd 2.3.5-1 extra
 omacalc 0.3.1-1 omarchy
 omacut 0.7.2-1 omarchy
-omarchy-desktop 0.1.0-4 xavier-os
+omarchy-desktop 0.1.0-5 xavier-os
 omarchy-jetson-platform 0.1.0-2 xavier-os
 omarchy-keyring 20251027-1 omarchy
 omarchy-nvim 2026.9.21-5 omarchy

@@ -67,7 +67,7 @@ tn "power-profiles-daemon is not enabled" systemctl --root=/ is-enabled power-pr
 
 echo "=== the commands, as a user"
 useradd -m -G wheel tester
-t "omarchy-version prints this package's version" bash -c '[[ $(as_tester() { runuser -u tester -- bash -lc "$*"; }; as_tester omarchy-version) == 0.1.0-3 ]]'
+t "omarchy-version prints this package's version" bash -c 'want=$(pacman -Q omarchy-desktop | cut -d" " -f2); [[ -n $want && $(runuser -u tester -- bash -lc omarchy-version) == "$want" ]]'
 t "omarchy-edition is desktop" bash -c '[[ $(runuser -u tester -- omarchy-edition) == desktop ]]'
 t "omarchy-hw-aarch64-jetson reads the device tree (absent in a container: false)" bash -c '! runuser -u tester -- omarchy-hw-aarch64-jetson'
 
