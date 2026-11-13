@@ -31,3 +31,4 @@ stock	1	zram_generator::generator: modprobe "crypto-zstd" failed	same zstd gap a
 stock	2	systemd-sysctl.*Couldn't write '(fq|bbr)' to 'net/(core/default_qdisc|ipv4/tcp_congestion_control)'	Omarchy's 90-omarchy sysctl asks for fq/BBR; the stock 5.10 kernel has neither (first board run; listed as a finding in report 19)
 stock	3	kernel: (edid invalid|Reserved SVD code 11[0-9])	LG TV EDID oddities reported by the stock tegradc/HDMI code (first board run)
 stock	4	unknown: (Switching from initrd to actual rootfs|Rootfs mounted over|Root device found|Found dev node)	messages of the L4T initrd logged under identifier 'unknown' (first board run)
+all	4	hid-generic .*device has no listeners, quitting	the third HID interface of a Logitech Unifying/Bolt receiver has no input driver; benign (board validation 2026-11-13)

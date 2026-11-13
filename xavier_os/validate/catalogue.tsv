@@ -93,7 +93,7 @@ DISP-03	DISP	ml2	blocker	file	HDMI connector is connected	/sys/class/drm/card*-H
 DISP-04	DISP	ml2	blocker	file	HDMI mode list	/sys/class/drm/card*-HDMI-A-*/modes	at least one WxH mode; first mode == baseline display.first_mode is noted
 DISP-05	DISP	ml2	warn	cmd	modetest lists the tegra device	modetest -M tegra	a connected connector with modes (SKIP without libdrm's modetest)
 DISP-06	DISP	ml2	blocker	file	EDID read from the monitor	/sys/class/drm/card*-HDMI-A-*/edid	>= 128 bytes and the 00 ff ff ff ff ff ff 00 header
-DISP-07	DISP	ml2	blocker	file	fbcon on the tegra DRM framebuffer	/dev/fb0, /sys/class/graphics/fb0/name, dmesg	fb0 name tegradrmfb and "Console: switching to colour frame buffer device"
+DISP-07	DISP	ml2	blocker	file	fbcon on the tegra DRM framebuffer	/dev/fb0, /sys/class/graphics/fb0/name, journalctl -k -b (then dmesg)	fb0 name tegradrmfb and "Console: switching to colour frame buffer device" in the boot journal or dmesg (dmesg's ring buffer rotates it out after hours of uptime)
 DISP-08	DISP	ml2	warn	cmd	no display or SMMU faults in the kernel log	dmesg	no tegradc/drm/host1x errors, no arm-smmu faults
 AUD-01	AUD	all	warn	file	HDA and APE sound cards enumerate	/proc/asound/cards	tegra-hda and tegra-ape present
 AUD-02	AUD	ml2	warn	file	HDMI audio ELD is valid when HDMI is connected	/proc/asound/card*/eld#*, connector status	an ELD with eld_valid 1 (SKIP when HDMI is not connected)
@@ -104,8 +104,8 @@ USB-03	USB	all	warn	file	USB device mode (UDC)	/sys/class/udc/*, /proc/modules	a
 USB-04	USB	all	warn	cmd	no USB enumeration errors in the kernel log	dmesg	no "unable to enumerate", "device descriptor read error", xhci died lines
 SVC-01	SVC	all	blocker	cmd	no failed system units except the documented ones	systemctl --failed --no-legend --plain	empty; on mainline nvpmodel.service is allowed (known, report 14 7.7 item 5)
 SVC-02	SVC	all	blocker	cmd	system state is running	systemctl is-system-running	running; degraded only when every failed unit is allowlisted
-SVC-03	SVC	all	blocker	cmd	kernel error budget	dmesg -l err,crit,alert,emerg + allowlists/journal.allow	no error line outside the allowlist (eqosw EMEM decode x1, ...)
-SVC-04	SVC	all	blocker	cmd	journal error budget	journalctl -b -p err + allowlists/journal.allow	no error line outside the allowlist
+SVC-03	SVC	all	blocker	cmd	kernel error budget	dmesg -l err,crit,alert,emerg + allowlists/journal.allow	no error line outside the allowlist (eqosw EMEM decode x1, ...); nvgpu "sm err state" GPU-exception lines (provoked by compute-sanitizer / CUDA faults, CUDX-14) are a counted WARN, any other nvgpu error line is unknown
+SVC-04	SVC	all	blocker	cmd	journal error budget	journalctl -b -p err + allowlists/journal.allow	no error line outside the allowlist; the nvgpu sm-err-state line is a counted WARN (as SVC-03)
 SVC-05	SVC	all	warn	cmd	journal warning budget	journalctl -b -p warning + allowlists/journal.allow	no warning outside the allowlist (CQE recovery x1, zram zstd, regulatory.db, ...)
 SVC-06	SVC	all	blocker	cmd	required base units are active	systemctl is-active over baseline services.active	sshd, resolved, timesyncd, nv-update-verifier, serial-getty@ttyTCU0 and a network manager (alternatives with |)
 SVC-07	SVC	all	warn	cmd	no core dumps this boot	coredumpctl list --no-pager (rows newer than the boot time)	none

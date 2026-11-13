@@ -72,8 +72,14 @@ chk_DISP_07() {
   n=$(rv /sys/class/graphics/fb0/name) || n=
   [[ $n == tegradrmfb ]] && ok "fb0 is tegradrmfb" || bad "fb0 name '$n' != tegradrmfb"
   need_root || return 0
-  xcache d dmesg || return 0
-  [[ $d == *"Console: switching to colour frame buffer device"* ]] && ok "fbcon took the framebuffer" || bad "no 'Console: switching to colour frame buffer device' in dmesg"
+  # dmesg is a ring buffer: after hours of uptime with chatty drivers the boot-time fbcon line has rotated out, the persistent boot journal still has it
+  local j fb='Console: switching to colour frame buffer device'
+  XV_ERR=0 xcache j journalctl -k -b --no-pager -q || j=
+  xcache d dmesg || d=
+  if [[ $j == *"$fb"* ]]; then ok "fbcon took the framebuffer (boot journal)"
+  elif [[ $d == *"$fb"* ]]; then ok "fbcon took the framebuffer (dmesg)"
+  elif [[ -z $j && -z $d ]]; then na "neither the kernel boot journal nor dmesg is readable"
+  else bad "no '$fb' in the boot journal (journalctl -k -b) or in dmesg"; fi
 }
 
 chk_DISP_08() {

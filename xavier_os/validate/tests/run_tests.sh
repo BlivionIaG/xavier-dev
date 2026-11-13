@@ -219,6 +219,9 @@ fi
 # ---- 6. per-board baselines and capture_baseline.sh (tests/baseline_section.sh) --------------------------------------------------
 # shellcheck source=baseline_section.sh
 source "$HERE/baseline_section.sh"
+# ---- 6b. kernel/journal error classification, DISP-07 log source (tests/svc_section.sh) --------------------------------------------
+# shellcheck source=svc_section.sh
+source "$HERE/svc_section.sh"
 # ---- 7. tier 2: functional tests (tests/functional_section.sh) --------------------------------------------------------------------
 # shellcheck source=functional_section.sh
 source "$HERE/functional_section.sh"

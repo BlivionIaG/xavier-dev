@@ -31,13 +31,21 @@ chk_SVC_02() {
   esac
 }
 
-# _budget NAME TEXT MAXUNKNOWN: filter TEXT through the journal allowlist; record ok/bad
+# nvgpu logs every GPU exception at [ERR]: the planted out-of-bounds kernel of cuda-extended CUDX-14 (compute-sanitizer) and any user CUDA fault produce
+# `gv11b_gr_intr_record_sm_error_state ... sm err state ... hww_global_esr N`. That is EXPECTED after such runs, so it is a counted WARN, not a FAIL and not
+# silently ignored. Every OTHER nvgpu error line stays an unknown line (budget 0).
+_GPU_EXC_RE='gv11b_gr_intr_record_sm_error_state'
+# _budget NAME TEXT MAXUNKNOWN: filter TEXT through the journal allowlist; record ok/bad (and a WARN for the expected nvgpu GPU-exception lines)
 _budget() {
-  local unk n max=$3
-  unk=$(printf '%s\n' "$2" | grep -v '^[[:space:]]*$' | grep -v '^-- ' | allow_filter "$ALLOW_DIR/journal.allow")
+  local unk n max=$3 text g
+  text=$(printf '%s\n' "$2" | grep -v '^[[:space:]]*$' | grep -v '^-- ' || true)
+  g=$(printf '%s\n' "$text" | grep -c -E "$_GPU_EXC_RE" || true)
+  text=$(printf '%s\n' "$text" | grep -v -E "$_GPU_EXC_RE" || true)
+  unk=$(printf '%s\n' "$text" | grep -v '^$' | allow_filter "$ALLOW_DIR/journal.allow")
   n=$(printf '%s\n' "$unk" | grep -c . || true)
   if ((n <= max)); then ok "$1: $n unknown line(s) (budget $max), allowlisted known messages ignored"
   else bad "$1: $n unknown line(s) (budget $max): $(printf '%s\n' "$unk" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
+  ((g == 0)) || warn "$1: $g GPU exception line(s) logged by nvgpu (sm err state): expected after sanitizer/CUDA faults; check it is not from an application you care about"
 }
 
 chk_SVC_03() {

@@ -20,6 +20,10 @@ OMA-03 `Hyprland --verify-config`, which SIGSEGVs after loading the config on 0.
 Exit codes: `0` no FAIL, `1` at least one FAIL (or a WARN with `--strict`), `2` a check crashed or bad usage. Statuses: PASS, FAIL (blocker deviation),
 WARN (known/accepted or non-blocking deviation), SKIP (not applicable, tool missing, needs root), ERROR (the check itself broke).
 
+Error budgets (SVC-03 kernel, SVC-04 journal, SVC-05 warnings): every line outside `allowlists/journal.allow` is an unknown line and the budget is 0. The one exception is nvgpu's `gv11b_gr_intr_record_sm_error_state ... sm err state` line:
+nvgpu logs every GPU exception at error level, so the planted out-of-bounds kernel of `cuda-extended` CUDX-14 and any CUDA fault of a user program produce it. It is reported as a WARN with its count ("check it is not from an
+application you care about"), never as a FAIL and never hidden; every other nvgpu error line still FAILs. DISP-07 reads `journalctl -k -b` first and falls back to dmesg, because dmesg's ring buffer rotates the boot-time fbcon line out after hours.
+
 Profiles: `primary` (stock 5.10.216 + CUDA 12.2), `rescue` (USB key rootfs, reads the NVMe boot tree from `$XAVIER_APP_ROOT`, default
 `/mnt/xavier-nvme-app`), `mainline-l1` (boot only), `mainline-l2` (display/audio/USB), `mainline-l3` (E3, OOT nvgpu; GPU-2x checks are `planned`).
 
