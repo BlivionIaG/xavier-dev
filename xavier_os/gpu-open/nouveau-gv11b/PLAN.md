@@ -1,5 +1,7 @@
 # Mainline nouveau for GV11B (Jetson AGX Xavier): gap analysis, work packages, bring-up ladder (Milestone M3)
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Date: 2026-11-11. Owner: `xavier_os/gpu-open/nouveau-gv11b/`. Charter: `docs/projects/omarchy-xavier.md` (M3), `docs/research/omarchy-port/11-open-gpu-stack.md`.
 Convention: **[VERIFIED]** = read in source / parsed from a blob / fetched this session (path or URL given). **[INFERENCE]** = reasoned, not observed.
 Estimates are person-days (pd) for one engineer who knows nvkm, with coding agents; they exclude board wall-clock waiting unless stated.
@@ -35,7 +37,7 @@ Detailed per-subsystem evidence (file:line citations, register tables, blob fiel
 |---|---|
 | nouveau chip tables 6.18.63: `nv13b_chipset` GP10B, `nv140_chipset` GV100 (PCIe, GSP/SEC2 ACR); no `0x15x`; platform match only `nvidia,gk20a|gm20b|gp10b` | `base.c:2278,2302,3337-3338`, `nouveau_platform.c` (tarball `linux-6.18.63`, versions.env pin) [VERIFIED] |
 | 7.3.4 tree differs: GP10B has `.clk = gp10b_clk_new` (Kling reclocking, merged for 6.19), `NvEnableUnsupportedChipsets` no longer exists (grep of 7.3.4 `base.c`), `tegra.c` gained `tdev->pmc`/`regs` | diff of 6.18.63 vs 7.3.4 `base.c`/`tegra.c`/`nouveau_platform.c` [VERIFIED] |
-| Latest upstream tag at time of writing: `v7.4-rc2`; 222 nouveau commits between `v6.18` and `v7.4-rc2`; top authors 2026: Lyude Paul 32, Dave Airlie 28 (incl. `vmm: fix another SPT/LPT race`, 2026-06), Timur Tabi 12, uvmm sparse fixes 2026-08/09; the last Ben Skeggs commit in that range is `0ee6a72bb034` 2025-11-10 | blobless clone of `github.com/torvalds/linux` on build-host, `git log v6.18..v7.4-rc2` [VERIFIED] |
+| Latest upstream tag at time of writing: `v7.4-rc2`; 222 nouveau commits between `v6.18` and `v7.4-rc2`; top authors 2026: Lyude Paul 32, Dave Airlie 28 (incl. `vmm: fix another SPT/LPT race`, 2026-06), Timur Tabi 12, uvmm sparse fixes 2026-08/09; the last Ben Skeggs commit in that range is `0ee6a72bb034` 2025-11-10 | blobless clone of `github.com/torvalds/linux` on the build host, `git log v6.18..v7.4-rc2` [VERIFIED] |
 | GP10B port effort anchor: Courbot's series 2017-03-29, 13 commits `fa1dbc49725b`..`598a8148e720`; Reding's GP10B fixes merged for 5.6 (`0ac7facb7071`, `6992ceb8c0f6`, `0d0d498265e7`, `d7ca5ddf585e`); Kling GP10B reclocking `d5603737e7ec` + devfreq `6ca1701cecdb` merged for 6.19 | `git log --grep=gp10b -- drivers/gpu/drm/nouveau` [VERIFIED] |
 | GV11B work by Reding: 6-patch "Preparatory work" (not merged), "RFC: Make BAR1 support optional" (not merged), and an unposted WIP "Add support for GV11B" in `github.com/thierryreding/linux` branch `for-5.7/nouveau` (`544f71c4d294`, `8f67a6f7e208`, `5242418c0d5f`, `ff8caa083e04`) | `reference/` [VERIFIED]; DT: `0f134e39ae65` (5.9) `90a09178f309` binding, `818ae79a50da`, `d89886eb76f6` register sizes |
 | Maintainers per 6.18.63 `MAINTAINERS`: nouveau = Lyude Paul (Red Hat) + Danilo Krummrich; Tegra arch = Thierry Reding + Jonathan Hunter; tegra-drm/host1x = Reding + Mikko Perttunen | `MAINTAINERS` [VERIFIED] |
@@ -211,7 +213,7 @@ Critical path: W1 -> **W2 (B1 BAR2, aperture series)** -> **W3 (ACR, no debugger
 
 ## 7. Firmware and licence plan
 
-Facts [VERIFIED: `nvidia-l4t-firmware_35.6.5-20260701022834_arm64.deb` unpacked on build-host, `/usr/share/doc/nvidia-l4t-firmware/copyright`]:
+Facts [VERIFIED: `nvidia-l4t-firmware_35.6.5-20260701022834_arm64.deb` unpacked on the build host, `/usr/share/doc/nvidia-l4t-firmware/copyright`]:
 - Licence "NVIDIA Driver License Agreement": **1.1(d)** allows distributing the SOFTWARE "for use with operating system kernels distributed under the terms of an OSI-approved open source license ... provided that (i) the binary files thereof are not modified in any way (except for uncompressing of compressed files) and (ii) this Agreement is provided to each SOFTWARE recipient"; **2.1** use only with NVIDIA-designed/sold SoCs/GPUs ("You may only use firmware in NVIDIA Platforms"); firmware may not be translated from its original architecture; **2.3** no modification of binary-form software. Not legal advice [INFERENCE]; confirm with NVIDIA before any public repository.
 - Consequence: nouveau loads the blobs **byte-identical at load time and parses them in the kernel** (D5/D6). **No blobs in git, ever** (this directory contains none; `reference/` and `analysis/` hold only hashes and decoded field values).
 

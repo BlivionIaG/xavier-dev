@@ -19,7 +19,7 @@ Not in W1 on purpose (each would be dead or wrong code until its subsystem exist
 
 ## How it was built and checked
 
-Host: build-host (x86_64, Fedora 44, docker), directory `~/xavier-build/nouveaugv11b/` (4 CPUs max, `nice -n 19`, `--memory 8g`; sibling build chain untouched). Image: existing `xavier-mainline-build:ubuntu24.04` (Ubuntu 24.04, gcc 13 aarch64 cross, `ARCH=arm64`). Sources: the sha256/PGP-verified tarballs `linux-6.18.63.tar.xz` and `linux-7.3.4.tar.xz` from `xavier_os/kernel-mainline` (`versions.env`: `DEFAULT_KVER=6.18.63`, `KVER_CANARY=7.3.4`). Nothing installed, booted or flashed.
+Host: the build host (x86_64, Fedora 44, docker), directory `~/xavier-build/nouveaugv11b/` (4 CPUs max, `nice -n 19`, `--memory 8g`; sibling build chain untouched). Image: existing `xavier-mainline-build:ubuntu24.04` (Ubuntu 24.04, gcc 13 aarch64 cross, `ARCH=arm64`). Sources: the sha256/PGP-verified tarballs `linux-6.18.63.tar.xz` and `linux-7.3.4.tar.xz` from `xavier_os/kernel-mainline` (`versions.env`: `DEFAULT_KVER=6.18.63`, `KVER_CANARY=7.3.4`). Nothing installed, booted or flashed.
 
 Exact commands (repo synced to `~/xavier-build/nouveaugv11b/repo/` with a tar of this directory + `versions.env`):
 

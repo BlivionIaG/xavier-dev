@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build nvhost_ctrl_test as a static aarch64 binary in the xavier-mainline-build container (the image of
-# xavier_os/kernel-mainline: Ubuntu 24.04 + aarch64-linux-gnu-gcc). Run on build-host, nice 19, 1 CPU:
+# xavier_os/kernel-mainline: Ubuntu 24.04 + aarch64-linux-gnu-gcc). Run on the build host, nice 19, 1 CPU:
 #   ./build_test.sh [outdir]          # default outdir: ./out ; prints the sha256 of the binary
 # The binary needs nothing on the board (static, no libc dependency, no kernel headers).
 set -euo pipefail

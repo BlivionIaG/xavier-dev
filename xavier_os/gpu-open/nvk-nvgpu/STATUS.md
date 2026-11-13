@@ -1,6 +1,6 @@
 # STATUS: M2 NVK over nvgpu (`nvkmd_nvgpu`), series 1 (WP0-WP2)
 
-Date: 2026-11-11. Host: build-host (x86_64 Fedora 44, docker), all work under `~/xavier-build/nvknvgpu/`
+Date: 2026-11-11. Host: the build host (x86_64 Fedora 44, docker), all work under `~/xavier-build/nvknvgpu/`
 (`nice -n 19`, docker `--cpus 4 --memory 8g` for builds, `--cpus 2` for tests). **No board access**: nothing
 was run against `/dev/nvgpu/*`. Design: `DESIGN.md`. Board-side plan: `test/BOARD-TEST-PLAN.md`.
 
@@ -46,7 +46,7 @@ B=~/xavier-build/nvknvgpu INST=$B/work/install-verify TB=$B/work/build-verify/sr
 
 Patch verification (`git am` of the four patches onto a clean checkout of each base): both succeed.
 
-## Artifacts and checksums (on build-host, `~/xavier-build/nvknvgpu/work/`)
+## Artifacts and checksums (on the build host, `~/xavier-build/nvknvgpu/work/`)
 
 | Artifact | sha256 | size |
 |---|---|---|
@@ -61,7 +61,7 @@ libgcc_s, libc; requires **GLIBC_2.39** (`objdump -T`) so it cannot run on the s
 The baseline and patched builds contain NAK (Rust) and the SM 7.x compiler; `-Dnvk-nvgpu` off yields the
 nouveau-only driver, unchanged.
 
-## Verification results (all on build-host, aarch64 binaries under `qemu-aarch64-static`, against the mock)
+## Verification results (all on the build host, aarch64 binaries under `qemu-aarch64-static`, against the mock)
 
 1. `test/abi-check.c`: 24 measured request codes (R35.6.5 CUDA trace), 4 R36.5/R39 variants, 1 derived code and
    13 struct sizes (incl. 312-byte characteristics, 80/104-byte SETUP_BIND) hold as `_Static_assert`s: pass
@@ -99,5 +99,5 @@ fixed mappings must lie inside an `ALLOC_SPACE` reservation, an RW map of a read
 
 When the board is available: N1 + `nvgpu-smoke -n 20` (30 minutes), then start WP3 (channel + usermode GPFIFO)
 with the first experiment being `ALLOC_OBJ_CTX` 3D-then-compute on one channel on R35 (DESIGN.md 6.1).
-Cleanup on build-host: `~/xavier-build/nvknvgpu/{mesa,mesa-nvgpu,mesa-verify}` (1.2 GB each) and `work/build-*` can be
+Cleanup on the build host: `~/xavier-build/nvknvgpu/{mesa,mesa-nvgpu,mesa-verify}` (1.2 GB each) and `work/build-*` can be
 deleted once the artifacts are archived; `docker` image `xavier-nvk-builder:trixie` is kept.

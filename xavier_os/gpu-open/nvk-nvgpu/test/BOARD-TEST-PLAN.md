@@ -1,5 +1,7 @@
 # Board-side test plan: NVK over nvgpu on the stock Xavier (R35.6.5)
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Target: Jetson AGX Xavier, stock L4T R35.6.5 kernel (5.10) with the nvgpu driver, Ubuntu 20.04/22.04
 userland or Arch ARM userland on top of that kernel. Nothing in this plan has been run (the board was
 offline for this work); the expected outputs are what the mock run produced (`STATUS.md`) plus what is

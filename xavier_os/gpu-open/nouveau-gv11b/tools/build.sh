@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile-test the W1 patch series: nouveau as an arm64 module against a pinned mainline tree, in the existing
 # xavier-mainline-build container (Ubuntu 24.04, gcc 13 aarch64 cross; see ../../../kernel-mainline/Dockerfile).
-# Runs on build-host under ~/xavier-build/nouveaugv11b (never touches anything else). Nothing is installed or booted.
+# Runs on the build host under ~/xavier-build/nouveaugv11b (never touches anything else). Nothing is installed or booted.
 #
 #   ./build.sh baseline   # unpatched tree: proves the environment and records the pre-existing warning set
 #   ./build.sh patched    # apply patches/*.patch (git-am style, zero fuzz via `patch -F0`) then build
@@ -21,7 +21,7 @@ MODE=${1:-patched}
 TARBALL=${TARBALL:-$HOME/xavier-build/mainline/src/linux-$KVER.tar.xz}   # sha256/PGP verified by kernel-mainline/fetch.sh
 mkdir -p "$WORK/tree" "$WORK/logs"
 if [ "${IN_CONTAINER:-0}" != 1 ]; then
-  # host side: re-exec inside the container (invoking uid; SELinux relabel :z as on build-host)
+  # host side: re-exec inside the container (invoking uid; SELinux relabel :z as on the build host)
   exec nice -n 19 docker run --rm --name "nouveaugv11b-build-$$" --cpus "$CPUS" --memory "$MEM" \
     -u "$(id -u):$(id -g)" -e IN_CONTAINER=1 -e KVER="$KVER" -e JOBS="$JOBS" -e MODE="$MODE" \
     -v "$WORK:/work:z" -v "$HERE/..:/pkg:ro,z" -v "$TARBALL:/src.tar.xz:ro,z" \

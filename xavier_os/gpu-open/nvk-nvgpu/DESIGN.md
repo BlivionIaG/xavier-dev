@@ -1,5 +1,7 @@
 # M2: NVK over the nvgpu kernel UAPI (`nvkmd_nvgpu`)
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Status: design + first code series (WP0-WP2). Owner area: `xavier_os/gpu-open/nvk-nvgpu/`.
 Everything here targets the Jetson AGX Xavier (Tegra194, GV11B, sm_72). Evidence tags:
 **[MEASURED]** observed on the board (E0/X1 probes), **[SOURCE]** read from published source,

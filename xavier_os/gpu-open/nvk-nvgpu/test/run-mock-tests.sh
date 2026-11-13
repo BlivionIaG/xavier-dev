@@ -1,5 +1,5 @@
 #!/bin/sh
-# N0 on the build host (build-host): everything that can be verified without a Jetson.
+# N0 on the build host: everything that can be verified without a Jetson.
 #   - abi-check (x86 native + aarch64 under qemu-user)
 #   - nvgpu-smoke against the mock for the three kernel dialects (aarch64, qemu-user)
 #   - vk-enum (aarch64) against the patched libvulkan_nouveau.so with the mock, through the real Vulkan loader

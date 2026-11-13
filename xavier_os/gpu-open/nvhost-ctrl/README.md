@@ -1,5 +1,7 @@
 # nvhost-ctrl: `/dev/nvhost-ctrl` for the R36.5.2 userland on the mainline OOT stack
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 The R36.5.2 NVIDIA user-mode driver (`libnvrm_host1x` under `libnvrm_sync`/`libnvrm_gpu`/`libcuda`) opens `/dev/nvhost-ctrl` and
 fails with CUDA error 801 when it is missing. Nothing in the OOT tree (`nvidia-oot`, `nvgpu`, `host1x*`) serves that node. This
 directory holds the design, the reference source and the board-side test of the node that fixes it. The report with the evidence
@@ -58,7 +60,7 @@ non-fatal (`pr_warn`), the exported helpers of `host1x-nvhost` keep working.
 
 ```
 # kernel module: it is part of the OOT build once the patch is in series (build.sh oot / ootpackage, see kernel-mainline/README.md)
-# test tool (build-host, static aarch64):
+# test tool (the build host, static aarch64):
 xavier_os/gpu-open/nvhost-ctrl/test/build_test.sh out        # -> out/nvhost_ctrl_test + sha256
 # on the board, after xavier-gpu-load:
 nvhost_ctrl_test -v        # all families; exit status 1 on any FAIL
