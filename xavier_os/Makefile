@@ -74,7 +74,7 @@ MAINLINE_ART := $(MAINLINE_WORK)/out/$(KVER)-$(PROFILE)/xavier-mainline-$(PROFIL
 
 .PHONY: help check-host fetch fetch-kernel fetch-bsp alarm-snapshot builder-image packages rootfs rootfs-tar \
         kernel-stock kernel-stage2 kernel-mainline stock-modules image-key nvme flash-plan validate verify-lock \
-        lock-inputs lock-packages lock-artifacts repro-check ansible-check ansible-test remote clean all
+        lock-inputs lock-packages lock-artifacts repro-check ansible-check ansible-test ship-test remote clean all
 
 help: ## list the targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z0-9_.-]+:.*## /{printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -227,6 +227,9 @@ ansible-check: ## ansible-playbook --syntax-check of every playbook, then ansibl
 
 ansible-test: ## run the roles in a throw-away aarch64 Arch container (check, apply, idempotence, overlay==script, kernel staging)
 	@$(HERE)/ansible/test/container-test.sh
+
+ship-test: ## offline self-test of the xavier-os CLI (ship/): stubs for ssh/curl, fixture repos; no board, no network (about 1 min)
+	@bash $(HERE)/ship/tests/run_tests.sh
 
 # ---- convenience ---------------------------------------------------------------------------------------------------------------------------
 remote: ## rsync this tree to the builder (BUILD-HOST) and run TARGET there: make remote TARGET=packages
