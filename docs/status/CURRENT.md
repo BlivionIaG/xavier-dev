@@ -3,9 +3,11 @@
 One page. Details and every verified row: [`FEATURES.md`](./FEATURES.md) (single source of truth), [`cuda.md`](./cuda.md), [`REPLAY.md`](./REPLAY.md). Board `xavier-board`, Jetson AGX Xavier 32 GB,
 `ssh xavier` (192.0.2.11). Arch Linux ARM + Omarchy on the NVMe; Ubuntu 20.04 retired (backup on build-host).
 
-**Soak: the 12 h soak is IN PROGRESS** (started 2026-11-13T12:16Z, `soak.sh`, results in `/var/tmp/xavier-soak/` on the board). **No result is claimed**; the soak result, 5 warm reboots and the final validation are pending (report 31 §7).
+**Soak: the first 12 h soak ABORTED at 81 min (2026-11-13T13:37Z; a file copy to a USB stick filled the CMA pool with page cache, not a leak; the tools now read CmaFree after `drop_caches`, report 31 §5c). A clean 12 h soak was relaunched 2026-11-13T15:15Z (run `20261113T151538Z-…-soak-12h2`, results in `/var/tmp/xavier-soak/` on the board).** **No result is claimed**; the soak result, 5 warm reboots and the final validation are pending (report 31 §7). Keep the board free of large file copies while it runs.
 
-Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 41, BROKEN 6, NOT-TESTED 39, NOT-PLANNED 16, total 162.
+**GPU compositing (report 33): GPU-composited Hyprland runs in the opt-in SDDM session "Omarchy (GPU compositing, experimental)" with direct scanout (4K60 Hyprland 13 % of one core vs 553 % on llvmpipe). Nobody has looked at the TV in that session yet; the default session is still software-rendered.**
+
+Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 42, BROKEN 6, NOT-TESTED 38, NOT-PLANNED 16, total 162.
 
 ## Boot menu (extlinux, TIMEOUT 3.0 s; the digit is read from the serial console only)
 
