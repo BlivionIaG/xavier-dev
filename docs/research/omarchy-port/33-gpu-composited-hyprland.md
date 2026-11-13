@@ -441,4 +441,4 @@ touch ~/.local/share/xavier-gpu/chromium-gpu ~/.local/share/xavier-gpu/chromium-
 # never create chromium-no-gpu-sandbox for this; if the shim misbehaves: rm ~/.local/share/xavier-gpu/chromium-gpu-sandbox
 ```
 
-Open: the same mode with the packaged wrapper and the packaged path (this run used the hand-copied `.so` and the probe's flag list, the wrapper logic is covered by the fixture test); a soak with `chromium-gpu-sandbox` active; 0.1.0-2 is not installed yet.
+The package 0.1.0-2 and installed wrapper were tested on the board at 21:55:52–21:56:15Z: NVIDIA ANGLE, WebGL2 readback 255,0,127,255, GPU process `Seccomp: 2` and `NoNewPrivs: 1`, no nvrm channel or eglCreateSync errors. The two opt-in switch files were temporary and removed afterward. A sustained workload with the sandbox shim remains untested; see report 36 and its evidence.
