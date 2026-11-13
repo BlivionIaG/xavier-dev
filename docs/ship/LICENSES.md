@@ -133,7 +133,7 @@ We never ship, mirror or recommend-by-download any model file. Licences as repor
 | Driver License s.1.1(d) as a basis to ship NVIDIA userland | not used | ask `driver-licensing@nvidia.com`; until answered, fetch-only |
 | `xavier_lite`, `scripts/llm`, `scripts/post-install`, root `ansible/` | UNKNOWN (not audited) | ShipDesign scope decision, then audit dependencies and scrub |
 | Copyright holder line in `LICENSE`, root `NOTICE`, project URL in two PKGBUILDs | owner decision | owner names the holder; add `NOTICE` |
-| `nvidia-l4t-gbm` 36.5.2 pin | pin read from NVIDIA's public apt index on 2026-11-13, not yet in `inputs.lock` | add to `inputs.lock` (the wayland pin matches the value in `fetch-r36-gl.sh`) |
+| `nvidia-l4t-gbm`, `nvidia-l4t-wayland` 36.5.2 pins, `imagemagick` pin | now in `inputs.lock` (gbm/wayland hashes from NVIDIA's apt index, whose hash matches the signed `InRelease`; imagemagick from the Arch Linux ARM mirror database) | none; the debs are fetch-only like every other NVIDIA row |
 | llama.cpp, cuda-samples, ansible-lint, ansible-core | unpinned or PyPI `==` only | pin by commit/hash before shipping a benchmark path |
 | Omarchy proprietary default apps, per-package licences of the 923 names | `[INFERENCE]` | check `omarchy-pkg-defaults` against the user's own legal appetite; we only list names |
 

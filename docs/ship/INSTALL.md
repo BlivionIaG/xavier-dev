@@ -74,7 +74,7 @@ Run `xavier-os init` once, edit the file, then `xavier-os status` `[UNTESTED]`.
 A1. **Check the builder.** `xavier-os doctor --scope workstation` `[UNTESTED]` ; underlying `make -C xavier_os check-host` `[TESTED on our board by REPRO step 1]`. Fix every FAIL first.
 
 A2. **Fetch every pinned input from its vendor.** `xavier-os fetch --group all` `[UNTESTED]` (add `--accept-nvidia-eula` only after you read the licences). Underlying `make -C xavier_os fetch` (+ `fetch-bsp`) `[TESTED on our board by REPRO step 2]`, about 5 min, 3.5 GB (+ 2.3 GB BSP). Every file is verified against `xavier_os/lock/inputs.lock`; a mismatch is deleted and refetched. NVIDIA's CDN has no retention promise: if a pinned file has vanished, **stop** (we cannot and must not mirror it; R20 gap G2).
-- Gap: the three GPU-session extras `nvidia-l4t-gbm` / `nvidia-l4t-wayland` 36.5.2 are not in the lock yet (ADR 0017 Context 1); the default (software) desktop does not need them.
+- Gap: the GPU-session extras `nvidia-l4t-gbm` / `nvidia-l4t-wayland` 36.5.2 are pinned in the lock and fetched with the rest (`fetch`); the default (software) desktop does not need them, and installing them on the board is the GPU path (ADR 0017 Context 1).
 
 A3. **Mirror the exact Arch Linux ARM packages while the mirror still serves them.** `make -C xavier_os alarm-snapshot` `[TESTED on our board by REPRO step 3]`, 1 min + about 6 min. ALARM keeps only its newest files: **the pinned set of the lock may already be gone**; if the snapshot step fails on a missing file, you are outside the retention window and can only build against the live mirror (`xavier-os build --no-snapshot`, unpinned, results differ from ours; R20 G1/G4). `[UNTESTED]` for that fallback.
 
