@@ -54,9 +54,9 @@ init_template() {
 # Per-board validation baselines written by 'xavier-os validate --capture-baseline' (default: baselines/ next to this file).
 #XAVIER_BOARD_BASELINES=
 
-# On-board / migration guard values of YOUR board (scripts/migrate, scripts/usb refuse any other disk). Normally written for you by the baseline capture; read from the
-# board, they are safety guards, not secrets: partition UUIDs of the NVMe root and of the rescue key, sha256 of the stock kernel image and initrd, the ssh host-key
-# fingerprint, the MAC, a by-id glob for the USB stick, size windows in GiB, extra kernel video= arguments.
+# Optional pins and guards of YOUR board and stick. All are values read from your own hardware, safety guards and not secrets; leave them empty to let the scripts detect:
+# the MAC (staged into the device tree), partition UUIDs of the NVMe root and of the rescue key, sha256 of the stock kernel image and initrd, the ssh host-key fingerprint,
+# a by-id glob and size window (GiB) for the USB stick, the minimum target disk size, extra kernel video= arguments. The on-board migration scripts read them from their environment.
 #XOS_BOARD_MAC=
 #XOS_TARGET_PARTUUID=
 #XOS_KEY_PARTUUID=

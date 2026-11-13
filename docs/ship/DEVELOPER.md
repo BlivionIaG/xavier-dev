@@ -123,9 +123,9 @@ To add a key: name it `XOS_<NOUN>`, add it to `XOS_KEYS` in `lib/common.sh`, to 
 | `XOS_PEER_SSH` | ssh command prefix of a second LAN machine used to probe the firewall result from outside | empty: probe reported "not exercised" (the CLI passes `false`) | `scripts/omarchy/enable_ufw.sh` | |
 | `XOS_USB_DEVICE` | whole USB disk for the bootstrap key; **destroyed** by `image --yes` | empty; `image --yes` refuses | CLI | |
 | `XOS_USB_BYID`, `XOS_USB_MIN_GIB`, `XOS_USB_MAX_GIB` | guard for `prepare_usb.sh`: `/dev/disk/by-id` glob of your stick, size window in GiB | window 14 to 2048 GiB, no model match | `prepare_usb.sh` | |
-| `XOS_TARGET_PARTUUID`, `XOS_KEY_PARTUUID` | PARTUUID of the NVMe root and of the rescue key (migration guards, label staging) | stop in the migration scripts | `scripts/migrate/*`, `stage_mainline_e1.sh`, `scripts/omarchy/*`, ansible | |
-| `XOS_STOCK_IMAGE_SHA`, `XOS_STOCK_INITRD_SHA` | sha256 of the stock kernel image and initrd on your board (migration guard) | stop in the migration scripts | `scripts/migrate/*` | |
-| `XOS_HOSTKEY_FP` | ssh host-key fingerprint of the board (migration guard) | stop in the migration scripts | `scripts/migrate/*` | |
+| `XOS_TARGET_PARTUUID`, `XOS_KEY_PARTUUID` | optional pins: PARTUUID of the NVMe root (target) and of the rescue key (the running root of the on-board migration, label staging) | unpinned: the target is detected, the key must be a USB disk | `scripts/migrate/*`, `stage_mainline_e1.sh`, `scripts/omarchy/*`, ansible | |
+| `XOS_STOCK_IMAGE_SHA`, `XOS_STOCK_INITRD_SHA` | optional pins: sha256 of the stock kernel image and initrd of your board | unpinned: the image must carry the stock kernel banner | `scripts/migrate/*` | |
+| `XOS_HOSTKEY_FP` | optional pin: ssh host-key fingerprint that must survive the migration | unpinned: the key's own host key is used | `scripts/migrate/*` | |
 | `XOS_MIN_TARGET_GIB` | minimum size of the NVMe target disk, GiB | `64` | `scripts/migrate/*` | |
 | `XAVIER_VIDEO_ARGS` | extra kernel `video=` arguments for a label (forced HDMI mode); not `XOS_`-prefixed for historical reasons | empty | `apply_extlinux_label.sh`, `stage_mainline_e*.sh` | |
 | `XAVIER_BOARD_BASELINES` | directory of the per-board validation baselines | `baselines/` next to the config file | `validate/` | |
@@ -134,15 +134,17 @@ To add a key: name it `XOS_<NOUN>`, add it to `XOS_KEYS` in `lib/common.sh`, to 
 | `XOS_LOCALVERSION` | release suffix of the kernel you build: `6.18.63<suffix>-gpu` | `-xavier1` | CLI, Makefile (`LOCALVERSION`) | `XAVIER_LOCALVERSION` |
 | `XOS_MIN_FREE_GB`, `XOS_CPUS` | free-space check, build parallelism | `80`, `4` | CLI | |
 
-The "read by" column is the state of the tree at the commit that wrote it; `grep -rn KEY xavier_os scripts` is the source of truth. The guards (`XOS_*_PARTUUID`, `XOS_STOCK_*`,
-`XOS_HOSTKEY_FP`, `XOS_BOARD_MAC`) are **read from your board**, they are safety guards and not secrets; keep them in your config file, never in the repository.
+The "read by" column is the state of the tree at the commit that wrote it; `grep -rn KEY xavier_os scripts` is the source of truth. The pins (`XOS_*_PARTUUID`, `XOS_STOCK_*`,
+`XOS_HOSTKEY_FP`, `XOS_BOARD_MAC`) are values **read from your board**; they are safety guards and not secrets. Keep them in your config file, never in the repository. Scripts that run
+**on the board** (`scripts/migrate/*` run from the rescue key) have no config file there: pass the pins in their environment (`XOS_TARGET_PARTUUID=... sudo -E bash ...`).
 
 #### Per-board validation baselines
 
 The identity checks of `validate` (expected hostname, host-key fingerprint, machine-id, storage model, partition UUIDs, MAC, USB id, benchmark reference numbers) compare against a
 baseline of **your** board. It is generated, not shipped: `xavier-os validate --capture-baseline [--profile P]` (read-only ssh; runs `xavier_os/validate/capture_baseline.sh`) writes
-`<profile>.env` into `$XAVIER_BOARD_BASELINES`, outside the tracked tree, and `validate` reads that file. The tracked baseline files hold only the generic structure (neutral template
-values). Capture it once after a first good boot, and again after a re-flash.
+`common.env` (board-wide identity) and `<profile>.env` (per boot entry) into `$XAVIER_BOARD_BASELINES`, outside the tracked tree, in `dotted.key=value` lines; `validate` reads them.
+Without them the identity checks report SKIP (not PASS, not FAIL). The tracked baseline files hold only the generic structure. Capture once after a first good boot, and again after a
+re-flash, a new kernel build or a new disk.
 
 ### 2.3 Subcommands
 
