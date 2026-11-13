@@ -180,7 +180,16 @@ max_temp_mc() { # hottest thermal zone in milli-degrees C
   echo "$m"
 }
 used_pct() { awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{ if (t>0) printf "%d", (t-a)*100/t; else print 0 }' "$R/proc/meminfo" 2>/dev/null || echo 0; }
-cma_free_kb() { awk '/^CmaFree:/{print $2; exit}' "$R/proc/meminfo" 2>/dev/null; }
+# CmaFree counts clean page cache sitting in the CMA pool as used (movable pages may live there: writing 14 GB took CmaFree 402 -> 12 MiB in 5 s and
+# `drop_caches` gave it all back, report 31). Every reading is therefore taken after `sync; echo 1 > /proc/sys/vm/drop_caches` (clean cache only, harmless), so
+# file I/O of a test cannot fake a CMA drift; a drift that survives the drop is real. CUDX_DROP_CMD replaces the drop (self-test); with CUDX_ROOT it is skipped.
+drop_caches() {
+  if [[ -n ${CUDX_DROP_CMD:-} ]]; then bash -c "$CUDX_DROP_CMD" >/dev/null 2>&1 || true; return 0; fi
+  [[ -z $R ]] || return 0
+  sync
+  if ((EUID == 0)); then echo 1 >/proc/sys/vm/drop_caches 2>/dev/null || true; else sudo -n tee /proc/sys/vm/drop_caches <<<1 >/dev/null 2>&1 || true; fi
+}
+cma_free_kb() { drop_caches; awk '/^CmaFree:/{print $2; exit}' "$R/proc/meminfo" 2>/dev/null; }
 devfreq_dir() {
   local d
   for d in /sys/class/devfreq/17000000.gpu /sys/devices/17000000.gpu/devfreq/17000000.gpu /sys/devices/gpu.0/devfreq/17000000.gpu; do

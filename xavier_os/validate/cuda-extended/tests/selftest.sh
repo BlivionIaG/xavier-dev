@@ -216,6 +216,13 @@ grep -q 'first GPU test CUDX-02 took 39 MiB' "$T/cma.json"; assert "the one-time
 cma_mem; STUB_CMA_DROP=t_streams STUB_CMA_KB=40000 suite "$FIX_L4" --profile mainline-l4 --no-session --only CUDX-02,CUDX-03,CUDX-25; expect CUDX-25 FAIL "(a later test losing 39 MiB is not allowed)"
 cma_mem 7068; suite "$FIX_L4" --profile mainline-l4 --no-session --only CUDX-03,CUDX-25; expect CUDX-25 WARN "(CmaFree 6 MiB at the start: leak undetectable)"
 cma_mem; suite "$FIX_L4" --profile mainline-l4 --only CUDX-25; expect CUDX-25 SKIP "(no earlier test)"
+# page cache in the CMA pool: readings are taken after `drop_caches` (CUDX_DROP_CMD stands in for it; the stub restores the pool the cache had filled)
+DROPCMD='printf "MemTotal: 31867088 kB\nMemFree: 20000000 kB\nMemAvailable: 26000000 kB\nCmaTotal: 524288 kB\nCmaFree: 400000 kB\n" >"$CUDX_ROOT/proc/meminfo"'
+cma_mem; CUDX_DROP_CMD=$DROPCMD STUB_CMA_DROP=t_streams STUB_CMA_KB=100000 suite "$FIX_L4" --profile mainline-l4 --no-session --only CUDX-03,CUDX-25
+expect CUDX-25 PASS "(a 97 MiB drop that drop_caches gives back was page cache, not a leak)"
+cma_mem 7068; CUDX_DROP_CMD=$DROPCMD suite "$FIX_L4" --profile mainline-l4 --no-session --only CUDX-03,CUDX-25; expect CUDX-25 PASS "(CmaFree 6 MiB only because of cache: no WARN after the drop)"
+cma_mem; CUDX_DROP_CMD=true STUB_CMA_DROP=t_streams STUB_CMA_KB=100000 suite "$FIX_L4" --profile mainline-l4 --no-session --only CUDX-03,CUDX-25
+expect CUDX-25 FAIL "(a drift that survives the drop is still a failure)"
 STUB_KLOG='[   99.0] drm drm: failed to allocate buffer of size 35651584' suite "$FIX_L4" --profile mainline-l4 --no-session --only CUDX-03,CUDX-24; expect CUDX-24 FAIL "(display starved: drm failed to allocate buffer)"
 rm -f "$FIX_L4/proc/meminfo.new"
 
