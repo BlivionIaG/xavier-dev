@@ -28,7 +28,8 @@ dest=$GPUC_PREFIX/session
 
 if ((remove)); then
   rm -vf "$target"
-  rm -rvf "$dest"
+  # a package owns $dest (pacman removes it); only a repo-checkout install is cleaned here
+  [[ $here == "$dest" ]] || rm -rvf "$dest"
   exit 0
 fi
 
@@ -62,9 +63,12 @@ render
 
 [[ $EUID -eq 0 ]] || { echo "--apply needs root" >&2; exit 1; }
 [[ -f $GPUC_PREFIX/lib/libaquamarine.so.15 ]] || { echo "aquamarine-xavier-gpu is not installed ($GPUC_PREFIX/lib/libaquamarine.so.15)" >&2; exit 1; }
-install -d "$dest"
-install -m 0755 "$here/xavier-gpu-session" "$dest/xavier-gpu-session"
-install -m 0644 "$here/env.sh" "$dest/env.sh"
+# The xavier-gpu-session package already installs these files into $dest (and then $here == $dest); only a run from a repo checkout copies.
+if [[ $here != "$dest" ]]; then
+  install -d "$dest"
+  install -m 0755 "$here/xavier-gpu-session" "$dest/xavier-gpu-session"
+  install -m 0644 "$here/env.sh" "$dest/env.sh"
+fi
 render >"$target"
 chmod 0644 "$target"
 echo "installed $target and $dest"

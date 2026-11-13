@@ -6,5 +6,5 @@
 # X11 GL clients are NOT affected: GLX stays on Mesa (llvmpipe), EGL-on-X11 does not exist on this driver (report 33 §14).
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/../session/env.sh"
-gpuc_env_client "${GPUC_XWAYLAND_VARIANT:-gbm}"
+gpuc_env_client "${GPUC_XWAYLAND_VARIANT:-wayland+gbm}"
 exec /usr/bin/Xwayland "$@"

@@ -1,0 +1,34 @@
+#!/bin/bash
+# Chromium for the GPU-composited session (report 33 §14 C2/§15). Installed as /opt/xavier-gpu/bin/chromium-gpu. NOT the default browser,
+# never wired into omarchy's launchers: run it by hand or point a keybinding at it.
+#
+# Off by default. The two switch files select what it does (both live in ~/.local/share/xavier-gpu/):
+#   (neither)               plain `chromium` in the stock environment: software rendering exactly as without this wrapper
+#   chromium-gpu            NVIDIA EGL for this process (ANGLE gles-egl on the GV11B) with the SAFE flags of
+#                           /usr/share/xavier-gpu/chromium/gpu-session.conf. R36.5.2's nvrm channel cannot be opened from Chromium's
+#                           sandboxed GPU process, so on its own this ends with the GPU process crashing and Chromium falling back to software.
+#   chromium-no-gpu-sandbox ADDITIONALLY appends /usr/share/xavier-gpu/chromium/NO-GPU-SANDBOX.conf (`--disable-gpu-sandbox`).
+#                           This is what makes the GPU work (measured: ANGLE on "NVIDIA Tegra Xavier (nvgpu)") and it is a SECURITY TRADE-OFF:
+#                           the GPU process, which parses untrusted web content (shaders, WebGL, video), runs WITHOUT its seccomp/namespace
+#                           sandbox and with the user's full file and device access. A renderer exploit that reaches the GPU process
+#                           is then no longer contained. Create the file only on a machine where that is acceptable.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../session/env.sh
+. "$here/../session/env.sh"
+
+conf_dir=${GPUC_CHROMIUM_CONF_DIR:-/usr/share/xavier-gpu/chromium}
+flags=()
+read_conf() { # file: one flag per line, '#' comments
+  local l
+  while IFS= read -r l; do
+    l=${l%%#*}; l=${l#"${l%%[![:space:]]*}"}; l=${l%"${l##*[![:space:]]}"}
+    [[ -n $l ]] && flags+=("$l")
+  done <"$1"
+}
+
+if [[ -e $GPUC_STATE/chromium-gpu ]]; then
+  gpuc_env_client "${GPUC_CHROMIUM_VARIANT:-wayland}"
+  read_conf "$conf_dir/gpu-session.conf"
+  [[ -e $GPUC_STATE/chromium-no-gpu-sandbox ]] && read_conf "$conf_dir/NO-GPU-SANDBOX.conf"
+fi
+exec chromium "${flags[@]}" "$@"

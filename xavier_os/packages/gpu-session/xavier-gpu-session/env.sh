@@ -121,11 +121,20 @@ gpuc_env_session() {
 # The per-variant JSON directories are written by `phase3.sh g3-stage` (absolute library paths, nothing system-wide).
 GPUC_G3=${GPUC_G3:-$HOME/gpuc/g3}
 GPUC_PLATFORM_ROOT=$GPUC_STATE/egl_platform.d
+# Packaged variants (egl-wayland-xavier / egl-gbm-xavier; absolute library paths, never glvnd's system directory):
+#   wayland       patched egl-wayland 1.1.24 only (EGL_PLATFORM_WAYLAND: wl_egl_client, Chromium)
+#   wayland+gbm   patched egl-wayland + patched egl-gbm (EGL_PLATFORM_GBM_KHR too: Xwayland glamor)
+# A packaged directory wins over a same-named one in $GPUC_STATE, which keeps the hand-staged research variants of phase3.sh g3-stage.
+GPUC_PKG_PLATFORM_ROOT=${GPUC_PKG_PLATFORM_ROOT:-/usr/share/xavier-gpu/egl_platform.d}
 gpuc_env_client() {
   local v=${1:?variant}
   export LD_LIBRARY_PATH="$GPUC_R/nvidia:$GPUC_R/tegra-egl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export __EGL_VENDOR_LIBRARY_DIRS="$GPUC_VENDOR_DIR"
-  export __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS="$GPUC_PLATFORM_ROOT/$v"
+  if [[ -d $GPUC_PKG_PLATFORM_ROOT/$v ]]; then
+    export __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS="$GPUC_PKG_PLATFORM_ROOT/$v"
+  else
+    export __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS="$GPUC_PLATFORM_ROOT/$v"
+  fi
   export GBM_BACKENDS_PATH="$GPUC_GBM_DIR"
   unset MESA_LOADER_DRIVER_OVERRIDE
 }
