@@ -9,6 +9,8 @@
 #          soak.sh status [--host xavier]    one cheap ssh: runner alive?, elapsed, phase/step, last sample, event counts, verdict
 #          soak.sh stop [--host xavier] [--now]   ask the runner to finish at the next step boundary (--now: kill the running step too); summary is written
 #          soak.sh summarize DIR             recompute DIR/summary.{json,tsv} from samples.tsv, events.tsv, steps.tsv (on the board or any copy)
+#          soak.sh summarize DIR --adjudicate [--cudx-grace-s N]   judge a finished/running run again, changing nothing: expected nvgpu `sm err state` ERRORs inside a cudx
+#                                            step or <= N s (30) after its end count as NOTE; prints RAW and ADJUDICATED verdicts, writes DIR/adjudicated.{tsv,json}, verdict.adjudicated
 # Options (run/launch):
 #   --hours N | --minutes N   planned duration (default 12 h); a started step may overrun it, a step is never started after it
 #   --idle-minutes M          initial idle-desktop phase (default 30); no load of ours, the idle lock and screensaver run as they do for a user
@@ -49,7 +51,7 @@ SELF=$HERE/$(basename "${BASH_SOURCE[0]}")
 ROOT=$(cd "$HERE/.." && pwd)
 
 MODE=run
-case ${1:-} in run | launch | status | stop | summarize | _workload) MODE=$1; shift ;; esac
+case ${1:-} in run | launch | status | stop | summarize | _workload | _classify) MODE=$1; shift ;; esac
 
 HOST=${XAVIER_HOST:-xavier}
 OUT_ROOT=/var/tmp/xavier-soak HOURS=12 MINUTES='' IDLE_MIN=30 SAMPLE_S=60 GUARD_S=10 TAG='' IDLE2_S=120 HOURLY_S=3600
@@ -58,7 +60,10 @@ MODEL=/mnt/llm-models/Qwen3-8B-Q4_K_M.gguf LLAMA_ARGS='-fa 1 -p 128 -n 32 -r 1' 
 NET_URL='http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz' NET_MIB=128 LAN_URL=''
 NO_CUDA=0 NO_DOCKER=0 NO_NET=0 NO_MODESET=0 NO_SHOT=0 DRY=0 NOW_KILL=0 LOCAL=0 ALLOW_FILE='' DESK_USER=${SOAK_USER:-user}
 [[ -r /proc/device-tree/model ]] && grep -qai jetson /proc/device-tree/model && LOCAL=1 # on the board itself: no ssh hop
-SUMDIR=''
+SUMDIR='' ADJ=0
+# the nvgpu SM error that cuda-extended's planted out-of-bounds kernel (CUDX-14, compute-sanitizer) always logs: expected while a cudx step runs and CUDX_GRACE_S after it
+RE_NVGPU_EXPECTED='sm err state|hww_global_esr|record_sm_error_state'
+CUDX_GRACE_S=${SOAK_CUDX_GRACE_S:-30}
 PASSTHRU=()   # options forwarded by `launch`
 usage() { sed -n '2,/^set -euo/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'; }
 need() { [[ -n ${2:-} ]] || { echo "soak.sh: $1 needs a value" >&2; exit 2; }; }
@@ -93,6 +98,8 @@ if [[ $MODE != _workload ]]; then
       --no-modeset) NO_MODESET=1; PASSTHRU+=("$1"); shift ;;
       --no-shot) NO_SHOT=1; PASSTHRU+=("$1"); shift ;;
       --dry-run) DRY=1; PASSTHRU+=("$1"); shift ;;
+      --adjudicate) ADJ=1; shift ;;
+      --cudx-grace-s) need "$1" "${2:-}"; CUDX_GRACE_S=$2; PASSTHRU+=("$1" "$2"); shift 2 ;;
       --now) NOW_KILL=1; shift ;;
       --local) LOCAL=1; shift ;;
       -h | --help) usage; exit 0 ;;
@@ -101,7 +108,7 @@ if [[ $MODE != _workload ]]; then
     esac
   done
 fi
-for n in HOURS IDLE_MIN SAMPLE_S GUARD_S IDLE2_S HOURLY_S TEMP_ABORT_C CMA_ABORT_MIB MODESET_MIN_CMA_MIB POST_ABORT_MIN NET_MIB; do
+for n in HOURS IDLE_MIN SAMPLE_S GUARD_S IDLE2_S HOURLY_S TEMP_ABORT_C CMA_ABORT_MIB MODESET_MIN_CMA_MIB POST_ABORT_MIN NET_MIB CUDX_GRACE_S; do
   [[ ${!n} =~ ^[0-9]+$ ]] || { echo "soak.sh: $n must be a whole number, got '${!n}'" >&2; exit 2; }
 done
 [[ -z $MINUTES || $MINUTES =~ ^[0-9]+$ ]] || { echo "soak.sh: --minutes must be a whole number" >&2; exit 2; }
@@ -207,9 +214,7 @@ do_summarize() {
   abort=$(cat "$d/abort.reason" 2>/dev/null || true)
   fatal=$(awk -F'\t' '$3=="FATAL"' "$E" | wc -l | tr -d ' '); err=$(awk -F'\t' '$3=="ERROR"' "$E" | wc -l | tr -d ' ')
   warn=$(awk -F'\t' '$3=="WARN"' "$E" | wc -l | tr -d ' '); note=$(awk -F'\t' '$3=="NOTE"' "$E" | wc -l | tr -d ' ')
-  if [[ -n $abort || $fatal -gt 0 || $err -gt 0 ]]; then verdict=FAIL
-  elif ((planned > 0 && dur + 120 < planned)); then verdict=INCOMPLETE
-  else verdict=PASS; fi
+  verdict=$(verdict_of "$abort" "$fatal" "$err" "$dur" "$planned")
   local m cols=(temp_cpu temp_gpu temp_aux temp_board temp_diode temp_nvme temp_max gpu_mhz gpu_util cpu_mhz_avg cpu_mhz_max cpu_busy emc_mhz emc_util load1 load5 cma_free_mib mem_avail_mib swap_used_mib fan_pwm fan_state docker_running)
   local j='' tsv=''
   tsv+="verdict	$verdict"$'\n'"abort	${abort:--}"$'\n'"samples	$nsamp"$'\n'"duration_s	$dur"$'\n'"planned_s	$planned"$'\n'
@@ -260,10 +265,63 @@ do_summarize() {
   return 0
 }
 
+verdict_of() { # ABORT FATAL ERROR DURATION PLANNED -> PASS|FAIL|INCOMPLETE
+  if [[ -n $1 || $2 -gt 0 || $3 -gt 0 ]]; then echo FAIL
+  elif (($5 > 0 && $4 + 120 < $5)); then echo INCOMPLETE
+  else echo PASS; fi
+}
+
+# do_adjudicate DIR: judge an existing run again WITHOUT changing it. An ERROR event is re-classified NOTE only when it is a dmesg line of the expected nvgpu SM error
+# (RE_NVGPU_EXPECTED: what cuda-extended's planted OOB kernel, CUDX-14, always logs) AND its time lies inside a recorded cudx step or at most CUDX_GRACE_S after its end
+# (steps.tsv; both files count seconds from the run start). Everything else (other patterns, the same line with no cudx step nearby, step failures) stays ERROR.
+# Writes DIR/adjudicated.tsv (the re-classified events), DIR/adjudicated.json and DIR/verdict.adjudicated; verdict, summary.* and events.tsv are not touched.
+do_adjudicate() {
+  local d=${1:-}
+  [[ -d $d && -s $d/samples.tsv && -e $d/events.tsv && -e $d/steps.tsv ]] || { echo "soak.sh summarize --adjudicate: $d needs samples.tsv, events.tsv and steps.tsv" >&2; return 2; }
+  local S=$d/samples.tsv E=$d/events.tsv T=$d/steps.tsv A=$d/adjudicated.tsv
+  local first_ep last_ep dur planned abort fatal err warn note nadj rverd averd
+  first_ep=$(awk -F'\t' 'NR==2{print $2}' "$S"); last_ep=$(awk -F'\t' 'END{print $2}' "$S"); dur=$((last_ep - first_ep))
+  planned=$(grep '^PLAN_S=' "$d/run.env" 2>/dev/null | cut -d= -f2 || true); planned=${planned:-0}
+  abort=$(cat "$d/abort.reason" 2>/dev/null || true)
+  fatal=$(awk -F'\t' '$3=="FATAL"' "$E" | wc -l | tr -d ' '); err=$(awk -F'\t' '$3=="ERROR"' "$E" | wc -l | tr -d ' ')
+  warn=$(awk -F'\t' '$3=="WARN"' "$E" | wc -l | tr -d ' '); note=$(awk -F'\t' '$3=="NOTE"' "$E" | wc -l | tr -d ' ')
+  awk -F'\t' -v g="$CUDX_GRACE_S" -v re="$RE_NVGPU_EXPECTED" '
+    NR == FNR { if ($4 == "cudx" && $2 ~ /^[0-9]+$/ && $6 ~ /^[0-9]+$/) { n++; lo[n] = $2 - $6; hi[n] = $2 + g; en[n] = $2 } next }
+    $3 == "ERROR" && $4 == "dmesg" && $2 ~ /^[0-9]+$/ && tolower($5) ~ re {
+      for (i = 1; i <= n; i++) if ($2 >= lo[i] && $2 <= hi[i]) {
+        printf "%s\t%s\tERROR->NOTE\tdmesg\tinside/after the cudx step that ended at +%ss (event %+ds from the end, grace %ss)\t%s\n", $1, $2, en[i], $2 - en[i], g, $5
+        next
+      }
+    }' "$T" "$E" >"$A"
+  nadj=$(grep -c . "$A" || true)
+  rverd=$(verdict_of "$abort" "$fatal" "$err" "$dur" "$planned")
+  averd=$(verdict_of "$abort" "$fatal" "$((err - nadj))" "$dur" "$planned")
+  local rest j_re j_rest
+  rest=$(awk -F'\t' 'NR == FNR { k[$1 FS $2 FS $6] = 1; next } $3 == "ERROR" && !(($1 FS $2 FS $5) in k)' "$A" "$E")
+  j_re=$(awk -F'\t' '{gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); printf "%s{\"utc\":\"%s\",\"elapsed_s\":%s,\"why\":\"%s\",\"text\":\"%s\"}", (n++?",":""), $1, $2, $5, substr($6,1,300)}' "$A")
+  j_rest=$(awk -F'\t' '{gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); printf "%s{\"utc\":\"%s\",\"elapsed_s\":%s,\"source\":\"%s\",\"text\":\"%s\"}", (n++?",":""), $1, $2, $4, substr($5,1,300)}' <<<"$rest")
+  [[ -n $rest ]] || j_rest=''
+  {
+    printf '{"schema":1,"tool":"xavier-soak","version":"%s","rule":"ERROR dmesg lines matching %s inside a cudx step or <= %s s after its end become NOTE; nothing else changes",' "$VERSION" "$RE_NVGPU_EXPECTED" "$CUDX_GRACE_S"
+    printf '"raw":{"verdict":"%s","events":{"fatal":%d,"error":%d,"warn":%d,"note":%d}},' "$rverd" "$fatal" "$err" "$warn" "$note"
+    printf '"adjudicated":{"verdict":"%s","events":{"fatal":%d,"error":%d,"warn":%d,"note":%d},"reclassified":%d},' "$averd" "$fatal" "$((err - nadj))" "$warn" "$((note + nadj))" "$nadj"
+    printf '"abort":%s,"reclassified_events":[%s],"remaining_errors":[%s]}\n' "$(jstr "${abort:-}")" "$j_re" "$j_rest"
+  } >"$d/adjudicated.json"
+  echo "$averd" >"$d/verdict.adjudicated"
+  echo "RAW          verdict $rverd   (fatal=$fatal error=$err warn=$warn note=$note)   [verdict file and summary.* untouched]"
+  echo "ADJUDICATED  verdict $averd   (fatal=$fatal error=$((err - nadj)) warn=$warn note=$((note + nadj)); $nadj of $err ERROR event(s) re-classified NOTE: expected nvgpu sm error within ${CUDX_GRACE_S}s of a cudx step)"
+  if [[ -n $rest ]]; then echo "remaining ERROR event(s):"; cut -f1,2,4,5 <<<"$rest" | cut -c1-220 | sed 's/^/  /'; fi
+  echo "written: $A $d/adjudicated.json $d/verdict.adjudicated"
+  case $averd in PASS) return 0 ;; FAIL) return 1 ;; *) return 4 ;; esac
+}
+
 [[ $MODE == launch ]] && { do_launch; exit 0; }
 [[ $MODE == status ]] && do_status
 [[ $MODE == stop ]] && do_stop
-if [[ $MODE == summarize ]]; then do_summarize "$SUMDIR"; exit $?; fi
+if [[ $MODE == summarize ]]; then
+  if ((ADJ)); then do_adjudicate "$SUMDIR"; else do_summarize "$SUMDIR"; fi
+  exit $?
+fi
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------
 # board side: helpers shared by the runner and the workload processes
@@ -415,18 +473,24 @@ fi
 # ---------------------------------------------------------------------------------------------------------------------------------------------
 RE_FATAL='Oops|BUG:|Unable to handle kernel|Internal error|kernel panic|Call trace|rcu[: ].*(stall|self-detected)|soft lockup|hard lockup|blocked for more than [0-9]+ seconds|hung_task|task .* blocked|Bad mode|SError Interrupt|Synchronous External Abort'
 RE_ERR='nvgpu.*(\[ERR\]|error|fault|timeout|fail)|nvmap.*(error|fail)|(\[drm[^]]*\]|drm drm:|tegra-drm|tegradc|host1x|tegra_drm).*(error|fail|timeout|underflow|fault|ENOMEM)|failed to allocate buffer|smmu.*(fault|error)|EXT4-fs (error|warning)|I/O error|blk_update_request|nvme[0-9n]*: .*(timeout|controller is down)|Out of memory|oom-kill|Killed process|page allocation failure|cma.*(fail|alloc)|thermal.*(critical|shutdown)|throttl|over-current|WARNING: CPU|eth0.*(timeout|tx hang)|stmmac.*(error|timeout|fail)|unable to enumerate|device descriptor read'
-RE_NVGPU_EXPECTED='sm err state|hww_global_esr|record_sm_error_state'
 RE_BENIGN='tegra-mc .*eqosw|CQE recovery|bpf-restrict-fs|regulatory\.db|actmon.*-19|Ignoring duplicate name|gkr-pam'
 
 log() { printf '[%s +%ss] %s\n' "$(ts)" "$((SECONDS - T0_SEC))" "$*" | tee -a "$RUN/runner.log"; }
 event() { # CLASS SOURCE TEXT
   printf '%s\t%s\t%s\t%s\t%s\n' "$(ts)" "$((SECONDS - T0_SEC))" "$1" "$2" "${3//$'\t'/ }" >>"$RUN/events.tsv"
 }
+cudx_recent() { # a cuda-extended step runs now, or ended at most CUDX_GRACE_S ago (its planted OOB kernel, CUDX-14, logs the nvgpu SM error just after the step)
+  local e
+  [[ -e $RUN/.cudx-active ]] && return 0
+  e=$(cat "$RUN/.cudx-end" 2>/dev/null) || return 1
+  [[ $e =~ ^[0-9]+$ ]] || return 1
+  (($(date +%s) - e <= CUDX_GRACE_S))
+}
 classify() { # LINE -> FATAL|ERROR|NOTE|"" (case-insensitive)
   local l=$1 r=''
   shopt -s nocasematch
   if [[ $l =~ $RE_FATAL ]]; then r=FATAL
-  elif [[ $l =~ $RE_NVGPU_EXPECTED && -e $RUN/.cudx-active ]]; then r=NOTE
+  elif [[ $l =~ $RE_NVGPU_EXPECTED ]] && cudx_recent; then r=NOTE
   elif [[ $l =~ $RE_BENIGN ]]; then r=NOTE
   elif [[ -n $ALLOW_RE && $l =~ $ALLOW_RE ]]; then r=NOTE
   elif [[ $l =~ $RE_ERR ]]; then r=ERROR
@@ -434,6 +498,11 @@ classify() { # LINE -> FATAL|ERROR|NOTE|"" (case-insensitive)
   shopt -u nocasematch
   printf '%s' "$r"
 }
+if [[ $MODE == _classify ]]; then # selftest hook: SOAK_RUN_DIR=DIR SOAK_LINE=TEXT soak.sh _classify -> the class of one kernel-log line (tests/selftest.sh)
+  RUN=${SOAK_RUN_DIR:?SOAK_RUN_DIR not set} ALLOW_RE=${SOAK_ALLOW_RE:-}
+  classify "${SOAK_LINE:?SOAK_LINE not set}"; echo
+  exit 0
+fi
 
 kill_load() {
   local pg
@@ -603,6 +672,7 @@ run_step() { # NAME TIMEOUT [WORKLOAD]  -> runs `soak.sh _workload WORKLOAD` as 
   printf '%s\n' "$pid" >"$RUN/.load.pgid"
   rc=0; wait "$pid" || rc=$?
   rm -f "$RUN/.load.pgid"; : >"$RUN/.step"
+  [[ $wl != cudx ]] || date +%s >"$RUN/.cudx-end" # the planted OOB kernel's sm error reaches the kernel log a few seconds AFTER the step ended (grace window in classify)
   note=$(grep -a '^RESULT ' "$logf" | tail -n 1 | cut -c1-200); [[ -n $note ]] || note=$(grep -a . "$logf" | tail -n 1 | cut -c1-200)
   [[ -e $RUN/abort.reason ]] && note="aborted: $note"
   [[ $rc == 124 ]] && note="timeout ${tmo}s: $note"
