@@ -229,7 +229,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | V03 | Per-boot guards (`check_l4_boot.sh`, `check_l4_autoload.sh` AL01-AL15) | WORKS | L4 | 22/22 guards read counter 3; autoload 13 PASS / 0 FAIL on every boot | - | [R26 §10.1][R26] |
 | V04 | Desktop sweep (`sweep_desktop.sh`) | WORKS-WITH-CAVEAT | L4 | 136 results: 115 PASS, 14 NA, 1 SKIP, 6 FAIL (classified: script bugs fixed except FM02) | `FM02` open; `OM02` `OM09` fixed, not rerun | [R25 §9.6][R25] |
 | V05 | Docker check in the validation suite | NOT-TESTED | L4 | Not implemented | Owner BaseValidation (R27 §6) | [R27 §6][R27] |
-| V06 | S5 24 h soak, S6 update drill, S7 security audit | NOT-TESTED | L4 | Not run | Needed before calling the OS "stable" | [Charter][CHARTER] |
+| V06 | S5 24 h soak, S6 update drill, S7 security audit | NOT-TESTED | L4 | `soak.sh` written and live-tested for 10 min only (report 31 §5); the 12 h soak, 5 warm reboots and final validation were **not run** | Needed before calling the OS "stable" | [R31 §5-7][R31], [Charter][CHARTER] |
 
 ## 15. Upgrades & maintenance
 
@@ -257,7 +257,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
 |---|---|---|---|---|---|---|
 | RD01 | ssh | WORKS | both | `IDENT-06` PASS | Password auth on (X02) | [VAL-L4] |
-| RD02 | VNC (`omarchy-remote-vnc`, wayvnc on a unix socket) | WORKS-WITH-CAVEAT | L2 | `OMA-05` PASS (files present); RFB 3.8 handshake + one 1920x1080 framebuffer update via `ssh -L` on L2 | Not re-run on L4; no interactive client test | [R25 §2.3][R25] |
+| RD02 | VNC (`omarchy-remote-vnc`, wayvnc on a unix socket) | WORKS-WITH-CAVEAT | L4 | RFB 3.8 handshake + one 1920x1080 framebuffer update on L4 (`DSK-10` `R01` PASS; also with the session idle-locked and DPMS off, `soak/vnc_probe.sh` 4/4); the earlier `R01` flake was a fixed 8 s sleep + single try in the test, now a 40 s retry | wayvnc answers 1.5-3 s after `enable` returns; no interactive client test | [R31 §3][R31], [R25 §2.3][R25] |
 | RD03 | RDP / Sunshine / other remote-display | NOT-TESTED | L4 | Not evaluated | - | - |
 
 ## 18. Gaming and other features (not planned)
@@ -328,6 +328,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 [R26]: ../research/omarchy-port/26-retry-counter.md
 [R27]: ../research/omarchy-port/27-docker-kernel.md
 [R30]: ../research/omarchy-port/30-stabilization-kernel.md
+[R31]: ../research/omarchy-port/31-soak-and-stability.md
 [ADR06]: ../decisions/0006-arch-usb-boot-phase-c.md
 [ADR07]: ../decisions/0007-ext4-csum-seed-uefi.md
 [ADR10]: ../decisions/0010-native-open-gpu-stack.md

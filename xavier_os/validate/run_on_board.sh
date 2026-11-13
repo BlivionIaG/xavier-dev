@@ -89,6 +89,7 @@ if ((DRY)); then
     elif ((LAN_SERVER)); then echo "would: serve a 200 MiB file from this workstation with python3 http.server on a free port, pass --lan-url http://<workstation ip>:<port>/lan-200M.bin"
     else echo "would: skip the LAN throughput test (--no-lan-server)"; fi
   fi
+  [[ $TIER == functional ]] && echo "would: wake the output and set Omarchy's stay-awake toggle for the run (idle lock after 300 s), flip it back at exit on the same boot"
   echo "would: ssh $HOST \"cd $RDIR && sudo -n env ${RENV}bash $RDIR/xavier-validate $(q "${RARGS[@]}") >$RDIR/result.txt 2>&1; echo \$? >$RDIR/rc\""
   echo "would: fetch $RDIR/result.json and result.txt into $OUT/<UTC>-<kernel>-<profile>${TAG:+-$TAG}$SUFFIX.{json,txt}"
   [[ $TIER == 1 ]] || echo "would: fetch the small files of $ART into $OUT/<same base>.artifacts/ (the rest stays on the board)"
@@ -108,11 +109,38 @@ SSH=(ssh -o "BatchMode=yes" -o "ConnectTimeout=10" -o "ServerAliveInterval=30" "
 "${SSH[@]}" true 2>/dev/null || die "cannot ssh to $HOST non-interactively (BatchMode)"
 "${SSH[@]}" "sudo -n true" 2>/dev/null || die "sudo -n is not available for the login user on $HOST"
 
-LAN_PID='' LAN_DIR=''
+LAN_PID='' LAN_DIR='' GUARD_BOOT=''
+# remote helpers of the desktop idle guard (run as the desktop user through `bash -s`; GUARD_STOP gets the boot id the toggle was set on as $1)
+IFS= read -r -d '' GUARD_ENV <<'EOS' || true
+export XDG_RUNTIME_DIR=/run/user/$(id -u) OMARCHY_PATH=/usr/share/omarchy
+export PATH=/usr/share/omarchy/bin:$PATH
+sig=$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -n 1)
+[ -n "$sig" ] || { echo "no Hyprland session"; exit 0; }
+export HYPRLAND_INSTANCE_SIGNATURE=$sig
+EOS
+IFS= read -r -d '' GUARD_START_BODY <<'EOS' || true
+hyprctl eval 'hl.dispatch(hl.dsp.dpms({action="on"}))' >/dev/null 2>&1
+lock=$(omarchy-shell lock status 2>/dev/null | jq -r .sessionLocked 2>/dev/null)
+stay=$(omarchy-shell idle status 2>/dev/null | jq -r .stayAwake 2>/dev/null)
+echo "lock=${lock:-?} stayAwake=${stay:-?}"
+if [ "$stay" = false ] && omarchy-toggle-idle >/dev/null 2>&1; then echo "toggled boot=$(cat /proc/sys/kernel/random/boot_id)"; fi
+EOS
+IFS= read -r -d '' GUARD_STOP_BODY <<'EOS' || true
+[ "$(cat /proc/sys/kernel/random/boot_id)" = "$1" ] || exit 0
+[ "$(omarchy-shell idle status 2>/dev/null | jq -r .stayAwake 2>/dev/null)" = true ] && omarchy-toggle-idle >/dev/null 2>&1
+exit 0
+EOS
+GUARD_START=$GUARD_ENV$'\n'$GUARD_START_BODY
+GUARD_STOP=$GUARD_ENV$'\n'$GUARD_STOP_BODY
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   [[ -z $LAN_PID ]] || kill "$LAN_PID" 2>/dev/null || true
   [[ -z $LAN_DIR ]] || rm -rf "$LAN_DIR"
+  if [[ -n $GUARD_BOOT ]]; then
+    gas=(bash -s -- "$GUARD_BOOT")
+    [[ -z $DUSER ]] || gas=(sudo -n runuser -u "$DUSER" -- bash -s -- "$GUARD_BOOT")
+    "${SSH[@]}" "$(printf '%q ' "${gas[@]}")" <<<"$GUARD_STOP" >/dev/null 2>&1 || true
+  fi
   ((KEEP)) || "${SSH[@]}" "rm -rf $RDIR" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -155,6 +183,17 @@ if [[ -n $LOCKFILES ]]; then
   (cd "$REPO/xavier_os/lock" && COPYFILE_DISABLE=1 tar -cf - $LOCKFILES) | "${SSH[@]}" "tar -C $RDIR/lock -xf -" || die "copy of the lock files failed"
 fi
 "${SSH[@]}" "chmod +x $RDIR/xavier-validate" || die "chmod failed"
+# tier 2 drives the real desktop. Omarchy starts the screensaver after 150 s and locks after 300 s without input (and the lock turns DPMS off), so a replay that
+# starts on a desktop nobody touched would grab the lock screen with grim and meet a locked session. Wake the output and hold Omarchy's stay-awake toggle for
+# the run (the sweeps do the same per sweep: they find it set and leave it alone); cleanup() flips it back only on the same boot (docs/status/REPLAY.md).
+if [[ $TIER == functional ]]; then
+  gas=(bash -s -- '')
+  [[ -z $DUSER ]] || gas=(sudo -n runuser -u "$DUSER" -- bash -s -- '')
+  gout=$("${SSH[@]}" "$(printf '%q ' "${gas[@]}")" <<<"$GUARD_START" 2>/dev/null) || gout=''
+  echo "run_on_board: desktop idle guard: $(tr '\n' ' ' <<<"${gout:-no answer}")"
+  GUARD_BOOT=$(sed -n 's/^toggled boot=//p' <<<"$gout")
+  [[ $gout != *lock=true* ]] || echo "run_on_board: the session is idle-locked right now: the DSK sweeps unlock it with their PAM stand-in, screenshots would show the lock screen" >&2
+fi
 "${SSH[@]}" "$RCMD" || true
 rrc=$("${SSH[@]}" "cat $RDIR/rc" 2>/dev/null || echo 2)
 [[ $rrc =~ ^[0-9]+$ ]] || rrc=2

@@ -302,15 +302,20 @@ fi
 
 # ---- R: remote desktop --------------------------------------------------------------------------------------------------------------
 if want R; then
-  omarchy-remote-vnc enable >/dev/null 2>&1; sleep 8
-  if python3 - "$XDG_RUNTIME_DIR/omarchy-vnc.sock" <<'PY' 2>/dev/null
+  omarchy-remote-vnc enable >/dev/null 2>&1
+  # wayvnc is not ready at a fixed time after `enable` returns (it answered after 1.4-3.1 s when measured alone, and the first tier-2 runs after a boot
+  # missed the old blind 8 s sleep, report 31): retry the whole handshake for up to 40 s instead (a stale socket from an earlier `disable` refuses
+  # connections, and a starting wayvnc answers a half handshake, until it has replaced/finished it). The note keeps the evidence.
+  vnc_sock=$XDG_RUNTIME_DIR/omarchy-vnc.sock vnc_t0=$SECONDS vnc_first='' vnc_out='' vnc_rc=1 vnc_try=0
+  VNC_PY=$(
+    cat <<'PY'
 import socket, struct, sys
 s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(sys.argv[1])
 def rd(n):
     b = b""
     while len(b) < n:
         c = s.recv(n - len(b))
-        if not c: raise SystemExit(1)
+        if not c: raise SystemExit("connection closed after %d of %d bytes" % (len(b), n))
         b += c
     return b
 assert rd(12).startswith(b"RFB 003."); s.sendall(b"RFB 003.008\n")
@@ -320,7 +325,19 @@ s.sendall(struct.pack(">BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 
 s.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, w, h)); assert rd(1)[0] == 0; rd(1); struct.unpack(">H", rd(2))
 x, y, rw, rh, enc = struct.unpack(">HHHHi", rd(12)); rd(rw * rh * 4); print("%dx%d" % (w, h))
 PY
-  then pass R01 "wayvnc RFB 3.8 handshake + full framebuffer update over the unix socket"; else fail R01 "VNC handshake failed"; fi
+  )
+  while ((SECONDS - vnc_t0 < 40)); do
+    vnc_try=$((vnc_try + 1))
+    vnc_out=$(python3 -c "$VNC_PY" "$vnc_sock" 2>&1) && { vnc_rc=0; break; }
+    [[ -n $vnc_first ]] || vnc_first="${vnc_out##*$'\n'} ($(grep -o 'line [0-9]*' <<<"$vnc_out" | tail -1))"
+    sleep 1
+  done
+  if ((vnc_rc == 0)); then
+    pass R01 "wayvnc RFB 3.8 handshake + full framebuffer update over the unix socket ($vnc_out; ready $((SECONDS - vnc_t0)) s after enable, attempt $vnc_try${vnc_first:+; first error: ${vnc_first:0:60}})"
+  else
+    vnc_diag="unit $(systemctl --user is-active omarchy-remote-vnc.service 2>&1 | tr '\n' ' '); wayvnc procs $(pgrep -cu "$(id -u)" -x wayvnc); socket $([[ -S $vnc_sock ]] && echo yes || echo no); lock $(omarchy-shell lock status 2>/dev/null | jq -r '.sessionLocked' 2>/dev/null); journal: $(journalctl --user -u omarchy-remote-vnc.service -n 4 --no-pager -o cat 2>&1 | tr '\n' '|')"
+    fail R01 "VNC handshake failed for 40 s ($vnc_try tries; first error: ${vnc_first:0:60}; last: ${vnc_out##*$'\n'}) | ${vnc_diag:0:600}"
+  fi
   omarchy-remote-vnc disable >/dev/null 2>&1
 fi
 

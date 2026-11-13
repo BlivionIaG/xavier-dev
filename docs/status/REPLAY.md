@@ -87,6 +87,15 @@ Printed by every tier-2 run as `SKIP ... manual: <instruction>`:
   (or a run with `--cleanup`) restores the default display mode and removes `xvf-*` containers/networks, the 256 MiB I/O file and the tone wav. Docker images stay cached.
 * **Timeouts.** Every test has `timeout_s`; a hang is killed (children first), its cleanups run and it is a FAIL (a WARN for warn-severity rows).
 * **Flaky ids** (desktop sweep `K11 FM02 SC02 SC06 OM02 OM09`, from report 25) give WARN, never FAIL; the list is the baseline key `func.desktop_flaky`.
+* **Idle lock (report 31).** Omarchy starts the screensaver after 150 s and locks the session after 300 s without input; the lock turns the output's DPMS off, and `grim` then blocks until its timeout
+  (that is what failed `CUDX-21` "1 of 16 compositor probes failed" in a run that started on an untouched desktop). **Choice:** `run_on_board.sh --tier functional` wakes the output and sets Omarchy's
+  stay-awake toggle (`omarchy-toggle-idle`) before the run and flips it back at exit, only when it set it and only on the same boot; the sweeps already do the same per sweep (they find it set and leave it
+  alone) and unlock a session that was already locked with the PAM stand-in (`N06`/`N07`). Not chosen: unlocking from the runner (needs the PAM swap or a typed password) and a per-test wake. A tier-2 run started
+  by hand on the board (not through `run_on_board.sh`) has no guard: touch the desktop first or expect `CUDX-21`/screenshot WARNs. `soak.sh` leaves the lock alone on purpose (idle-locked, DPMS-off is the state it soaks).
+* **`DSK-10` `R01` (VNC) is a timing flake, not an idle-lock failure (report 31).** It failed in 3 of the 5 recorded runs on the same package (0.1.0-4). The old test slept a fixed 8 s after `omarchy-remote-vnc enable`
+  and tried the RFB handshake once; wayvnc answers 1.4-3.1 s after `enable` returns, early tries meet no socket, a stale socket or a half-initialised server, and the failing runs missed the window. Locked + DPMS-off
+  sessions pass the handshake (probe `soak/vnc_probe.sh`, 4/4). **Fix (test):** `sweep_desktop.sh` R01 retries the whole handshake for up to 40 s and its note records the time to ready, the attempt and the first
+  error (or, on a failure, unit state, wayvnc process, socket, lock state and journal tail), so a future failure explains itself. No product change.
 * **`--with-reboots N`** (host-driven, mainline-l4 only; ADR 0013): refuses unless the build-host serial reader is running (`cat /dev/ttyUSB3` into `~/xavier-build/serial/current`), reads the
   retry counter before every reboot (must be 3), never starts the board more than 3 times without a verified reset, stops at the first failure (exit 4). A hang means: stop, keep the serial log,
   ask for a cold power cycle and build-host serial key `0`. It is **not** part of `validate-all`.
