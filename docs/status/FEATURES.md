@@ -12,7 +12,7 @@ Counted with `grep -cE '^\| [A-Z]+[0-9]+ \|.*\| <STATUS> \|' docs/status/FEATURE
 
 | WORKS | WORKS-WITH-CAVEAT | BROKEN | NOT-TESTED | NOT-PLANNED | Total |
 |---|---|---|---|---|---|
-| 60 | 44 | 5 | 37 | 16 | 162 |
+| 60 | 45 | 5 | 36 | 16 | 162 |
 
 BROKEN rows: `D06` (software-only desktop), `X08` (5.10 security debt), `CU11` (no cuDNN/TensorRT), `CU22` (CUDA on L1/L2, by design), `CU26` (`xavier_lite`). `CU21` (in-session CMA loss) is WORKS-WITH-CAVEAT since the `-xavier3-gpu` promotion (2026-11-13: 0405 + render-allowed `DESTROY_DUMB`); `X03` (host firewall) went BROKEN -> WORKS-WITH-CAVEAT on 2026-11-13T16:02:41Z when ufw was enabled (report 34); `C06` (ufw) stays WORKS-WITH-CAVEAT until a reboot proves the persistence. `B11` (cold boot without the key) is WORKS-WITH-CAVEAT: PASSED 2026-11-13, only the eMMC stale copy remains.
 
