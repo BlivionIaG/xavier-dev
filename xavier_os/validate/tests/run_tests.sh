@@ -10,8 +10,11 @@
 #   5. coverage: writes <out>/coverage.tsv (ID, golden-pass profiles, mutation-detected profiles) and lists IDs without a mutation (board-only)
 #   6. tier 2 (functional): golden trees of tests/fixtures_func.sh for primary + mainline-l4 (every test PASS, manual/reboot rows SKIP), one mutation per
 #      test, catalogue/function consistency, runner mechanics (watchdog timeout, deferred cleanups after a kill, flaky downgrade, --deep gate, --dry-run, --cleanup)
+#   7. per-board baselines (tests/baseline_section.sh): identity checks SKIP without a baseline, lookup order, @{ref}, capture_baseline.sh end to end through a stub ssh
+#      (whitelist, mode 600, merge, round trip through the checks), scripts that need a board stop when none is configured
 # Usage: tests/run_tests.sh [--profiles "primary rescue ..."] [--only-id ID] [--out DIR] [--keep] [--no-static]
 # Exit: 0 all green, 1 any failed assertion. Owner: BaseValidation.
+# shellcheck disable=SC2034,SC2046  # SC2046: `assert MSG $([[ cond ]] && echo 0 || echo 1)` is the house style; SC2034: P/D are read by the fixture helpers (fx_*)
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -57,12 +60,12 @@ detail_of() { awk -v id="$2" '$2 == id { $1 = ""; $2 = ""; print; exit }' <<<"$1
 # ---- 1. static ----------------------------------------------------------------------------------------------------------------
 if ((STATIC)); then
   echo "== static"
-  for f in "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/functional/lib-func.sh" "$VAL"/functional/tests.d/*.sh "$VAL/run_on_board.sh" "$HERE"/*.sh; do
+  for f in "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/functional/lib-func.sh" "$VAL"/functional/tests.d/*.sh "$VAL/run_on_board.sh" "$VAL/capture_baseline.sh" "$VAL/capture_probe.sh" "$HERE"/*.sh; do
     [[ -f $f ]] || continue
     bash -n "$f" 2>"$OUT/bashn.err"; assert "bash -n $f: $(cat "$OUT/bashn.err")" $?
   done
   if command -v shellcheck >/dev/null; then
-    shellcheck -x -s bash "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/functional/lib-func.sh" "$VAL"/functional/tests.d/*.sh "$VAL/run_on_board.sh" "$HERE"/*.sh >"$OUT/shellcheck.out" 2>&1
+    shellcheck -x -s bash "$VAL/xavier-validate" "$VAL/lib.sh" "$VAL"/checks.d/*.sh "$VAL/functional/lib-func.sh" "$VAL"/functional/tests.d/*.sh "$VAL/run_on_board.sh" "$VAL/capture_baseline.sh" "$VAL/capture_probe.sh" "$HERE"/*.sh >"$OUT/shellcheck.out" 2>&1
     rc=$?; assert "shellcheck clean (see $OUT/shellcheck.out)" $rc
     ((rc == 0)) || head -40 "$OUT/shellcheck.out"
   else
@@ -213,7 +216,10 @@ if [[ -d $gp ]]; then
   m=$OUT/mut-noomarchy; rm -rf "$m"; cp -a "$gp" "$m"; cp "$gp.override.json" "$m.override.json"; rm -f "$m/etc/omarchy-edition"
   run_val primary "$m" --only OMA; rc=0; [[ $(grep -c '^SKIP *OMA-' <<<"$RUN_OUT") == 15 && $RUN_RC == 0 ]] || rc=1; assert "no Omarchy installed: all 15 OMA checks of primary SKIP, exit 0 ($(grep -c '^SKIP' <<<"$RUN_OUT") skipped)" $rc
 fi
-# ---- 6. tier 2: functional tests (tests/functional_section.sh) --------------------------------------------------------------------
+# ---- 6. per-board baselines and capture_baseline.sh (tests/baseline_section.sh) --------------------------------------------------
+# shellcheck source=baseline_section.sh
+source "$HERE/baseline_section.sh"
+# ---- 7. tier 2: functional tests (tests/functional_section.sh) --------------------------------------------------------------------
 # shellcheck source=functional_section.sh
 source "$HERE/functional_section.sh"
 

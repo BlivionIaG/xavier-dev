@@ -3,7 +3,7 @@
 # selftest.sh - off-board test of the CUDA extended suite itself (no GPU, no nvcc, no board): stub nvcc/compute-sanitizer/tegrastats + a fixture /proc,/sys.
 # Purpose: prove that run.sh turns every kind of tool behaviour into the right status: golden fixtures PASS, one mutation per check goes FAIL/WARN,
 #   safety guards (temperature, RAM, GPU cap, kernel log) trip, exit codes, JSON/TSV output, --dry-run, --list, catalogue consistency.
-# Why: the suite is only trustworthy if a broken CUDA stack is shown to produce a FAIL; the board is precious, so this runs on a Mac/Linux host or in build-host.
+# Why: the suite is only trustworthy if a broken CUDA stack is shown to produce a FAIL; the board is precious, so this runs on a Mac/Linux host or in a container.
 # Usage: tests/selftest.sh [--keep]      Exit 0 all assertions held, 1 an assertion failed. Needs bash >= 4.4, coreutils, awk, grep; python3 optional (JSON check).
 # Owner: FeatureMatrix. How the stubs work: the stub "nvcc" copies a tiny shell program to the -o path; that program prints the RESULT line the real
 #   data/t_*.cu would print, steered by STUB_* environment variables (STUB_FAIL=t_cufft, STUB_WARN=..., STUB_NORESULT=..., STUB_SLEEP=N, STUB_KLOG=text).
@@ -85,7 +85,7 @@ mkfix() { # mkfix DIR KERNEL CMDLINE
   local d=$1
   rm -rf "$d"; mkdir -p "$d/proc/sys/kernel" "$d/sys/class/thermal/thermal_zone0" "$d/sys/class/thermal/thermal_zone1" "$d/sys/class/devfreq/17000000.gpu" "$d/etc"
   echo "$2" >"$d/proc/sys/kernel/osrelease"; echo "$3" >"$d/proc/cmdline"
-  echo xavier-board >"$d/etc/hostname"; echo a0000000-0000-4000-8000-000000000016 >"$d/proc/sys/kernel/random_boot_id" 2>/dev/null
+  echo xavier-board >"$d/etc/hostname"; echo a0000000-0000-4000-8000-0000000000ff >"$d/proc/sys/kernel/random_boot_id" 2>/dev/null
   printf 'MemTotal:       31867088 kB\nMemFree:        20000000 kB\nMemAvailable:   26000000 kB\nCmaTotal:         524288 kB\nCmaFree:          400000 kB\n' >"$d/proc/meminfo"
   echo 42500 >"$d/sys/class/thermal/thermal_zone0/temp"; echo 42000 >"$d/sys/class/thermal/thermal_zone1/temp"
   echo 318750000 >"$d/sys/class/devfreq/17000000.gpu/min_freq"; echo 675750000 >"$d/sys/class/devfreq/17000000.gpu/max_freq"; echo 318750000 >"$d/sys/class/devfreq/17000000.gpu/cur_freq"
@@ -96,12 +96,17 @@ mkfix "$FIX_L4" 6.18.63-xavier1-gpu "root=PARTUUID=0622fda8 rw modprobe.blacklis
 mkfix "$FIX_PRI" 5.10.216-tegra "root=/dev/nvme0n1p1 rw"
 mkdir -p "$T/ro"
 
+# per-board benchmark references: synthetic numbers in the format capture_baseline.sh writes (the production ones live in ~/.config/xavier-os/baselines, never read here)
+mkdir -p "$T/baselines"
+printf 'bench.pp512=149.25\nbench.tg128=8.68\n' >"$T/baselines/mainline-l4.env"
+printf 'bench.pp512=151.22\nbench.tg128=9.07\n' >"$T/baselines/primary.env"
+
 # ---- runner -------------------------------------------------------------------------------------------------------------------------------
 RC=0 OUT=''
 suite() { # suite FIXTURE ARGS...: runs run.sh against the fixture + stubs; output in $OUT, exit code in $RC; env assignments before the call are inherited
   local fx=$1; shift
   : >"$T/mark"; rm -f "$T/mark.run"
-  OUT=$(CUDX_ROOT=$fx CUDX_CUDA_HOME=$CUDA CUDX_ENV_CMD=env CUDX_NVCC="$CUDA/bin/nvcc" CUDX_SANITIZER="$CUDA/bin/compute-sanitizer" CUDX_TEGRASTATS="$STUBBIN/tegrastats" \
+  OUT=$(CUDX_ROOT=$fx XAVIER_BOARD_BASELINES=${XAVIER_BOARD_BASELINES:-$T/baselines} CUDX_CUDA_HOME=$CUDA CUDX_ENV_CMD=env CUDX_NVCC="$CUDA/bin/nvcc" CUDX_SANITIZER="$CUDA/bin/compute-sanitizer" CUDX_TEGRASTATS="$STUBBIN/tegrastats" \
     CUDX_CUOBJDUMP="$CUDA/bin/cuobjdump" CUDX_CUDAGDB="$CUDA/bin/cuda-gdb" CUDX_NVDISASM="$CUDA/bin/nvdisasm" CUDX_WORKROOT=$T STUB_PROG=$T/prog.sh STUB_MARK=$T/mark \
     PATH="$STUBBIN:$PATH" MULTI_SECONDS=2 SESSION_SECONDS=4 "$SUITE/run.sh" "$@" 2>&1)
   RC=$?
@@ -182,6 +187,8 @@ STUB_TG=8.0 suite "$FIX_L4" --profile mainline-l4 --only CUDX-20 --bench "$T/mod
 STUB_PP=143 STUB_TG=8.9 suite "$FIX_L4" --profile primary --only CUDX-20 --bench "$T/model.gguf" --llama-bench "$STUBBIN/llama-bench"; expect CUDX-20 FAIL "(primary baseline 151.22: 143 is < 143.66)"
 STUB_PP=144 STUB_TG=8.7 suite "$FIX_L4" --profile primary --only CUDX-20 --bench "$T/model.gguf" --llama-bench "$STUBBIN/llama-bench"; expect CUDX-20 PASS "(primary: 144 >= 143.66, 8.7 >= 8.62)"
 BENCH_MIN_PCT=99 suite "$FIX_L4" --profile mainline-l4 --only CUDX-20 --bench "$T/model.gguf" --llama-bench "$STUBBIN/llama-bench"; expect CUDX-20 FAIL "(threshold override via environment)"
+XAVIER_BOARD_BASELINES=$T/no-baselines suite "$FIX_L4" --profile mainline-l4 --only CUDX-20 --bench "$T/model.gguf" --llama-bench "$STUBBIN/llama-bench"; expect CUDX-20 SKIP "(no per-board reference: SKIP, never a built-in number)"
+BENCH_PP_mainline_l4=100 BENCH_TG_mainline_l4=5 XAVIER_BOARD_BASELINES=$T/no-baselines suite "$FIX_L4" --profile mainline-l4 --only CUDX-20 --bench "$T/model.gguf" --llama-bench "$STUBBIN/llama-bench"; expect CUDX-20 PASS "(reference from BENCH_PP_*/BENCH_TG_* in the environment)"
 
 echo "== safety: temperature, RAM guard, GPU cap, kernel log"
 echo 71000 >"$FIX_L4/sys/class/thermal/thermal_zone1/temp"

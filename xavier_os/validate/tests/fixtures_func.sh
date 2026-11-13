@@ -125,8 +125,8 @@ Address: 50.116.36.110"
   fx_cmd "dkr ps -aq --filter label=xavier-functional=1" ""
   fx_cmd "dkr network ls -q --filter name=xvf-" ""
   # ---- LAN
-  fx_cmd "lan_addr eth0" "2: eth0    inet 192.0.2.11/24 metric 1024 brd 192.0.2.255 scope global dynamic eth0\\       valid_lft 86000sec preferred_lft 86000sec"
-  fx_cmd "lan_gateway" "default via 192.0.2.1 dev eth0 proto dhcp src 192.0.2.11 metric 1024"
+  fx_cmd "lan_addr eth0" "2: eth0    inet 192.0.2.45/24 metric 1024 brd 192.0.2.255 scope global dynamic eth0\\       valid_lft 86000sec preferred_lft 86000sec"
+  fx_cmd "lan_gateway" "default via 192.0.2.1 dev eth0 proto dhcp src 192.0.2.45 metric 1024"
   fx_cmd "lan_ping 192.0.2.1" "--- 192.0.2.1 ping statistics ---
 3 packets transmitted, 3 received, 0% packet loss, time 2003ms
 rtt min/avg/max/mdev = 0.723/0.882/1.167/0.201 ms"
@@ -153,17 +153,17 @@ Errors behavior:          Continue"
   # ---- SND / INP-02
   fx_w '/proc/asound/card0/eld#5.0' "monitor_present		1
 eld_valid		1
-monitor_name		LG TV SSCR2
+monitor_name		Example TV
 sad_count		4"
-  fx_cmd "snd_eld" "card0/eld#5.0${FF_TAB}LG TV SSCR2"
+  fx_cmd "snd_eld" "card0/eld#5.0${FF_TAB}Example TV"
   fx_cmd "snd_wpctl" "Audio
  ├─ Sinks:
  │  *   45. Built-in Audio Stereo               [vol: 0.40]
- │      59. Built-in Audio HDMI / DisplayPort 3 Output [LG TV SSCR2] (Stereo) [vol: 0.40]"
+ │      59. Built-in Audio HDMI / DisplayPort 3 Output [Example TV] (Stereo) [vol: 0.40]"
   fx_cmd "snd_sinks" "Sink #175
 	State: IDLE
 	Name: $FF_SINK
-	Description: Built-in Audio HDMI / DisplayPort 3 Output [LG TV SSCR2] (Stereo)
+	Description: Built-in Audio HDMI / DisplayPort 3 Output [Example TV] (Stereo)
 Sink #178
 	State: SUSPENDED
 	Name: alsa_output.platform-sound.stereo-fallback

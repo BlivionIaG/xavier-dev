@@ -35,7 +35,12 @@ fx_edit() { # fx_edit /abs/file FROM TO : replace every FROM by TO (no regex)
 fx_rm() { rm -rf "$D$1"; }
 fx_chmod() { chmod "$1" "$D$2"; }
 
-APP=a0000000-0000-4000-8000-000000000012 KEY=a0000000-0000-4000-8000-000000000011 FSU=a0000000-0000-4000-8000-000000000010 KEYFS=a0000000-0000-4000-8000-000000000013
+APP=a0000000-0000-4000-8000-000000000001 KEY=a0000000-0000-4000-8000-000000000002 FSU=a0000000-0000-4000-8000-000000000003 KEYFS=a0000000-0000-4000-8000-000000000004
+
+# Synthetic identity of the fixture board: documentation values only (RFC 5737 address, RFC 7042 MAC, a0000000-... UUIDs, a fingerprint of 43 'A'); nothing here belongs to
+# a real machine. The fixture trees are written with exactly these values and mk_golden hands them to the checks as the per-board baseline (DIR.override.json).
+FX_HOST=xavier-board FX_USER=user FX_MAC=00:00:5e:00:53:01 FX_IP=192.0.2.45 FX_MID=0123456789abcdef0123456789abcdef FX_NVME="EXAMPLE-NVME 500GB" FX_USB_VID=dead FX_USB_PID=beef
+FX_FP=$(printf 'A%.0s' {1..43})
 
 # ---- profile facts -------------------------------------------------------------------------------------------------------
 _profile_vars() {
@@ -185,7 +190,7 @@ g_kern() {
   fx_w /proc/sys/kernel/osrelease "$KREL"; fx_w /proc/cmdline "$CMDLINE"
   # the -gpu kernels load out-of-tree modules (nvgpu, nvmap, host1x, tegra-drm): taint bit 12 (O) is expected there, measured 4096 on L4
   if [[ $P == mainline-l3 || $P == mainline-l4 ]]; then fx_w /proc/sys/kernel/tainted 4096; else fx_w /proc/sys/kernel/tainted 0; fi
-  fx_w /proc/sys/kernel/random/boot_id "a0000000-0000-4000-8000-000000000018"
+  fx_w /proc/sys/kernel/random/boot_id "a0000000-0000-4000-8000-000000000005"
   fx_w /proc/sys/kernel/hostname xavier-board
   fx_w /sys/fs/cgroup/cgroup.controllers "cpuset cpu io memory hugetlb pids rdma misc"
   fx_w /proc/sys/net/core/bpf_jit_enable 1
@@ -227,8 +232,8 @@ BUILD_ID="4.5.0"'; fi
 user:x:1000:1000::/home/user:/bin/bash"
   fx_w /home/user/.ssh/authorized_keys "ssh-ed25519 AAAA test"
   fx_w /etc/sudoers.d/10-user "user ALL=(ALL:ALL) ALL"
-  fx_cmd "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" "256 <SSH_HOSTKEY_FP_2> root@par1-metal-build-host-001 (ED25519)"
-  fx_w /etc/machine-id 8663a81ec46f4bc1ab57796e06dbe9a3
+  fx_cmd "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" "256 SHA256:$FX_FP root@xavier-builder (ED25519)"
+  fx_w /etc/machine-id "$FX_MID"
   fx_cmd "systemctl is-active sshd.service" active
   fx_cmd "ss -H -ltn" "LISTEN 0      128          0.0.0.0:22        0.0.0.0:*
 LISTEN 0      128             [::]:22           [::]:*"
@@ -248,8 +253,8 @@ g_net() {
   local n=/sys/class/net/eth0
   fx_w $n/operstate up; fx_w $n/carrier 1; fx_w $n/speed 1000; fx_w $n/duplex full
   fx_w $n/address 00:00:5e:00:53:01; fx_w $n/addr_assign_type "$ASSIGN"
-  fx_cmd "ip -4 -o addr show dev eth0" "2: eth0    inet 192.0.2.11/24 metric 1024 brd 192.0.2.255 scope global dynamic eth0\\       valid_lft 86000sec preferred_lft 86000sec"
-  fx_cmd "ip -4 route show default" "default via 192.0.2.1 dev eth0 proto dhcp src 192.0.2.11 metric 1024"
+  fx_cmd "ip -4 -o addr show dev eth0" "2: eth0    inet 192.0.2.45/24 metric 1024 brd 192.0.2.255 scope global dynamic eth0\\       valid_lft 86000sec preferred_lft 86000sec"
+  fx_cmd "ip -4 route show default" "default via 192.0.2.1 dev eth0 proto dhcp src 192.0.2.45 metric 1024"
   fx_cmd "ping -c1 -W2 192.0.2.1" "1 packets transmitted, 1 received"
   fx_w /etc/resolv.conf "nameserver 127.0.0.53
 options edns0 trust-ad"
@@ -260,12 +265,12 @@ tcp   LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*
 tcp   LISTEN 0      128          0.0.0.0:22        0.0.0.0:*
 tcp   LISTEN 0      4096            [::]:5355         [::]:*
 tcp   LISTEN 0      128             [::]:22           [::]:*
-udp   UNCONN 0      0       192.0.2.11%eth0:68        0.0.0.0:*"
+udp   UNCONN 0      0       192.0.2.45%eth0:68        0.0.0.0:*"
 }
 
 # ---- STOR / PWR --------------------------------------------------------------------------------------------------------------
 g_stor() {
-  fx_w /sys/class/nvme/nvme0/model "KIOXIA-EXCERIA G2 SSD"
+  fx_w /sys/class/nvme/nvme0/model "$FX_NVME"
   fx_w /sys/bus/pci/devices/0000:01:00.0/current_link_speed "8.0 GT/s PCIe"; fx_w /sys/bus/pci/devices/0000:01:00.0/current_link_width 4
   fx_cmd "nvme smart-log /dev/nvme0" "Smart Log for NVME device:nvme0 namespace-id:ffffffff
 critical_warning                    : 0
@@ -280,7 +285,11 @@ unsafe_shutdowns                    : 89"
 /dev/nvme0n1p1   480000000 43000000 417000000      10% /"
   fx_wn /mnt/llm-models/Qwen3-8B-Q4_K_M.gguf GGUF
   fx_cmd "systemctl is-enabled fstrim.timer" enabled
-  fx_w /sys/bus/usb/devices/2-4/idVendor 0951; fx_w /sys/bus/usb/devices/2-4/idProduct 1666; fx_w /sys/bus/usb/devices/2-4/product "DataTraveler 3.0"
+  fx_w /sys/bus/usb/devices/2-4/idVendor $FX_USB_VID; fx_w /sys/bus/usb/devices/2-4/idProduct $FX_USB_PID; fx_w /sys/bus/usb/devices/2-4/product "Example USB stick"
+  # the rescue key's partition sits below its USB device: capture_baseline.sh walks up from /sys/class/block/sda1 to idVendor/idProduct
+  fx_w /sys/devices/platform/xhci/usb2/2-4/idVendor $FX_USB_VID; fx_w /sys/devices/platform/xhci/usb2/2-4/idProduct $FX_USB_PID
+  mkdir -p "$D/sys/devices/platform/xhci/usb2/2-4/2-4:1.0/host0/target0:0:0/0:0:0:0/block/sda/sda1"
+  fx_ln "../../devices/platform/xhci/usb2/2-4/2-4:1.0/host0/target0:0:0/0:0:0:0/block/sda/sda1" /sys/class/block/sda1
 }
 g_pwr() {
   local c
@@ -354,7 +363,7 @@ g_aud() {
  1 [APE            ]: tegra-ape - NVIDIA Jetson AGX Xavier APE"
   fx_w '/proc/asound/card0/eld#5.0' "monitor_present		1
 eld_valid		1
-monitor_name		LG TV SSCR2"
+monitor_name		Example TV"
   fx_cmd "aplay -l" "**** List of PLAYBACK Hardware Devices ****
 card 0: HDA [NVIDIA Jetson AGX Xavier HDA], device 3: HDMI 0 [HDMI 0]"
 }
@@ -498,7 +507,7 @@ end'
   fx_cmd "/usr/share/omarchy/bin/omarchy-hw-platform" "aarch64-jetson"
   fx_cmd "pacman -Qi quickshell" "Name            : quickshell
 Version         : 0.3.2.r7.g2b4501a-1
-Packager        : Omarchy <pkgs [at] omarchy.org>"
+Packager        : Omarchy <pkgs@example.org>"
   fx_cmd "systemctl is-enabled linux-modules-cleanup.service" masked 1
   if _ml2; then fx_cmd "systemctl is-active sddm.service" active; fx_cmd "pgrep -x Hyprland" 1234
   else fx_cmd "systemctl is-active sddm.service" inactive 3; fx_cmd "pgrep -x Hyprland" "" 1; fi
@@ -528,9 +537,26 @@ tegra_xudc 45056 0 - Live 0x0"; fi
     mods=$(awk '{print $1}' "$D/proc/modules" | head -3)
     for m in $mods; do fx_cmd "modinfo -F signer $m" "Xavier mainline module signing"; done
   fi
-  # the fixture boot files are tiny: the override carries their real sha256 (the production baselines carry the board's)
+  # the fixture boot files are tiny and the fixture board is synthetic: the override is the PER-BOARD baseline of this tree (the production one is written by
+  # capture_baseline.sh from a real board, lives in ~/.config/xavier-os/baselines and is never read in fixture mode)
   {
     echo '{'
+    echo "  \"identity.hostname\": \"$FX_HOST\","
+    echo "  \"identity.user\": \"$FX_USER\","
+    echo "  \"identity.hostkey_fp\": \"SHA256:$FX_FP\","
+    echo "  \"identity.machine_id\": \"$FX_MID\","
+    echo "  \"boot.app_partuuid\": \"$APP\","
+    echo "  \"boot.key_partuuid\": \"$KEY\","
+    echo "  \"boot.fs_uuid\": \"$FSU\","
+    echo "  \"net.mac\": \"$FX_MAC\","
+    echo "  \"net.ip\": \"$FX_IP\","
+    echo "  \"nvme.model_contains\": \"EXAMPLE\","
+    echo "  \"nvme.unsafe_shutdowns_seen\": 89,"
+    echo "  \"usb.key_id\": \"$FX_USB_VID:$FX_USB_PID\","
+    echo "  \"audio.monitor_contains\": \"Example\","
+    echo "  \"display.first_mode\": \"3840x2160\","
+    echo "  \"bench.pp512\": 151.22,"
+    echo "  \"bench.tg128\": 9.07,"
     echo "  \"boot.stock_image_sha256\": \"$(sha_of "$BR/boot/Image")\","
     echo "  \"boot.stock_initrd_sha256\": \"$(sha_of "$BR/boot/initrd")\","
     echo "  \"boot.mainline_image_sha256\": \"$(sha_of "$BR/boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1")\","
@@ -557,7 +583,7 @@ mutate() {
     BOOT-08) fx_w /proc/self/mountinfo "29 1 259:1 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p1 rw" ;;
     BOOT-09) fx_cmd "dumpe2fs -h /dev/nvme0n1p1" "Filesystem features:      has_journal ext_attr metadata_csum_seed extent
 Filesystem state:         clean" ;;
-    BOOT-10) [[ $P != rescue ]] || return 3; fx_w /etc/fstab "UUID=a0000000-0000-4000-8000-000000000016 / ext4 rw 0 1" ;;
+    BOOT-10) [[ $P != rescue ]] || return 3; fx_w /etc/fstab "UUID=a0000000-0000-4000-8000-0000000000ff / ext4 rw 0 1" ;;
     BOOT-11) fx_edit "$BRP/boot/extlinux/extlinux.conf" "root=/dev/nvme0n1p1" "root=LABEL=ubuntu" ;;
     BOOT-12) rm -f "$D/dev/disk/by-partuuid/$KEY" ;;
     BOOT-13) fx_w /etc/debian_version 11 ;;
@@ -589,21 +615,21 @@ slot: 0,             status: unbootable" 0 ;;
     IDENT-01) fx_w /etc/hostname ubuntu ;;
     IDENT-02) fx_w /etc/os-release "ID=ubuntu" ;;
     IDENT-03) fx_rm /home/user/.ssh/authorized_keys ;;
-    IDENT-04) fx_cmd "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" "256 <SSH_HOSTKEY_FP_ZERO> root@ubuntu (ED25519)" ;;
+    IDENT-04) fx_cmd "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" "256 SHA256:$(printf '0%.0s' {1..43}) root@ubuntu (ED25519)" ;;
     IDENT-05) fx_w /etc/machine-id "" ;;
     IDENT-06) fx_cmd "systemctl is-active sshd.service" inactive 3 ;;
     IDENT-07) fx_cmd "timedatectl show -p NTPSynchronized" "NTPSynchronized=no" ;;
     IDENT-08) fx_w /etc/locale.conf "LANG=de_DE.UTF-8" ;;
     IDENT-09) fx_w /etc/passwd "root:x:0:0::/root:/bin/bash
-alarm:x:1001:1001::/home/user:/bin/bash
+alarm:x:1001:1001::/var/lib/alarm:/bin/bash
 user:x:1000:1000::/home/user:/bin/bash" ;;
     NET-01) fx_w /sys/class/net/eth0/operstate down ;;
     NET-02) fx_w /sys/class/net/eth0/speed 100 ;;
-    NET-03) fx_w /sys/class/net/eth0/address 7a:24:53:88:95:e6 ;;
+    NET-03) fx_w /sys/class/net/eth0/address 00:00:5e:00:53:99 ;;
     NET-04) fx_cmd "ip -4 -o addr show dev eth0" "2: eth0    inet 192.0.2.74/24 brd 192.0.2.255 scope global dynamic eth0" ;;
     NET-05) fx_cmd "ping -c1 -W2 192.0.2.1" "0 received" 1 ;;
     NET-06) fx_w /etc/resolv.conf "# empty" ;;
-    NET-07) fx_cmd "ip -4 route show default" "default via 198.51.100.100 dev l4tbr0" ;;
+    NET-07) fx_cmd "ip -4 route show default" "default via 192.0.2.99 dev l4tbr0" ;;
     NET-08) fx_cmd "ss -H -ltnup" "tcp   LISTEN 0      128          0.0.0.0:22        0.0.0.0:*
 tcp   LISTEN 0      128          0.0.0.0:4444      0.0.0.0:*" ;;
     STOR-01) fx_w /sys/bus/pci/devices/0000:01:00.0/current_link_speed "5.0 GT/s PCIe" ;;
@@ -714,7 +740,7 @@ Server = x
     OMA-12) fx_rm /usr/share/omarchy/default/hypr/jetson-session.lua ;;
     OMA-13) fx_cmd "pacman -Qi quickshell" "Name            : quickshell
 Version         : 0.3.2-1
-Packager        : Arch Linux ARM Build System <builder@archlinuxarm.org>" ;;
+Packager        : Arch Linux ARM Build System <builder@example.org>" ;;
     OMA-14) fx_cmd "systemctl is-enabled linux-modules-cleanup.service" enabled ;;
     OMA-15) fx_w /etc/sddm.conf.d/20-xavier-greeter.conf '[General]
 GreeterEnvironment=LIBGL_ALWAYS_SOFTWARE=1

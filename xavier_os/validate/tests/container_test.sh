@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # container_test.sh - run tests/run_tests.sh inside throw-away ubuntu and archlinux containers (docker), to prove the suite on the userlands it targets.
 # Purpose: Ubuntu's default awk is mawk and Arch's is gawk; the checks must behave identically on both (and on the board's Arch ARM: gawk, bash 5).
-# Why: the board is precious and busy; this is the pre-board gate for report 19. Runs on build-host (nice -n 19, --cpus 2) or any docker host.
+# Why: the board is precious and busy; this is the pre-board gate for report 19. Runs on any docker host, preferably a spare machine (nice -n 19, --cpus 2).
 # Usage: tests/container_test.sh [--image IMG]... [--log-dir DIR] [--cpus N]     default images: ubuntu:22.04 archlinux:latest
 #   The repo tree is mounted read-only; nothing is written outside the container except the log file in --log-dir (default ./xv-container-logs).
 #   Exit 0 only when every image is green. Owner: BaseValidation.
@@ -32,7 +32,7 @@ for img in "${IMAGES[@]}"; do
   esac
   echo "== $img (log $log)"
   # shellcheck disable=SC2016  # the single quotes are intentional: the container's shell expands $() and $VAR
-  # :z relabels the mounted tree for SELinux hosts (build-host is Fedora); it is a no-op elsewhere
+  # :z relabels the mounted tree for SELinux hosts (Fedora); it is a no-op elsewhere
   if nice -n 19 docker run --rm --cpus "$CPUS" -v "$VAL:/validate:ro,z" "$img" bash -c "$prep || echo 'note: tool install failed, continuing'; echo awk=\$(readlink -f \$(command -v awk)) bash=\$BASH_VERSION; /validate/tests/run_tests.sh --out /tmp/xvt" >"$log" 2>&1; then
     echo "   GREEN: $(grep '^== result' "$log")"
   else
