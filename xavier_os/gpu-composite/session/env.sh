@@ -95,3 +95,22 @@ gpuc_env_session() {
   export AQ_SCANOUT_COPY="${AQ_SCANOUT_COPY:-off}"
   export XAVIER_GPU_SESSION=1
 }
+
+# ---- G3 (GL clients on the GPU), report 33 §13 ----
+# gpuc_env_client <variant>: the environment for ONE client process, never exported by the session: NVIDIA's EGL is the only vendor
+# libglvnd sees, and <variant> selects which EGL *external platform* library answers EGL_PLATFORM_WAYLAND:
+#   shipped  libnvidia-egl-wayland.so.1.1.11 from nvidia-l4t-wayland 36.5.2 (private tree, NVIDIA-owned)
+#   arch     egl-wayland 1.1.24, open source, from the Arch Linux ARM package (g3/egl-platform/egl-wayland)
+#   wl2      egl-wayland2 1.0.2 (g3/egl-platform/egl-wayland2): needs the eglPlatform*NVX driver interface (R36.5.2: absent, expected to fail)
+#   none     no external platform at all (the client must then use the GBM/device platforms itself)
+# The per-variant JSON directories are written by `phase3.sh g3-stage` (absolute library paths, nothing system-wide).
+GPUC_G3=${GPUC_G3:-$HOME/gpuc/g3}
+GPUC_PLATFORM_ROOT=$GPUC_STATE/egl_platform.d
+gpuc_env_client() {
+  local v=${1:?variant}
+  export LD_LIBRARY_PATH="$GPUC_R/nvidia:$GPUC_R/tegra-egl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export __EGL_VENDOR_LIBRARY_DIRS="$GPUC_VENDOR_DIR"
+  export __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS="$GPUC_PLATFORM_ROOT/$v"
+  export GBM_BACKENDS_PATH="$GPUC_GBM_DIR"
+  unset MESA_LOADER_DRIVER_OVERRIDE
+}

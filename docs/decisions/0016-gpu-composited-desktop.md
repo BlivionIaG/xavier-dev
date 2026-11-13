@@ -1,6 +1,6 @@
 # ADR 0016: GPU-composited Hyprland as an opt-in session
 
-Status: **Proposed** (2026-11-13). Phase 2 (report 33 §11-12) passed G0-G2 on the board: the opt-in GPU session starts, renders through NVIDIA EGL, ran 150 s at 3840x2160@60 with a clean kernel log, and the user saw a normal picture at 1080p60 on the TV. It becomes Accepted only after what is still missing (list at the end of this file).
+Status: **Proposed** (2026-11-13). Phase 2 (report 33 §11-12) passed G0-G2 on the board: the opt-in GPU session starts, renders through NVIDIA EGL, ran 150 s at 3840x2160@60 with a clean kernel log, and the user saw a normal picture at 1080p60 on the TV. G3 (GL clients) has the user's go (2026-11-13): PHASE-1 is prepared off-board in report 33 §13, board runs are pending. It becomes Accepted only after what is still missing (list at the end of this file).
 
 ## Context
 
