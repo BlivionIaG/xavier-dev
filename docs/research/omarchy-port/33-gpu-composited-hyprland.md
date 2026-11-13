@@ -267,7 +267,7 @@ Evidence: `xavier_os/gpu-composite/evidence/2026-11-13/g3/` (client outputs, met
 ### 14.3 C2 Chromium 156: GPU compositing and WebGL on the GV11B: PASS (with one flag)
 
 * `phase3.sh c2` + `tests/cdp_gpu_info.mjs` (DevTools `SystemInfo.getInfo`): `gl_renderer: ANGLE (NVIDIA Corporation, NVIDIA Tegra Xavier (nvgpu)/integrated, OpenGL ES 3.2 NVIDIA 540.5.0)`, `gpu_compositing: enabled`, `2d_canvas: enabled`, `rasterization: enabled_force` (we pass `--enable-gpu-rasterization`), `webgl: enabled`, `webgpu: enabled`, `video_decode/encode: disabled_software`, Vulkan off. GPU process: 2 nvgpu fds, `libEGL_nvidia` mapped. The window composites correctly (Google start page screenshot).
-* Required flags: `--ozone-platform=wayland --use-gl=angle --use-angle=gles-egl --disable-gpu-sandbox`. **Without `--disable-gpu-sandbox`** the GPU process logs `Can't initialize nvrm channel` and `eglCreateSync failed 0x3003` (the sandbox blocks NVIDIA's nvhost/nvmap channel setup): a real security trade-off, not decided here. Not measured: frame rate or GPU load of a WebGL page, video decode (NVDEC through Chromium).
+* Required flags: `--ozone-platform=wayland --use-gl=angle --use-angle=gles-egl --disable-gpu-sandbox`. **Without `--disable-gpu-sandbox`** the GPU process logs `Can't initialize nvrm channel` and `eglCreateSync failed 0x3003`. *(Correction, §16: the cause was inferred here as "the sandbox blocks NVIDIA's nvhost/nvmap channel setup"; it is not that. Measured: the sandbox refuses `open("/dev/dri")`, which NVIDIA's libnvrm_host1x repeats after the sandbox starts, and Chromium does not fall back to software: compositing and WebGL stay on the GPU. §16 keeps the sandbox ON with an opt-in preload shim.)* Not measured: frame rate or GPU load of a WebGL page, video decode (NVDEC through Chromium).
 
 ### 14.4 C3: the 0410 module and explicit sync
 
@@ -311,7 +311,8 @@ tegra-drm is `card1` after a boot because simpledrm owns minor 0 (the board show
 | `modlimit` | the GPU session preloads `libgpuc-modlimit.so` into Hyprland (cuts NVIDIA's modifier list to 15 entries; GL client windows are not black) |
 | `xwayland-glamor` | Hyprland finds `/opt/xavier-gpu/bin/Xwayland`: glamor on NVIDIA EGL through `egl-gbm-xavier` (variant `wayland+gbm`) |
 | `chromium-gpu` | `chromium-gpu` runs Chromium with NVIDIA EGL and the safe flags of `gpu-session.conf` |
-| `chromium-no-gpu-sandbox` | **security trade-off**: `chromium-gpu` also passes `--disable-gpu-sandbox` (`NO-GPU-SANDBOX.conf`). Without it the GPU process cannot open the nvrm channel and Chromium falls back to software. With it the GPU process, which handles untrusted web content, runs unsandboxed. Not created by any package |
+| `chromium-no-gpu-sandbox` | **security trade-off**: `chromium-gpu` also passes `--disable-gpu-sandbox` (`NO-GPU-SANDBOX.conf`). Without it, with the sandbox ON, every `eglCreateSync` fails (`Can't initialize nvrm channel`; §16 measured, Chromium does not fall back to software). With it the GPU process, which handles untrusted web content, runs unsandboxed. Not created by any package. **Prefer `chromium-gpu-sandbox` (below, §16)** |
+| `chromium-gpu-sandbox` | (0.1.0-2, §16) with `chromium-gpu`: `chromium-gpu` preloads `/opt/xavier-gpu/lib/libgpuc-fdbroker.so` into Chromium so the GPU sandbox stays **ON** and the nvrm channel works. If both sandbox switches exist this one wins (the wrapper says so on stderr and does not pass `--disable-gpu-sandbox`). Not created by any package |
 
 The packaged EGL JSON never goes to glvnd's system directory (`/usr/share/egl/egl_external_platform.d` stays empty of NVIDIA entries): `env.sh` points `__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS` at `/usr/share/xavier-gpu/egl_platform.d/<variant>` for one process only. The NVIDIA userland tree (`~/dsp-egl`, `setup-private-dirs.sh --check`) stays a private, non-redistributable prerequisite and is not packaged.
 
@@ -339,8 +340,105 @@ sudo pacman -U ./egl-wayland-xavier-1.1.24-1-aarch64.pkg.tar.zst ./egl-gbm-xavie
 mkdir -p ~/.local/share/xavier-gpu
 touch ~/.local/share/xavier-gpu/modlimit ~/.local/share/xavier-gpu/xwayland-glamor
 # optional: touch ~/.local/share/xavier-gpu/chromium-gpu
+# optional (0.1.0-2, 16.7): touch ~/.local/share/xavier-gpu/chromium-gpu-sandbox      # keeps Chromium's GPU sandbox ON
 # optional, security trade-off (see 15.3): touch ~/.local/share/xavier-gpu/chromium-no-gpu-sandbox
 /opt/xavier-gpu/session/setup-private-dirs.sh --check     # NVIDIA userland tree present?
 ```
 
 Boot discipline (ADR 0013) applies to the reboot itself. After it, `omarchy-gpu` appears as a second SDDM session; the default stays the software session. Expected checks after the reboot: `ls -l /dev/dri` (tegra-drm is `card1`; the patched egl-wayland must still work: `wl_egl_client` from `phase3.sh c0`), `ls /usr/share/egl/egl_external_platform.d/` shows no NVIDIA entry, and `CmaFree >= 256 MiB` after `drop_caches` before starting the GPU session. Removal: `sudo pacman -Rns xavier-gpu-session egl-gbm-xavier egl-wayland-xavier` (the `pre_remove` hook deletes the session entry).
+
+## 16. Chromium with its GPU sandbox ON on the GV11B (2026-11-13, board + build host)
+
+Question: how can Chromium's GPU process, which handles untrusted web content, stay sandboxed on the NVIDIA R36.5.2 userland, without `--disable-gpu-sandbox` and without `--no-sandbox`? Answer, measured: an opt-in `LD_PRELOAD` shim (`libgpuc-fdbroker.so`, in `xavier-gpu-session` 0.1.0-2) that serves the three device opens the sandbox refuses. With it: `Seccomp: 2` in the GPU process, zero `Can't initialize nvrm channel` errors, ANGLE on the GV11B. Rebuilding Chromium is not needed and the stock Arch ARM binary (156.0.8078.79) is unchanged. Evidence: `xavier_os/gpu-composite/evidence/2026-11-13/chromium-sandbox/` (excluded from exports); tools: `gpu-composite/scripts/chromium_sandbox_probe.sh`, `strace_gpu_summary.py`, `fdbroker_unit_test.sh`, `tests/fdbroker_test.c`, `tests/chromium_wrapper_test.sh`.
+
+### 16.1 What was measured (and one correction to §14.3)
+
+Method: `chromium_sandbox_probe.sh` starts ONE Chromium in the live GPU session (throw-away profile in `/tmp`, killed and removed on exit), loads a WebGL2 page (clear-colour readback plus a 5 s animation loop), reads `SystemInfo.getInfo` over CDP, and records `/proc/<gpu>/{status,ns,fd,maps}`. For the syscall view the whole browser runs under `strace -f -ttt -y` (`--gpu-launcher` cannot be used: the GPU process is forked from the unsandboxed zygote, `GpuProcessHost::GetZygote` returns `GetUnsandboxedZygote()`, and is not exec'd, so a launcher wrapper mangles argv).
+
+| fact | sandbox ON, no shim | sandbox ON + shim | `--disable-gpu-sandbox` |
+|---|---|---|---|
+| GPU process `Seccomp` / `NoNewPrivs` | 2 / 1 | 2 / 1 | 0 / 1 |
+| Chromium log | `Activated seccomp-bpf sandbox for process type: gpu-process` | same | none |
+| `Can't initialize nvrm channel` / `eglCreateSync failed 0x3003` (45 s page with animation) | 243 / 486 lines (6 / 12 in a 60 s strace run) | **0 / 0** | 0 / 0 |
+| CDP `gl_renderer` | ANGLE (NVIDIA Tegra Xavier (nvgpu)/integrated, OpenGL ES 3.2 NVIDIA 540.5.0) | same | same |
+| `gpu_compositing`, `webgl`, `2d_canvas`, `rasterization` | enabled, enabled, enabled, enabled_force | same | same |
+| WebGL2 `readPixels` of clear (1,0,0.5) | 255,0,127,255 | 255,0,127,255 | 255,0,127,255 |
+| animation loop fps (one 5 s sample each) | 48.1 | 46.6 | 54.5 |
+| post-sandbox `openat("/dev/dri")` trapped (strace, 60 s) | 12 | 0 | n/a (no filter) |
+
+* **Correction.** §14.3 stated that without `--disable-gpu-sandbox` Chromium falls back to software and that the sandbox blocks nvhost/nvmap. Neither was measured: the GPU process comes up on the GPU either way (compositing, WebGL, ANGLE renderer above); it only keeps failing every `eglCreateSync`. What that costs is **not measured** [INFERENCE: GPU fence sync, hence implicit-sync/`sync_file` export of frames, is unavailable; the fps samples above are single 5 s runs, 46-55 fps, and do not separate the modes]. It is an unclean state, not a working configuration, and it was not explored further.
+* **Why it fails.** EGL initialisation happens BEFORE the sandbox starts (`GpuInit::InitializeAndStartSandbox` runs GL init, then `PreSandboxStartup`/`EnsureSandboxInitialized`; `gpu_sandbox_start_early` is off on desktop Linux), so `/dev/nvmap`, `/dev/nvgpu/igpu0/{ctrl,power}`, `nvhost-gv11b`, `nvgpu-gv11b-tsg` and six `renderD128` fds are already open when the filter is installed (`gpu-proc.txt`). After it, NVIDIA's libnvrm_host1x repeats, once per channel (that is, per `eglCreateSync`): `opendir("/dev/dri")` → `open("/dev/dri/renderD128")` → `DRM_IOCTL_VERSION` → `open("/dev/host1x-fence")` → ioctl. The `--disable-gpu-sandbox` trace shows that sequence 8x (8 `/dev/dri`, 9 `renderD128`, 12 `host1x-fence` opens, no errors). With the sandbox on, the first step is trapped (the seccomp filter raises SIGSYS for `openat`; the in-process broker client answers EACCES without any IPC: `fast_check_in_client`; strace prints the trap result as a bogus errno) 12 times, which correlates one to one with the 6 error pairs. So the denied objects are **`/dev/dri` (directory), `/dev/dri/renderD128` and `/dev/host1x-fence`**, not nvmap or nvhost. Other denied opens, identical in every sandboxed run and harmless here: `/proc/stat`, `/sys/devices/system/cpu/*/{online,cache,topology}`, `/dev/urandom`, `stat ~/.nv/GLCache` (NVIDIA's shader cache; [INFERENCE] the GPU then compiles without its disk cache).
+* No namespace isolation exists for this process: its pid, mnt, net, user, ipc, uts and cgroup namespaces are the host's (`gpu-proc.txt`, `NSpid` has one entry). `CapEff` is 0.
+
+### 16.2 Source reading (Chromium tag 156.0.8078.79, `chromium.googlesource.com`; only source facts were used)
+
+* `content/common/gpu_pre_sandbox_hook_linux.cc`: the GPU broker's file allowlist is compiled in (`FilePermissionsForGpu`). On desktop Linux (not ChromeOS) it contains `/etc/drirc`, the Vulkan ICD JSON files and `AddStandardGpuPermissions`: `/dev/shm/` (temporary), `/dev/dri/card0..9` (read-write), `/dev/nvidiactl`, `/dev/nvidia0..9`, `/dev/nvidia-modeset`, `/proc/driver/nvidia/params`, `libvk_swiftshader.so`. `/dev/dri` (directory) and `/dev/dri/renderD*` are added only in the ChromeOS branch (`AddDrmGpuPermissions`). `/dev/host1x-fence` is nowhere. The broker commands allowed for the GPU are access, open and stat. The Tegra paths are not in the list either, which is why they have to be opened before the sandbox. `use_nvidia_specific_policies` is only consulted on ChromeOS.
+* `sandbox/policy/linux/bpf_gpu_policy_linux.cc`: `ioctl` is allowed without argument filtering, `mmap`/`mprotect` follow the baseline policy, `memfd_create` is restricted; open/openat/access/stat are routed to the broker (`SIGSYS` handler plus `BrokerClient`). `sandbox_linux.cc` and `gpu_main.cc`: a namespace (user/pid/net) sandbox for the GPU process is a `TODO` in this version, and the GPU is seccomp-bpf plus broker only.
+* Consequences for the options: **(b) a Chromium flag/policy that adds paths is impossible** (the allowlist is compiled in; no switch reads it), `--gpu-sandbox-start-early` would make it worse (every device open then happens after the filter).
+
+### 16.3 Design: the helper fd server (candidate a2), and why not the others
+
+`libgpuc-fdbroker.so` (source `fdbroker-shim.c`, 411 lines with comments) interposes `open`, `open64`, `openat`, `openat64`, the `_FORTIFY_SOURCE` `__open*_2`/`__openat*_2` variants and `opendir`. It acts only when the process's `/proc/self/cmdline` contains `--type=gpu-process` (Chromium rewrites the zygote-forked process's argv after the fork, so the check is repeated until it matches); everywhere else (browser, renderers, a plain `chromium --version`) it is inert and the sandbox decides.
+
+* The table has exactly three entries: `/dev/dri` (`O_RDONLY|O_DIRECTORY`), `/dev/dri/renderD128` (`O_RDWR`), `/dev/host1x-fence` (`O_RDWR`). Path must match exactly (no traversal, trailing slash, `O_CREAT`, `O_TRUNC`, `O_PATH`, other access modes; `dirfd` must be `AT_FDCWD`); anything else, any error and a missing helper fall through to the real libc function, which the sandbox then refuses (fail closed).
+* The first matching open happens before the sandbox (EGL init). There the shim forks a helper with a raw `clone` (before the filter exists). The helper closes every fd except its socket, names itself `gpuc-fdbroker`, sets `PR_SET_DUMPABLE 0`, `PR_SET_NO_NEW_PRIVS` and its own seccomp filter (only `recvmsg`, `sendmsg`, `openat`, `close`, `exit_group`, `rt_sigreturn`), and loops: receive `{magic, table index, flags}` on a `SOCK_SEQPACKET` socketpair, `openat` the table entry itself, return the fd with `SCM_RIGHTS`. The client never sends a path. The helper exits on socket EOF, i.e. with the GPU process.
+* Every call yields a **fresh open file description**. That is why the helper beats the alternative **(a1) pre-open and `dup` replay** (rejected): `/dev/dri` directory offsets and the `drm_file`/host1x-fence state would be shared between channels, which NVIDIA's code does not expect.
+* **(c) render-node-only or `card1` rewrite** (rejected): the nvrm channel needs the `/dev/dri` directory, `renderD128` and `host1x-fence`; `card1` is the primary node (wider ioctl surface) and neither the directory nor the fence node is allowlisted either. **(b)** rejected above. **Chromium rebuild/patch** rejected by the task (hours to days under qemu, plus a fork to maintain). **`--disable-gpu-sandbox`** stays what it was: a separate explicit opt-in.
+* The shim is mapped into the GPU process although `LD_PRELOAD` is not in its environment any more (Chromium scrubs it; the process is zygote-forked): measured in `gpu-proc.txt` (`libgpuc-fdbroker.so` in maps).
+
+### 16.4 Residual attack surface (honest statement)
+
+With the shim the GPU process is **not** equivalent to a sandbox that has no device access. It remains:
+
+* **Kernel driver surface.** The process holds `/dev/nvmap`, `/dev/nvgpu/igpu0/ctrl`, `nvhost-gv11b`, `nvhost-17000000.gpu`, `nvgpu-gv11b-tsg`, `renderD128` (tegra-drm) and `host1x-fence`, and the GPU seccomp policy allows **any `ioctl` on them** (no argument filter). A compromised GPU process can attack the nvmap/nvgpu/tegra-drm/host1x kernel ioctl handlers directly, and through them the kernel. That surface exists identically in the ChromeOS and desktop NVIDIA GPU sandboxes; the sandbox cannot shrink it, it only removes everything else. No measurement of these drivers' hardening was done.
+* **The helper.** A compromised GPU process can ask the unsandboxed (same uid) helper for the three nodes, repeatedly. That grants nothing the process did not already have (all three nodes are as accessible to it as the fds it holds; they are the ChromeOS broker's list plus the fence node). The helper reads 12-byte requests only, is non-dumpable (`/proc/<helper>/maps` unreadable), `CapEff 0`, `NoNewPrivs 1`, `Seccomp 2` (all measured). Its `openat` is not argument-filtered at the syscall level (seccomp cannot read paths), so a memory-corruption bug in the 12-byte parser would hand an attacker an unsandboxed same-uid process with `openat`, `sendmsg`, `recvmsg`: file-read through a passed fd, not exec. Killing the helper only makes later opens fail closed (the NVIDIA lib then logs the nvrm error again).
+* **What the sandbox still blocks** (policy reading plus the traced denials): file opens, `stat` and `access` outside the broker allowlist (the traces show `/proc/stat`, `/sys/devices/system/cpu/*`, `/dev/urandom`, `~/.nv/GLCache` refused even with the shim), `execve`, `ptrace` and the other syscalls the baseline policy kills or traps. Socket creation and network are blocked by the baseline policy; **[INFERENCE] from the source, not re-measured on the board.** The GPU process does not have a mount/pid/net namespace in any mode (above), so the broker allowlist is the only file barrier.
+* Not covered: the browser and renderers are unchanged and as sandboxed as before; the zygote is unsandboxed by design.
+
+Net effect compared to `--disable-gpu-sandbox`: seccomp-bpf and the file broker are back (a GPU-process compromise no longer has the user's whole home, `~/.ssh`, the network and exec), at the price of the kernel driver and helper surface above.
+
+### 16.5 Tests
+
+* Unit (`fdbroker_unit_test.sh`, 34 checks, ALL PASS on build-host x86_64 and on the board aarch64, real kernel seccomp): builds the shim with test paths and with the production gate; under a model sandbox (seccomp denying every `open`/`openat`) it checks serving, fresh descriptions, and the negatives: `/etc/passwd`, `/etc/shadow`, traversal, trailing slash, `O_CREAT|O_TRUNC`, `O_PATH`, wrong access mode, a non-`AT_FDCWD` dirfd, forged helper requests (bad magic, bad index, bad flags: the node is never created or truncated), helper `Seccomp 2`/`NoNewPrivs 1`, helper exits with the client, gate closed means the shim is inert and nothing is served, and no test hook is exported by the production build (symbols: `__open64_2 __open_2 __openat64_2 __openat_2 open open64 openat openat64 opendir`).
+* `chromium_wrapper_test.sh` (19 checks, no hardware): no switch means plain; `chromium-gpu` never passes `--disable-gpu-sandbox`; `chromium-gpu-sandbox` preloads the shim and keeps an existing `LD_PRELOAD` behind it; `chromium-no-gpu-sandbox` alone still passes the flag; both switches: the sandboxed mode wins and the wrapper says so; shim file missing: warning, sandbox stays ON; sandbox switches without `chromium-gpu`: nothing happens.
+* Board (§16.6): the live GPU process, as above.
+
+### 16.6 Board experiments (soak accounting) and result
+
+All on the board under the running soak (load ~1.0; no stop, no reboot, no SDDM/Hyprland restart, no package, module, ufw, nvpmodel or boot change). Each is one Chromium under a throw-away `/tmp` profile, removed afterwards; after the last run no chromium or `gpuc-fdbroker` process, no `/tmp/gpuc-*`, no `/tmp/org.chromium.Chromium.*` was left (checked). A Chromium window flashed on the user's display during each run. UTC, 2026-11-13:
+
+| window | run |
+|---|---|
+| 20:10:24-20:11:14 | sandbox ON, `--gpu-launcher` strace (failed: argv mangled; effectively sandbox ON only) |
+| 20:12:02-20:13:02 | sandbox ON, whole-browser strace (the measured cause) |
+| 20:14:24-20:15:29 | `--disable-gpu-sandbox`, whole-browser strace (reference) |
+| 20:27:42-20:28:33, 20:28:47-20:29:10, 20:29:38-20:30:28, 20:30:48-about 20:31:50 | shim development (board-built debug `.so` in `/tmp`, four iterations; the last end not recorded) |
+| 20:32:03-20:33:04 | sandbox ON + board-built shim, strace |
+| 20:40:30-20:40:53 | sandbox ON + **package-built** shim |
+| 20:40:53-20:41:17 | sandbox ON, no shim |
+| 20:41:17-20:41:40 | `--disable-gpu-sandbox` |
+| 20:42:00-20:42:06 | `fdbroker_unit_test.sh` on the board (gcc, under a second of CPU) |
+| 20:42:06-20:43:11 | sandbox ON + package-built shim, strace |
+
+Total Chromium run time about 9.5 min (the ≤3 min per run and ≤30 min limits held); the earliest `/tmp` staging and a sub-second on-board `gcc` compile fall inside the same hour.
+
+**Result with the package-built shim** (`libgpuc-fdbroker.so`, sha256 `c62b0e5c…7494`, copied by hand into `/tmp`, nothing installed): GPU process `Seccomp: 2`, `Seccomp_filters: 1`, `NoNewPrivs: 1`, `CapEff: 0`; 0 `Can't initialize nvrm channel`, 0 `eglCreateSync`; CDP `gl_renderer` ANGLE (NVIDIA Tegra Xavier (nvgpu)), `gpu_compositing`, `2d_canvas`, `webgl` enabled, `rasterization enabled_force`; WebGL2 clear colour reads back 255,0,127,255; the strace shows the helper (pid, `Seccomp 2`) served 8 directory opens and 23 `O_RDWR` opens after the sandbox, `host1x-fence` ioctls and 22 `sync_file` ioctls succeed, and the only remaining denials are the harmless list above; helper gone after teardown. Not measured: sustained WebGL load, video decode, fps differences (single samples only), a screenshot of the page (the readback above is the colour check), and whether a real exploit attempt from a compromised GPU process can reach the helper (the forged-request unit tests are the evidence).
+
+### 16.7 Packaging, hashes, install
+
+`xavier-gpu-session` 0.1.0-2 (`pkgrel` 2): adds `/opt/xavier-gpu/lib/libgpuc-fdbroker.so`, the new `chromium-gpu` wrapper, reworded `NO-GPU-SANDBOX.conf`/`.install` text. The new switch file `~/.local/share/xavier-gpu/chromium-gpu-sandbox` (default OFF; with `chromium-gpu` it sets `LD_PRELOAD=/opt/xavier-gpu/lib/libgpuc-fdbroker.so` for Chromium only, never for the session; if `chromium-no-gpu-sandbox` also exists the sandboxed mode wins and the wrapper prints why; if the `.so` is missing it warns and runs sandbox ON without the shim, never off).
+
+Build on build-host (`~/xavier-build/ChromiumSandbox/`, derived builder image `xavier-gpusession-builder`, 1 CPU, `nice -n 19`, epoch 1794441600, `lock/repro-check.sh packages`, two fresh builds): **IDENTICAL**, `xavier-gpu-session-0.1.0-2-aarch64.pkg.tar.zst` sha256 `f767038633f7da85020ecd35b10801594ffa99448316e1b150395303fdfcb915`, 21111 bytes; `libgpuc-fdbroker.so` `c62b0e5cf455c046f5cfedbb5276118c93b6cf4af06cb4d57d0df7856f637494`, `fdbroker-shim.c` `f4d3acc091af957942d6c2b20f25876821e8496169ee37fe8130305471e41af5`. Lock row `pkg-xavier-gpu-session-0.1.0-2-aarch64` (class `bit`) added to `artifacts.lock`; the 0.1.0-1 row stays (that version is what the board runs); no other row changed. The package and `SHA256SUMS` are in `~/xavier-build/ChromiumSandbox/out/pkgs-gpu-session/`.
+
+Install, at the reboot window Main chooses (the board already has 0.1.0-1 from the R35 install, so this is a plain upgrade, no `rm -f`, no reboot needed for the package itself; do not run it during the soak):
+
+```
+# on the board, after copying the package (21 KB) from build-host
+cd <dir>; sha256sum -c SHA256SUMS            # f7670386…b915
+sudo pacman -U ./xavier-gpu-session-0.1.0-2-aarch64.pkg.tar.zst
+touch ~/.local/share/xavier-gpu/chromium-gpu ~/.local/share/xavier-gpu/chromium-gpu-sandbox
+/opt/xavier-gpu/bin/chromium-gpu            # sandbox ON; chrome://gpu: ANGLE NVIDIA Tegra Xavier, no 'nvrm channel' in the log
+# never create chromium-no-gpu-sandbox for this; if the shim misbehaves: rm ~/.local/share/xavier-gpu/chromium-gpu-sandbox
+```
+
+Open: the same mode with the packaged wrapper and the packaged path (this run used the hand-copied `.so` and the probe's flag list, the wrapper logic is covered by the fixture test); a soak with `chromium-gpu-sandbox` active; 0.1.0-2 is not installed yet.

@@ -42,7 +42,7 @@ The devkit has none; no USB dongle was tested (FEAT N05).
 JetPack 5 means Ubuntu 20.04 on a 5.10 kernel with security debt (6,142 known CVEs against 5.10.216, EOL December 2026; FEAT K02, X08). The project runs mainline 6.18 LTS (supported to December 2028) and carries NVIDIA's R36.5 GPU stack out of tree (ADR 0008, 0009, FEAT K01).
 
 **Is the GPU used for the desktop?**
-By default no: Hyprland runs on the CPU (llvmpipe), at 1080p60 (FEAT D06). An opt-in, experimental session puts only the compositor on the GPU (ADR 0016, FEAT D09). Chromium and GL clients still draw on the CPU.
+By default no: Hyprland runs on the CPU (llvmpipe), at 1080p60 (FEAT D06). An opt-in, experimental session puts only the compositor on the GPU (ADR 0016, FEAT D09). Chromium and GL clients still draw on the CPU unless you opt in further (Chromium on the GPU needs two switch files; its GPU sandbox can stay on, ADR 0016, report 33 §16, `[TESTED on our board]`, package not yet installed there).
 
 **Which CUDA?**
 12.2.140 (nvcc for sm_72), cuBLAS 12.2.5.6; the driver reports 12060. **No cuDNN and no TensorRT** for CUDA 12 on this stack (FEAT CU11), so GPU PyTorch/ONNX convolutions are blocked; GPU inside containers is untested (FEAT C04). A sample llama.cpp result: Qwen3-8B Q4_K_M about 150 tok/s prompt, 8.8 tok/s generation at the stock desktop power mode (`docs/status/cuda.md`).
