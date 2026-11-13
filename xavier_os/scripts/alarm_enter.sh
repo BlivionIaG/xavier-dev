@@ -6,7 +6,7 @@
 # Run ON THE BOARD (stock L4T, Ubuntu 20.04, kernel 5.10.216-tegra):
 #
 #   alarm_enter.sh [-- CMD ARGS...]
-#   BIND_RO="/mnt/llm-models:/models /home/user/llama.cpp-cuda122:/opt/llama.cpp-host" alarm_enter.sh -- bash -lc ...
+#   BIND_RO="/mnt/llm-models:/models /home/<USER>/llama.cpp-cuda122:/opt/llama.cpp-host" alarm_enter.sh -- bash -lc ...
 #
 # Layout: $BASE/root = the rootfs (rsync target), $BASE/host-tools, $BASE/logs; `rm -rf $BASE` is the rollback.
 # Bound from the host (checked against `strings` of libnvrm_gpu/mem/host1x, report 03 §1.2.2):

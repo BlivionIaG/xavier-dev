@@ -13,7 +13,8 @@
 # Env (defaults):
 #   XB=$HOME/xavier-build/rootfs   work dir (dl/ + repo/ from build_packages.sh)
 #   OUT=$XB/rootfs-tree            result directory (root-owned!)
-#   HOSTNAME_=xavier-board    TARGET_USER=user   TIMEZONE=UTC   LOCALE=en_US.UTF-8
+#   HOSTNAME_=<hostname> | XOS_HOSTNAME   TARGET_USER=<user> | XOS_USER   (no built-in default: set them in the environment or in
+#                                  ~/.config/xavier-os/config; the script stops and names the missing key)   TIMEZONE=UTC   LOCALE=en_US.UTF-8
 #   SSH_PUBKEY_FILE=               public key (.pub) for TARGET_USER; empty -> placeholder authorized_keys
 #   SUDO_NOPASSWD=1                1: TARGET_USER may sudo without password (the account has no password)
 #   EXTRA_PKGS="..."               additional ALARM packages;  OURS="..." overrides our repo package set
@@ -26,12 +27,22 @@
 #   SOURCE_DATE_EPOCH=             set: provenance time, pacman INSTALLDATE/log and (with --tar) the tar mtimes derive from it, tar entries are sorted (ADR 0012)
 #   CPUS=4 MEM=8g
 set -euo pipefail
+case ${1:-} in -h|--help) sed -n '2,28p' "$0"; exit 0 ;; esac
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 XB=${XB:-$HOME/xavier-build/rootfs}
 OUT=${OUT:-$XB/rootfs-tree}
-HOSTNAME_=${HOSTNAME_:-xavier-board}
-TARGET_USER=${TARGET_USER:-user}
+# the lib may be absent where this runs (build host copy without ship/); then only the environment is read
+if [[ -r $here/../ship/lib/xos-env.sh ]]; then
+  # shellcheck source=../ship/lib/xos-env.sh
+  . "$here/../ship/lib/xos-env.sh"
+else
+  xos_need_cfg() { local what=$1 v; v=${!2:-}; [[ -n $v ]] && { printf '%s' "$v"; return 0; }; printf '%s: set %s in the environment (%s)\n' "${0##*/}" "$2" "$what" >&2; return 2; }
+fi
+HOSTNAME_=${HOSTNAME_:-}
+[[ -n $HOSTNAME_ ]] || HOSTNAME_=$(xos_need_cfg "the hostname of the image" XOS_HOSTNAME) || exit 2
+TARGET_USER=${TARGET_USER:-}
+[[ -n $TARGET_USER ]] || TARGET_USER=$(xos_need_cfg "the login account created in the image" XOS_USER) || exit 2
 TIMEZONE=${TIMEZONE:-UTC}
 LOCALE=${LOCALE:-en_US.UTF-8}
 SSH_PUBKEY_FILE=${SSH_PUBKEY_FILE:-}
@@ -54,7 +65,7 @@ while [[ $# -gt 0 ]]; do
     --tar) tar_out=1 ;;
     --force) force=1 ;;
     --out) OUT=$2; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
   shift

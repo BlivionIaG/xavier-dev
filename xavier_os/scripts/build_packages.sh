@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the xavier_os pacman packages inside an Arch Linux ARM (aarch64) container and maintain the
 # local pacman repo. Runs on any x86_64/arm64 Linux with docker (+ qemu-user-static binfmt for aarch64
-# when the host is x86_64). Designed for build-host (Fedora, shared docker host): nice'd, CPU/RAM-capped,
+# when the host is x86_64). Designed for a shared docker host (Fedora): nice'd, CPU/RAM-capped,
 # works only below $XB.
 #
 #   build_packages.sh image                 create the builder image from the verified ALARM tarball
