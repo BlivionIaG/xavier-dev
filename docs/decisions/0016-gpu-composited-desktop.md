@@ -37,6 +37,6 @@ Hyprland 0.57.2 / aquamarine 0.16.0 render on the CPU (Mesa llvmpipe, about 95 %
 * A human judgement of the 4K60 picture (the live 4K60 minute, Hyprland 8 % of one core, was not watched).
 * Keyboard and mouse input and the cursor plane in the GPU session (the cursor was "visible", software vs hardware not distinguished; no input device was plugged in).
 * The first `systemctl restart sddm` after a GPU session sometimes ends with `sddm-helper exited with 1` (two times of about five; a second restart fixes it; one later first restart worked): cause not found, retry only.
-* G3 (GL clients, explicit sync, kernel patch 0410) is not part of this ADR and needs a separate user GO.
+* G3 (GL clients, explicit sync, kernel patch 0410): the user gave the go on 2026-11-13; it is tracked in report 33 §13 / FEATURES `D10` and is not what makes this ADR Accepted: GL clients are llvmpipe today whatever the compositor does.
 
 Live state: the user chose to stay in the GPU session; the one-shot override `99-xavier-gpu-once.conf` is still in place (rollback `phase2.sh rollback`). This does not change the packaged default, which stays the software session; promotion to the default needs a new ADR revision.
