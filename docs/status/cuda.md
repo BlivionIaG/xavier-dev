@@ -1,11 +1,11 @@
 # CUDA on the Xavier: status (first-class feature)
 
-State 2026-11-12. The user needs CUDA; it works on the default boot entry (L4, mainline 6.18.63-xavier1-gpu + out-of-tree NVIDIA R36.5 GPU stack) and on the stock
+State 2026-11-13 (the per-check numbers below were measured 2026-11-12 on `-xavier1-gpu`; the DEFAULT is now `6.18.63-xavier3-gpu`, re-verified 2026-11-13: cuda-extended 23 pass + stress 5/5, llama-bench pp512 150.35 / tg128 8.81, report 30 §10-§11). The user needs CUDA; it works on the default boot entry (L4, mainline 6.18.63-xavier3-gpu + out-of-tree NVIDIA R36.5 GPU stack) and on the stock
 `primary` entry. All "measured today" numbers come from the replayable suite `xavier_os/validate/cuda-extended/` run on the live board (L4, user `user`, no sudo) and are
 stored verbatim in [`cuda-evidence/`](./cuda-evidence/). Rows without a cited check are `NOT-TESTED` or `[INFERENCE]`. Overview of every feature: [`FEATURES.md`](./FEATURES.md).
 
-**Open incident (not resolved by this document): CMA exhaustion.** At ~22:14 UTC the display CMA pool (512 MiB) was found at CmaFree ~7 MB and Hyprland could not allocate swapchains
-(`drm: failed to allocate buffer of size 35651584`). CUDA is suspected but unproven; see section 8 and [`cuda-evidence/cma-exhaustion-20261112T2240Z.txt`](./cuda-evidence/cma-exhaustion-20261112T2240Z.txt).
+**CMA exhaustion incident (2026-11-12): fixed in `-xavier3-gpu` (2026-11-13).** At ~22:14 UTC the display CMA pool (512 MiB) was found at CmaFree ~7 MB and Hyprland could not allocate swapchains
+(`drm: failed to allocate buffer of size 35651584`). The cause was display modesets, not CUDA (OOT patch 0405 + render-allowed `DRM_IOCTL_MODE_DESTROY_DUMB`, DISP-32 PASS, report 30 §10); CUDA's first context of a boot still keeps a constant ~37 MiB. History in section 8 and [`cuda-evidence/cma-exhaustion-20261112T2240Z.txt`](./cuda-evidence/cma-exhaustion-20261112T2240Z.txt).
 
 ## 1. Per boot entry
 
@@ -21,7 +21,7 @@ Baselines used by the suite (`thresholds.conf`): primary/rescue 151.22 / 9.07, L
 
 ## 2. Measured today on L4 (`cuda-evidence/run3-full-suite-final.*`, 23 PASS / 1 WARN / 0 FAIL, 225 s)
 
-Board `xavier-board`, 6.18.63-xavier1-gpu, Hyprland running, GPU capped, EMC pinned, temperature 41-47 C. Exact RESULT/INFO lines: [`run3-raw-program-outputs.txt`](./cuda-evidence/run3-raw-program-outputs.txt).
+Board `xavier-board`, 6.18.63-xavier1-gpu (the then-DEFAULT kernel; the L4 row above and the numbers below are the 2026-11-12 `-xavier1-gpu` measurements, the DEFAULT is now `-xavier3-gpu`), Hyprland running, GPU capped, EMC pinned, temperature 41-47 C. Exact RESULT/INFO lines: [`run3-raw-program-outputs.txt`](./cuda-evidence/run3-raw-program-outputs.txt).
 
 | Check | Result | Numbers |
 |---|---|---|

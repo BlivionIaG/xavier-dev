@@ -19,8 +19,10 @@ board.
 
 ## Current state
 
-**Flashed to JetPack 5.1.7 (L4T R35.6.5) on 2026-08-05.** Vanilla Ubuntu 20.04
-+ L4T R35.6.5 + kernel 5.10.216-tegra. Rootfs on NVMe (458 GB). NOPASSWD
+**2026-11-13: Arch Linux ARM + Omarchy desktop on the NVMe, DEFAULT boot `arch-mainline-L4` = mainline `6.18.63-xavier3-gpu` + out-of-tree NVIDIA R36.5 GPU stack** (Hyprland on the TV at 1080p60, CUDA 12.2.140 sm_72, Docker on the iptables backend; `arch-mainline-L4-prev` = xavier2, `primary` = stock 5.10, `arch-usb` = rescue; ADR 0013). `omarchy-desktop` 0.1.0-5 deployed. Cold boot without the USB key passed. Open: audio audibility and USB input need the user, ufw is not enabled, 4K60 is marginal, the 12 h soak is **in progress (no result yet)**. One-page dashboard: [`docs/status/CURRENT.md`](./docs/status/CURRENT.md); matrix: [`docs/status/FEATURES.md`](./docs/status/FEATURES.md) (60 WORKS / 41 WORKS-WITH-CAVEAT / 6 BROKEN / 37 NOT-TESTED / 16 NOT-PLANNED, 160 rows).
+
+*History (2026-08-05 flash, superseded by the paragraph above):* **Flashed to JetPack 5.1.7 (L4T R35.6.5) on 2026-08-05.** Vanilla Ubuntu 20.04
+(retired 2026-11-12) + L4T R35.6.5 + kernel 5.10.216-tegra. Rootfs on NVMe (458 GB). NOPASSWD
 sudo for `user`. nvcc 12.2.140 installed (runtime blocked by r525 driver,
 waiting for r35.6.1 re-flash). llama.cpp v10285 built from source,
 serving Gemma 4 12B QAT Q4_0 at ~6 tok/s decode (1 slot).
@@ -30,11 +32,11 @@ serving Gemma 4 12B QAT Q4_0 at ~6 tok/s decode (1 slot).
 | Board | NVIDIA Jetson AGX Xavier (Volta, sm_72, 32 GB) |
 | Hostname | `xavier-board` |
 | SSH | `user@192.0.2.10` (NOPASSWD sudo) |
-| OS userland | Ubuntu 20.04.6 LTS (focal) |
+| OS userland | **Arch Linux ARM + Omarchy** (since 2026-11-12; was Ubuntu 20.04.6 LTS, retired) |
 | L4T / JetPack | **R35.6.5 / 5.1.7** (flashed 2026-08-05) |
-| Kernel | `5.10.216-tegra` |
+| Kernel | **DEFAULT `6.18.63-xavier3-gpu`** (mainline + OOT NVIDIA GPU stack, `arch-mainline-L4`); stock `5.10.216-tegra` via `primary` |
 | Power mode | `MODE_15W` (baseline, user kept defaults) |
-| nvcc | 12.2.140 (compile-only; runtime needs r35.6.1 re-flash) |
+| nvcc | 12.2.140; CUDA runs on the default L4 boot (driver 12060) and on `primary` (compat 12.2) |
 | llama.cpp | v10285 (commit `717dad5c8`), built for sm_72 |
 | xavier_lite | 4258 lines, 109/109 tests passing, ready for Phase 1 |
 

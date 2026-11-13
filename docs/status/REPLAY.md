@@ -122,6 +122,8 @@ Measured values of that run (thresholds are in `baselines/common.json`): idle de
 
 ## Known product bugs found by the replay
 
+> **Status update 2026-11-13:** item 1 (the CMA leak) is **FIXED on `6.18.63-xavier3-gpu`** (the DEFAULT; patch 0405 + render-allowed `DESTROY_DUMB`, DISP-32 PASS, report 30 §10); the text below is the 2026-11-12 record on `-xavier1-gpu`, the "board currently sits at 133 MiB" sentence is historical, and `--with-modesets` is allowed again on the xavier3 kernel. The first-CUDA-context ~37 MiB stays. Items 2-3 are unchanged.
+
 1. **CMA leak on every modeset to a new size (kernel, tegra-drm).** Bisect on a freshly booted L4 (CmaFree 444 MiB, one `hyprctl` step at a time; full log in
    [`20261112-cma-exhaustion-evidence.txt`](../research/benchmarks/validation/20261112-cma-exhaustion-evidence.txt)): 1080p -> 4K30 loses 96 MiB (3 swapchain buffers of 32 MiB), 4K30 -> 4K60 0 (same size), 4K60 -> 1080p
    24 MiB, 1080p -> 720p 11 MiB, 720p -> 1080p 24 MiB; DPMS off/on, `hyprctl reload` and 10 `grim` screenshots 0. **Nothing is returned**: a 1080p -> 4K -> 1080p round trip costs ~120 MiB for good, a

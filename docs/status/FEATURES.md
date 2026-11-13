@@ -1,32 +1,37 @@
 # Xavier feature matrix (single source of truth)
 
-State as of **2026-11-12** (board `xavier-board`, Jetson AGX Xavier 32 GB, Arch Linux ARM + Omarchy on NVMe).
-Default boot entry `arch-mainline-L4` = mainline **6.18.63-xavier1-gpu** + out-of-tree NVIDIA R36.5 GPU stack (display + CUDA + Hyprland on the LG TV);
-fallbacks `primary` (stock 5.10.216-tegra) and `arch-usb` (rescue key), both chosen from the serial menu only (ADR 0013).
+State as of **2026-11-13** (board `xavier-board`, Jetson AGX Xavier 32 GB, Arch Linux ARM + Omarchy on NVMe). One-page summary: [`CURRENT.md`](./CURRENT.md).
+Default boot entry `arch-mainline-L4` = mainline **6.18.63-xavier3-gpu** + out-of-tree NVIDIA R36.5 GPU stack (display + CUDA + Hyprland on the LG TV, 1080p60); `arch-mainline-L4-prev` (menu key 5) = `-xavier2-gpu`
+(xavier1 left the menu, files stay on disk); fallbacks `primary` (stock 5.10.216-tegra) and `arch-usb` (rescue key), all chosen from the serial menu only (ADR 0013, Accepted). `omarchy-desktop` 0.1.0-5 is deployed (report 31 §2).
+Upstream plan: hybrid, private first (ADR draft `proposed-0015`, Accepted-private-first; report 29). **The 12 h soak is IN PROGRESS (started 2026-11-13T12:16Z, result pending: no soak result is claimed anywhere in this file).**
 User directive: stabilise 6.18 LTS first (no 7.x). **CUDA is a required feature** (details per library: [`cuda.md`](./cuda.md)).
 
-## Counts (rows by status, 160 rows, 2026-11-12)
+## Counts (rows by status, 160 rows, 2026-11-13)
+
+Counted with `grep -cE '^\| [A-Z]+[0-9]+ \|.*\| <STATUS> \|' docs/status/FEATURES.md` on the 19 numbered tables below (re-run it after any status change; no hand arithmetic).
 
 | WORKS | WORKS-WITH-CAVEAT | BROKEN | NOT-TESTED | NOT-PLANNED | Total |
 |---|---|---|---|---|---|
-| 60 | 39 | 6 | 39 | 16 | 160 |
+| 60 | 41 | 6 | 37 | 16 | 160 |
 
-BROKEN rows: `D06` (software-only desktop), `X03` (no host firewall: ufw not enabled), `X08` (5.10 security debt), `CU11` (no cuDNN/TensorRT), `CU22` (CUDA on L1/L2, by design), `CU26` (`xavier_lite`). `CU21` (in-session CMA loss) is WORKS-WITH-CAVEAT since the `-xavier3-gpu` promotion (2026-11-13); `C06` (ufw rules) is WORKS-WITH-CAVEAT: IPv4 and IPv6 rules both load on `-xavier3-gpu`, ufw is still not enabled.
+BROKEN rows: `D06` (software-only desktop), `X03` (no host firewall: ufw not enabled), `X08` (5.10 security debt), `CU11` (no cuDNN/TensorRT), `CU22` (CUDA on L1/L2, by design), `CU26` (`xavier_lite`). `CU21` (in-session CMA loss) is WORKS-WITH-CAVEAT since the `-xavier3-gpu` promotion (2026-11-13: 0405 + render-allowed `DESTROY_DUMB`); `C06` (ufw rules) is WORKS-WITH-CAVEAT: IPv4 and IPv6 rules both load on `-xavier3-gpu` in a netns, ufw is still not enabled. `B11` (cold boot without the key) is WORKS-WITH-CAVEAT: PASSED 2026-11-13, only the eMMC stale copy remains.
 
-**Top 10 to fix, by impact** (items 1-2 are fixed on the promoted `-xavier3-gpu`, kept for the record):
+**Top 10 to fix, by impact** (current priorities, 2026-11-13):
 
-1. `CU21` in-session CMA loss: **FIXED on `-xavier3-gpu` (promoted to `arch-mainline-L4` 2026-11-13)**: `DRM_IOCTL_MODE_DESTROY_DUMB` is render-allowed (strace of Hyprland over 4 mode changes: 26 DESTROY_DUMB, 0 EACCES), DISP-32 PASS (drift -1..-4 MiB), 1080p->4K30->1080p returns CmaFree (400-402 MiB at 1080p). Remaining caveat: one swapchain (~32 MiB) can stay held until the next mode change, no accumulation (report 30 §10).
-2. `C06`/`X03`: ufw IPv4 and IPv6 rules load fully on the booted `-xavier3-gpu` kernel (netns test with ufw's real `before6.rules`: 95 v4 + 131 v6 rules incl. `-m rt`/`-m hl`; `iptables_probe.sh` 33 ok / 0 FAIL). ufw is still not enabled on the board (user decision), so there is no host firewall and Docker ports bypass it.
-3. `CU11` cuDNN/TensorRT absent (no CUDA 12 build for JetPack 5): PyTorch / ONNX GPU convolutions are blocked (`CU24`).
-4. `C04` GPU inside containers: no `nvidia-container-toolkit`, `daemon.json` untouched.
-5. `V05` a Docker check in the validation suite is still missing (`C02` Docker after reboot is proven: functional DKR-01..08 PASS after the L5 boot and again after the promotion and three unattended reboots).
-6. `B11`/`B09` cold boot without the USB key and hang recovery are unproven (rescue depends on the key).
-7. `D06` desktop renders on the CPU (llvmpipe), GPU idle for the desktop.
-8. `CU04` managed-memory prefetch/advise return error 101 (`CUDX-04` WARN).
-9. `R05`/`K10` mainline kernel and OOT module sets are not reproducible/signed by the pipeline yet.
-10. `X01`/`X02`/`X07` hardening debt accepted or open: sysctl drop-in missing, ssh password auth on, mitigations unverified.
+1. **Audio audibility** (`A02`): HDMI sink, ELD and a RUNNING 440 Hz stream are proven, nobody has heard it (`MAN-01`).
+2. **USB keyboard/mouse** (`I01`): no physical device ever plugged; `USB-02` WARN "no mouse" (`MAN-05`).
+3. **ufw enable decision** (`C06`/`X03`): rules load (v4 95 + v6 131 in a netns on `-xavier3-gpu`), ufw is not enabled, so there is no host firewall and Docker published ports bypass it. User decision.
+4. **GPU-composited Hyprland** (`D06`): the desktop renders on the CPU (llvmpipe), the GPU is idle for it (open render stack is a long-term item).
+5. **4K60 margin** (`D03`): 3840x2160@60 applies but the link is marginal (SCDC character errors on channel 1, report 28 §4); the `hdmi_tmds_termadj` A/B was inconclusive (the sink did not ACK i2c 0x54, report 30 §7). 1080p60 stays the default.
+6. **Soak result** (`V06`): the 12 h soak is running (since 2026-11-13T12:16Z); the result, 5 warm reboots through DEFAULT and the final tier 1 + tier 2 are pending and not claimed.
+7. **Unattended hotplug** (`D04`/`MAN-03`): a real HDMI/USB replug was never done; the TV-off/late-on cases leave an invalid ELD or a forced connector.
+8. **eMMC stale Ubuntu copy after 2026-11-26** (`B11`/`M05`): own go after the 14-day backup soak, not before 2026-11-26.
+9. **PyTorch / TensorRT / cuDNN / GPU-in-container CUDA** (`CU11` BROKEN; `CU24`, `CU13`, `C04` NOT-TESTED): no CUDA-12 cuDNN for JetPack 5; no `nvidia-container-toolkit`.
+10. **Signed repo, Gate B** (`R05`/`K10`): the `[xavier-os]` repo is not signed (`SigLevel` Optional) and the mainline kernel/OOT sets were built once, not twice.
 
-**Top 10 never tested:** `V06` 24 h soak / update drill / security audit; `B11` cold boot without USB; `C02` Docker after reboot; `C04` CUDA in containers; `CU23` CUDX suite on `primary`; `CU24` PyTorch/ONNX/OpenCV; `O13` `omarchy-update` end to end; `M03` weekly security-update timer; `S04` NVMe throughput on mainline; `D07` hardware video decode/encode (also `P05`/`CU18` MAXN: not approved).
+Fixed since the last list (kept for the record): `CU21` CMA leak (0405 + `DESTROY_DUMB` render-allow, DISP-32 PASS, 26 `DESTROY_DUMB` / 0 EACCES); Docker runs on the iptables backend on `-xavier2/3-gpu` (the `xavier-dockerd` nftables-backend wrapper is kept only for kernels without `xt_MASQUERADE`); cold boot without the key (`B11`).
+
+**Top 10 never tested** (NOT-TESTED rows): `V06` 12 h soak result / update drill / security audit (soak in progress); `A02` audibility by a human (WORKS-WITH-CAVEAT, listening missing); `I01` physical USB keyboard/mouse; `D04` real hotplug; `C04` GPU/CUDA in containers; `CU24` PyTorch/ONNX/OpenCV (and `CU13` Nsight, `CU27` CUDA 12.4+); `O13` `omarchy-update` end to end; `M03` weekly security-update timer; `S04` NVMe throughput on mainline; `D07` hardware video decode/encode (also `P05`/`CU18` MAXN: not approved; `B09` hang recovery never needed).
 
 ## How to read / how to update
 
@@ -51,7 +56,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
 |---|---|---|---|---|---|---|
 | B01 | Unattended boot into L4 (DEFAULT label, 3.0 s menu, no key) | WORKS | L4 | G4: 6/6 unattended boots, desktop 136036-136043 colours, CUDA PASS, 0 failed units, ssh 54-61 s; G3: 10/10 warm reboots; `BOOT-02` PASS (TV-boot run); `KERN-12` 22.49 s (limit 90) | A hanging/panicking L4 hangs every boot: recovery = cold power cycle + build-host serial key `0` (see B09) | [R26 §10.4-10.5][R26], [ADR 0013][ADR13], [VAL-L4] |
-| B02 | extlinux menu: 5 labels (`primary`, `arch-usb`, L1, L2, L4), TIMEOUT 30, DEFAULT L4 | WORKS | both | `BOOT-01` `BOOT-03` `BOOT-06` `BOOT-07` `BOOT-14` PASS; `set_default_label.sh` restore round trip byte-identical; 10-label limit of L4TLauncher documented | `set_default_label.sh` is the only tool that may change DEFAULT; L4TLauncher has no fallback to a next label | [R26 §10.3, §2.4][R26], [ADR 0013][ADR13] |
+| B02 | extlinux menu: 6 labels (`primary`, `arch-usb`, L1, L2, L4, `arch-mainline-L4-prev`), TIMEOUT 30, DEFAULT L4 | WORKS | both | `BOOT-01` `BOOT-03` `BOOT-06` `BOOT-07` `BOOT-14` PASS; `set_default_label.sh` restore round trip byte-identical; 10-label limit of L4TLauncher documented; L4 block now `-xavier3-gpu`, `-prev` = xavier2 (menu key 5, never DEFAULT) | `set_default_label.sh` is the only tool that may change DEFAULT; L4TLauncher has no fallback to a next label | [R26 §10.3, §2.4][R26], [ADR 0013][ADR13], [R30 §11][R30] |
 | B03 | `primary` stock 5.10.216-tegra (serial-menu fallback) | WORKS | primary | G1 S4 + G2 return, run `20261112T185945Z` 106 pass / 0 fail; `BOOT-04` stock Image/initrd hash-stable (29ba7487../b9001f2e..) | Only selectable with the build-host serial key within 3.0 s | [R26 §10.3][R26], [VAL-PRI] |
 | B04 | `arch-usb` rescue key (kernel 5.10.216, root `/dev/sda1`) | WORKS | rescue | G2: digit 1 boots, verifier rc 0, counter 3, ssh 51 s; `BOOT-07` `BOOT-08` `BOOT-12` `STOR-09` | Key must stay plugged for the `BOOT-12` check; udiskie mounts it RW in the session (harmless) | [R26 §10.3][R26], [ADR 0006][ADR06] |
 | B05 | Mainline L1 (boot profile, no GPU, serial) and L2 (boot profile + display, no CUDA) labels | WORKS-WITH-CAVEAT | L2 | Booted E1 (2026-11-11 22:16, 13.4 s kernel + 27 s userspace, `tainted`=0) and E2a (10 criteria PASS, 10-min soak); `BOOT-03` `BOOT-06` list them | Labels kept for rollback but not booted since L4 became DEFAULT; on L2 any `cuInit` crashes (no nvgpu) | [R14][R14], [R15][R15], [R25 §3 F1][R25] |
@@ -74,7 +79,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 
 | ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
 |---|---|---|---|---|---|---|
-| K01 | Mainline 6.18.63-xavier1-gpu (LTS, EOL Dec 2028) with OOT host1x/nvmap/nvgpu/tegra-drm | WORKS | L4 | `KERN-01` `KERN-02` `KERN-03` `KERN-04` `KERN-13` PASS; taint 4096 (OOT signed modules) accepted; 0 oops/BUG on every L4 boot | Single maintainer of 60+ carried NVIDIA patches (R11 R9); R39.2.1 nvgpu rebase is the exit route (not done) | [R24 §1][R24], [R26 §10.4][R26] |
+| K01 | Mainline 6.18.63 (LTS, EOL Dec 2028), DEFAULT = `-xavier3-gpu`, with OOT host1x/nvmap/nvgpu/tegra-drm | WORKS | L4 | `KERN-01` `KERN-02` `KERN-03` `KERN-04` `KERN-13` PASS; taint 4096 (OOT signed modules) accepted; 0 oops/BUG on every L4 boot (xavier1 measured 2026-11-12, xavier3 2026-11-13, see K08) | Single maintainer of 60+ carried NVIDIA patches (R11 R9); R39.2.1 nvgpu rebase is the exit route (not done) | [R24 §1][R24], [R26 §10.4][R26], [R30 §11][R30] |
 | K02 | Stock 5.10.216-tegra | WORKS-WITH-CAVEAT | primary | `KERN-01` PASS, run 106 pass; PSI off (`KERN-08` WARN) | 5.10 EOL projected Dec 2026; 6,142 CVEs affect it (X09) | [VAL-PRI], [R12][R12] |
 | K03 | Module signing enforced (`MODULE_SIG_FORCE`), OOT set signed | WORKS | L4 | `KERN-05` PASS (sig_enforce=Y, signer "Xavier mainline module signing") | Signing key exists once, on build-host: rebuilds elsewhere will not load | [R14 §1][R14], [VAL-L4] |
 | K04 | cgroup v2, namespaces, BPF/BTF, PSI | WORKS | L4 | `KERN-06` `KERN-07` `KERN-08` `KERN-10` PASS on L4 | PSI is off on 5.10 (`KERN-08` WARN, systemd-oomd cannot work there) | [VAL-L4], [VAL-PRI] |
@@ -129,14 +134,14 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 |---|---|---|---|---|---|---|
 | D01 | HDMI scanout on the LG TV SSCR2 via OOT tegra-drm (1920x1080@60 managed default) | WORKS | L4 | `DISP-01` `DISP-02` `DISP-03` `DISP-04` `DISP-05` `DISP-06` `DISP-07` `DISP-08` PASS (EDID 256 B, 51 modes); TV-on boot screenshot 212 665 colours, idle CPU 4 % | tegra DRM is `card1` with the TV on, `card0` with it off (scripts must glob); `video=HDMI-A-1:e` force kept; no human visual confirmation recorded `[INFERENCE: grim screenshots only]` | [R25 §11][R25], [VAL-L4] |
 | D02 | TV-off desktop (forced connector, 1024x768) | WORKS-WITH-CAVEAT | L4 | Autoload boot 2026-11-12; EDID 0 B (`DISP-06` WARN then) | Hides real hotplug state | [R25 §9.1][R25] |
-| D03 | 4K (3840x2160@60/@30) | WORKS-WITH-CAVEAT | L4 | Applied temporarily: active mode, idle CPU 3 %, 44 168 colours. `-xavier2-gpu` 2026-11-13: 1080p->4K30->1080p twice and 3840x2160@60 reached 4 times (`hyprctl monitors` shows the mode); `hdmi_tmds_termadj` -1/0/6/12 all accepted, no SCDC error counters comparable (sink does not ACK i2c 0x54 on that boot) | Interactive load at 4K not measured; CPU rendering at 4K was 96 % of all cores under animation (report 10/18); 1080p stays default; **every 4K round trip keeps ~120 MiB of CMA until the compositor restarts (CU21)** | [R25 §11.3][R25], [R30 §7][R30] |
+| D03 | 4K (3840x2160@60/@30) | WORKS-WITH-CAVEAT | L4 | Applied temporarily: active mode, idle CPU 3 %, 44 168 colours. `-xavier2-gpu` 2026-11-13: 1080p->4K30->1080p twice and 3840x2160@60 reached 4 times (`hyprctl monitors` shows the mode); `hdmi_tmds_termadj` -1/0/6/12 all accepted, A/B inconclusive (sink does not ACK i2c 0x54 on that boot); `-xavier3-gpu`: 4K30 and 4K60 round trips return CmaFree | **4K60 is marginal** (SCDC: channel 1 ~67 errors/s, report 28 §4); 4K30 is clean; interactive load at 4K not measured; CPU rendering at 4K was 96 % of all cores under animation (report 10/18); 1080p60 stays default; the CMA retention of every 4K round trip is fixed on `-xavier3-gpu` (CU21) | [R25 §11.3][R25], [R28 §4][R28], [R30 §7][R30] |
 | D04 | Hotplug after boot | WORKS-WITH-CAVEAT | L4 | `echo detect \| sudo tee .../status` then `hyprctl reload` re-read EDID (256 B, 51 modes) | A real replug was never done; ELD may stay invalid without a modeset | [R25 §11][R25] |
 | D05 | DisplayPort, 4K120, HDMI CEC | NOT-TESTED | L4 | DP-1/DP-2 disconnected; 4K120 modes listed only | - | [R15 §14.5][R15] |
 | D06 | GPU-accelerated desktop (GV11B render via Mesa/EGL, Chromium GPU compositing) | BROKEN | L4 | Renderer is CPU llvmpipe (LLVM 23.1.4); `renderD128` is the tegra display node, not the GPU; Xwayland glamor disabled | Needs an open render stack (R11 M2/M3, > 12 months) or nvidia-drm path (E3b/X4, not started) | [R11 §4][R11], [R25 §5][R25] |
 | D07 | HW video decode/encode (NVDEC/NVENC/NVJPG/VIC) | NOT-TESTED | L4 | `X05` NA; engines bind (`skip_engines=0`), actmon `-19` warnings benign, no firmware requests seen | wf-recorder uses CPU h264 | [R24 §6.1][R24] |
 | D08 | SDDM greeter / autologin into Omarchy | WORKS | L4 | `OMA-11` `B03` PASS (greeter 40 s, Hyprland up 33 s); no SDDM/DRM race (critical chain checked) | Greeter Hyprland logs a harmless `hyprland-update-screen` SIGSEGV | [R25 §3 F4, §9.1][R25] |
 
-## 7. Desktop (Omarchy 4.5.0 base, package `omarchy-desktop` 0.1.0-4, Hyprland 0.57.2)
+## 7. Desktop (Omarchy 4.5.0 base, package `omarchy-desktop` 0.1.0-5 deployed 2026-11-13 (-4 kept for rollback), Hyprland 0.57.2)
 
 | ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
 |---|---|---|---|---|---|---|
@@ -184,7 +189,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 
 | ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
 |---|---|---|---|---|---|---|
-| C01 | Docker 29.9.3 (containerd 2.4.2, runc 1.5.2, compose 5.7.0, buildx 0.38.2) via `xavier-dockerd` + **iptables (legacy xtables) backend** on `-xavier2-gpu` | WORKS | L4 | `docker_check.sh --expect-backend iptables` 10/10 PASS 2026-11-13 (hello-world, DNS, NAT egress, published port on 127.0.0.1 and LAN, build, compose, overlayfs, cgroup v2); functional DKR-01..08 PASS | Needs `net.ipv4.ip_forward=1` (set by the wrapper); daemon warns "Failed to delete conntrack state ... invalid argument" (harmless, cause not investigated) | [R30 §7][R30], [R27 §1, §5][R27] |
+| C01 | Docker 29.9.3 (containerd 2.4.2, runc 1.5.2, compose 5.7.0, buildx 0.38.2) via `xavier-dockerd` + **iptables (legacy xtables) backend** on `-xavier2-gpu` and `-xavier3-gpu` (the wrapper's nftables backend is kept only for kernels without `xt_MASQUERADE`, e.g. `-xavier1-gpu`) | WORKS | L4 | `docker_check.sh --expect-backend iptables` 10/10 PASS 2026-11-13 on xavier2 and again on xavier3 (hello-world, DNS, NAT egress, published port on 127.0.0.1 and LAN, build, compose, overlayfs, cgroup v2); functional DKR-01..08 PASS | Needs `net.ipv4.ip_forward=1` (set by the wrapper); daemon warns "Failed to delete conntrack state ... invalid argument" (harmless, cause not investigated) | [R30 §7, §10][R30], [R27 §1, §5][R27] |
 | C02 | Docker after a reboot (docker.socket activation, ip_forward, desktop/GPU unaffected) | WORKS | L4 | Functional tier (DKR-01..08) PASS on the first boot of `-xavier2-gpu` and again after the promotion; 3 unattended reboots followed by a clean tier 1 | No Docker check in `xavier_os/validate` tier 1 yet (V05) | [R30 §7, §9][R30] |
 | C03 | Sudoless docker (`docker` group) | NOT-TESTED | L4 | User decision pending: group is root-equivalent (`SEC-08` expects it absent) | - | [R27 §5][R27] |
 | C04 | GPU / CUDA in containers (nvidia-container-toolkit, `--runtime nvidia`, `--gpus`) | NOT-TESTED | L4 | Not installed, `daemon.json` untouched; path in [`cuda.md`](./cuda.md) | A package must merge the nvidia runtime entry into `/etc/docker/daemon.json`; mount `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/nvgpu/igpu0/*`, `/dev/dri/renderD128`, `/dev/host1x-fence` | [R27 §6][R27] |
@@ -229,7 +234,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | V03 | Per-boot guards (`check_l4_boot.sh`, `check_l4_autoload.sh` AL01-AL15) | WORKS | L4 | 22/22 guards read counter 3; autoload 13 PASS / 0 FAIL on every boot | - | [R26 §10.1][R26] |
 | V04 | Desktop sweep (`sweep_desktop.sh`) | WORKS-WITH-CAVEAT | L4 | 136 results: 115 PASS, 14 NA, 1 SKIP, 6 FAIL (classified: script bugs fixed except FM02) | `FM02` open; `OM02` `OM09` fixed, not rerun | [R25 §9.6][R25] |
 | V05 | Docker check in the validation suite | NOT-TESTED | L4 | Not implemented | Owner BaseValidation (R27 §6) | [R27 §6][R27] |
-| V06 | S5 24 h soak, S6 update drill, S7 security audit | NOT-TESTED | L4 | `soak.sh` written and live-tested for 10 min only (report 31 §5); the 12 h soak, 5 warm reboots and final validation were **not run** | Needed before calling the OS "stable" | [R31 §5-7][R31], [Charter][CHARTER] |
+| V06 | S5 soak, S6 update drill, S7 security audit | NOT-TESTED | L4 | `soak.sh` written and live-tested for 10 min only (report 31 §5). **The 12 h soak is IN PROGRESS** (started 2026-11-13T12:16Z, results in `/var/tmp/xavier-soak/` on the board); the result, the 5 warm reboots and the final validation are pending and not claimed | Needed before calling the OS "stable"; this row changes only after a cited soak summary | [R31 §5-7][R31], [Charter][CHARTER] |
 
 ## 15. Upgrades & maintenance
 
@@ -335,3 +340,4 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 [ADR11]: ../decisions/0011-retire-ubuntu-2004.md
 [ADR12]: ../decisions/0012-reproducible-os-pipeline.md
 [ADR13]: ../decisions/0013-default-boot-entry-policy.md
+[R28]: ../research/omarchy-port/28-display-max-spec.md

@@ -8,14 +8,14 @@
 
 ---
 
-## 0.0 CURRENT STATUS (2026-11-12) — Arch Linux ARM runs from the NVMe (Ubuntu 20.04 retired); JP5.1.7 / L4T R35.6.5 firmware (§0.0.1)
+## 0.0 CURRENT STATUS (2026-11-13) — Arch Linux ARM runs from the NVMe (Ubuntu 20.04 retired); DEFAULT boot `arch-mainline-L4` = `6.18.63-xavier3-gpu`; JP5.1.7 / L4T R35.6.5 firmware (§0.0.1)
 
 Board restored 2026-11-10. Reachable at **`192.0.2.11`** (DHCP, MAC
 `00:00:5e:00:53:01`; `192.0.2.10` is now an Epson printer), `ssh xavier`
 (Mac `~/.ssh/config` entry, passphrase-less `~/.ssh/<BOARD_KEY>`; the
 personal `id_ed25519` has a passphrase). Hostname `xavier-board`, user
 `user`/`user`, NOPASSWD sudo (`/etc/sudoers.d/90-user-nopasswd`), rootfs
-`/dev/nvme0n1p1` grown to 458 GB, **Arch Linux ARM since 2026-11-12 (Ubuntu retired, §0.0.1)**; extlinux DEFAULT is **`arch-mainline-L4`** since 2026-11-12 (ADR 0013: the Omarchy desktop on the mainline `6.18.63-xavier1-gpu` comes up on a plain power-on, no serial needed); `primary` (menu 0, stock kernel) and the `arch-usb` rescue label (1) remain as serial-menu entries (§0.0.1; UEFI reads it since 2026-11-11). **A hanging L4 hangs every boot: recovery = physical power cycle + build-host serial key `0` (ADR 0013 runbook); never warm-reset repeatedly (4 starts without a verify = lockout).**
+`/dev/nvme0n1p1` grown to 458 GB, **Arch Linux ARM since 2026-11-12 (Ubuntu retired, §0.0.1)**; extlinux DEFAULT is **`arch-mainline-L4`** since 2026-11-12 (ADR 0013: the Omarchy desktop comes up on a plain power-on, no serial needed); since 2026-11-13 the L4 label boots mainline **`6.18.63-xavier3-gpu`** (`arch-mainline-L4-prev` = xavier2, menu key 5; xavier1 is off the menu); `primary` (menu 0, stock kernel) and the `arch-usb` rescue label (1) remain as serial-menu entries (§0.0.1; UEFI reads it since 2026-11-11). **One-page dashboard: `docs/status/CURRENT.md`. The 12 h soak is in progress (since 2026-11-13T12:16Z; result pending, none claimed).** **A hanging L4 hangs every boot: recovery = physical power cycle + build-host serial key `0` (ADR 0013 runbook; after a soft-off press POWER); never warm-reset repeatedly (4 starts without a verify = lockout).**
 Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
 `XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
 `bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
@@ -80,7 +80,7 @@ attempts when debugging (reset-button/warm resets burn the retry budget).
 
 Plan and gates: `docs/research/omarchy-port/00-master-plan.md`; charter, milestones M0-M5 and the mainline ladder L1-L6: `docs/projects/omarchy-xavier.md`; ADRs 0005 (accepted), 0006 (Phase C, accepted), 0007 (ext4 feature, accepted), 0008 (mainline 6.18 LTS + out-of-tree nvgpu, accepted), 0009 (mainline boot ladder and method, accepted), 0010 (native open GPU stack, direction accepted).
 
-Feature matrix (single source of truth for what works / is broken / is untested) and CUDA status: `docs/status/FEATURES.md`, `docs/status/cuda.md`; replayable CUDA tests: `xavier_os/validate/cuda-extended/` (`README.md`); update the matrix in the same commit as any status change.
+Feature matrix (single source of truth for what works / is broken / is untested) and CUDA status: `docs/status/FEATURES.md` (2026-11-13 counts: 60 WORKS / 41 WORKS-WITH-CAVEAT / 6 BROKEN / 37 NOT-TESTED / 16 NOT-PLANNED = 160 rows, counted by grep), `docs/status/cuda.md`, dashboard `docs/status/CURRENT.md`; replayable CUDA tests: `xavier_os/validate/cuda-extended/` (`README.md`); update the matrix in the same commit as any status change.
 
 | Phase | Status | Evidence |
 |---|---|---|
@@ -153,7 +153,7 @@ the **NVMe SSD** with UEFI bootloader on eMMC.
 | Field | Value |
 |---|---|
 | OS | **Arch Linux ARM since 2026-11-12** (this table and §1-§9 below describe the Ubuntu 20.04.6 LTS that ran here until then; it was replaced on the NVMe, see §0.0.1; backup on build-host) |
-| Kernel | **5.10.216-tegra** aarch64 |
+| Kernel | **DEFAULT `6.18.63-xavier3-gpu`** (`arch-mainline-L4`, since 2026-11-13; ADR 0013); stock **5.10.216-tegra** aarch64 on `primary` (menu 0) |
 | L4T | **R35 (release), REVISION: 6.5** (`# R35 , REVISION: 6.5`) |
 | `/etc/nv_tegra_release` | `R35 (release), REVISION: 6.5, GCID: 46196569, BOARD: t186ref, EABI: aarch64, DATE: Wed Jul  1 09:42:50 UTC 2026` |
 | Boot chain | UEFI (eMMC bootloader) → kernel 5.10 from NVMe → rootfs on NVMe |
@@ -166,7 +166,7 @@ the **NVMe SSD** with UEFI bootloader on eMMC.
 | SSH | key auth (host's `~/.ssh/<SSH_KEY>.pub` installed) + password fallback |
 | Python | 3.8.10 (Ubuntu 20.04 default) |
 | e2fsprogs | system `1.45.5` (focal); `/usr/local/sbin/resize2fs.new` is `1.47.3` built from source on Jetson for resize past `FEATURE_C12`-class feature flags (see `scripts/post-install/grow_rootfs.sh`) |
-| nvcc | **12.2.140** installed at `/usr/local/cuda-12.2/` (compiles sm_72, runtime blocked) |
+| nvcc | **12.2.140** installed at `/usr/local/cuda-12.2/` (compiles sm_72; runs on L4 with driver 12060 and on `primary` via compat; status `docs/status/cuda.md`) |
 | LLM stack | llama.cpp installed at `/usr/local/bin/llama-{cli,bench,server}` (version 10285, commit `717dad5c8`). Gemma 4 12B QAT Q4_0 in HF cache. |
 
 **Mutations unblocked.** `ansible/playbooks/llm.yml` is safe to run.
