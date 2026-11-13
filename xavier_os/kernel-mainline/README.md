@@ -1,6 +1,8 @@
 # xavier_os/kernel-mainline — mainline arm64 kernel + out-of-tree GPU modules for Jetson AGX Xavier
 
-Off-board, reproducible build recipe (run on build-host, nothing is installed or booted by it). Background and decisions:
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
+Off-board, reproducible build recipe (run on the build host, nothing is installed or booted by it). Background and decisions:
 `docs/research/omarchy-port/09-mainline-track.md` (feasibility), `11-open-gpu-stack.md`, `12-security-posture.md`
 (hardening list). Results, hashes, timings, per-version blockers: [`MANIFEST.md`](MANIFEST.md). Patch inventory and licences:
 [`patches/oot/README.md`](patches/oot/README.md). The 5.10-tegra recipe it replaces for the new track lives in `../kernel/`.
@@ -17,7 +19,7 @@ Off-board, reproducible build recipe (run on build-host, nothing is installed or
 | profile `gpu` | **E3+ target (CUDA)**: in-tree `TEGRA_HOST1X`/`DRM_TEGRA` off, OOT-owned host1x/nvhost (nvgpu links against it), 256 MB CMA, devfreq governors built in, DT nodes for nvmap/NVRM; series `series.gpu`; plus the OOT module tarball |
 | out-of-tree | OE4T `nvidia-kernel-oot` R36.5 (`wip-r36.5-6.18`, rev in `versions.env`) + 15 T194-restoring patches (Cybrix/Armbian lineage) + jetson-nixos ownership patches + NVIDIA R36.5.2 security backports → `nvgpu.ko`, `nvmap.ko`, `host1x*.ko`, `nvidia.ko` (NVRM-only), … |
 
-## Quick start (on build-host, from this directory copied to `~/xavier-build/mainline/tool`)
+## Quick start (on the build host, from this directory copied to `~/xavier-build/mainline/tool`)
 
 ```bash
 cd ~/xavier-build/mainline/tool
@@ -67,10 +69,10 @@ VARIANT=e2 XAVIER_LOCALVERSION=-xavier2 KVER=6.18.63 PROFILE=boot ./build.sh all
 * **`/dev/mem`:** `DEVMEM=y`, `STRICT_DEVMEM=y`, `IO_STRICT_DEVMEM` unset. Reason: `nvbootctrl` (nvidia-l4t-tools) maps scratch registers via `/dev/mem`
   (research 03 §5, from `strings` and the stock 5.10 config; not traced) and `IO_STRICT_DEVMEM` also refuses ranges a mainline driver
   (tegra-pmc) has claimed. [INFERENCE: not verified on mainline; E1 must run `nvbootctrl verify`.]
-* **Module signing:** `MODULE_SIG=y SHA512`, key = persistent `keys/modsign/xavier-module-signing.pem` on build-host (public cert is
+* **Module signing:** `MODULE_SIG=y SHA512`, key = persistent `keys/modsign/xavier-module-signing.pem` on the build host (public cert is
   baked in; key never in git). `MODULE_SIG_FORCE=y` by default (all in-tree **and** OOT modules are signed by the same build; `modules_install`
   signs OOT modules via the kernel's `sign-file`). `MODULE_SIG_FORCE=0 ./build.sh ...` builds without force; at run time
-  `module.sig_enforce=1` is the equivalent. Modules built later (DKMS on the board) will NOT load under FORCE: rebuild on build-host.
+  `module.sig_enforce=1` is the equivalent. Modules built later (DKMS on the board) will NOT load under FORCE: rebuild on the build host.
 * **Hardening** (`40-hardening.config`, from report 12): init_on_alloc, stack zeroing, kfence, hardened usercopy/freelist/slab buckets, kmalloc partitioning, lockdown LSM
   (compiled in, mode none), `BPF_JIT_ALWAYS_ON`, `BPF_UNPRIV_DEFAULT_OFF`, `/proc/kcore` and kexec off; `CRYPTO_USER_API_{AEAD,SKCIPHER,HASH}=m`
   (iwd/cryptsetup autoload them; AEAD was `=y` in the 5.10 fragment) and `NF_TABLES_BRIDGE`/bridge nft expressions off (CVE refs in the fragment).
@@ -97,7 +99,7 @@ free capacity is rejected by the EFI stub (hence the padding). The NIC MAC is pa
 
 ## Reproducibility / pitfalls
 
-* **Build-time levers:** `TEGRA_ONLY=1` (default) switches off the other arm64 SoC platforms (~35% fewer objects); `TRIM_DGPU=1` (default for `gpu`) drops amdgpu/radeon/nouveau; `CONFIG_ONLY=1`, `./build.sh dtb|prepare` for fast checks. Expect 2-3 h per profile on build-host at 4 cpus.
+* **Build-time levers:** `TEGRA_ONLY=1` (default) switches off the other arm64 SoC platforms (~35% fewer objects); `TRIM_DGPU=1` (default for `gpu`) drops amdgpu/radeon/nouveau; `CONFIG_ONLY=1`, `./build.sh dtb|prepare` for fast checks. Expect 2-3 h per profile on the build host at 4 cpus.
 * **Run long builds from a frozen copy** (`cp -a tool tool-run`); never re-sync the tool dir while a chain runs. Run `fetch.sh` before the first build.
 * **The OOT step needs a finished kernel build** (`Module.symvers`): on a `modules_prepare`-only tree NVIDIA's conftest reports exported symbols as missing and nvdisplay fails on `del_timer_sync`/`hrtimer_init`/`sys_close` (false negatives).
 

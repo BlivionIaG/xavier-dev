@@ -1,5 +1,7 @@
 # Out-of-tree NVIDIA GPU patch sets (Track B, Xavier on mainline)
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Target tree: **OE4T `nvidia-kernel-oot` superproject** `3428d01926de97ca8b0f25fe6edd9c76e19472a1`
 (branch `wip-r36.5-6.18`; NVIDIA Jetson Linux **R36.5** OOT sources with community Linux 6.11..6.18 compatibility), *not* the
 R35.6.5 `public_sources.tbz2`. Reason: the R35 nvgpu/nvhost stack is 5.10-only (≈79k lines of nvhost); Track B ports the R36
@@ -173,7 +175,7 @@ node silently, and a hang in an engine's rate-table loop would block the boot wi
 
 The DRM syncpoint/fence ioctls that the R36.5.2 `libnvrm_host1x` DRM backend uses (`DRM_TEGRA_SYNCPOINT_{ALLOCATE,FREE,WAIT}`,
 `/dev/host1x-fence`) need no engine. The `xavier-gpu-load` loader of `scripts/usb/stage_mainline_e4.sh` loads `tegra-drm`, waits for
-`/dev/dri/renderD*`, and on timeout unloads and retries with `skip_engines=1`, then `2`. Verified (6.18.63-gpu, build-host): both patches apply with
+`/dev/dri/renderD*`, and on timeout unloads and retries with `skip_engines=1`, then `2`. Verified (6.18.63-gpu, the build host): both patches apply with
 zero fuzz on the pristine `3428d019` files (docker `patch -p1 -F0`); the full OOT build (96 modules) has 0 `error:` lines; the signed
 `tegra-drm.ko` carries `parm=skip_engines`; `depmod -e -E` of the display set against the kernel gives 0 messages (`../../MANIFEST.md` 5d).
 **Not run on hardware** (that is the E4 boot).

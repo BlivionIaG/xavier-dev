@@ -31,7 +31,8 @@ fi
 [ "${PATCHES:-series}" = none ] && SERIES= SERIES_EXTRA=
 mkdir -p "$OUT" /work/tree
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
-export KBUILD_BUILD_USER=xavier KBUILD_BUILD_HOST=build-host
+# Build identity embedded in the kernel banner (/proc/version): neutral by default; set KBUILD_BUILD_USER/KBUILD_BUILD_HOST (passed through by build.sh) for your own.
+export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-xavier} KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-xavier-build}
 export KBUILD_BUILD_TIMESTAMP=${KBUILD_BUILD_TIMESTAMP:-"$(date -u -d @"${SOURCE_DATE_EPOCH:-$(stat -c %Y /work/src/linux-$KVER.tar.xz)}")"}
 MK=(make -C "$S" O="$B" -j"$JOBS")
 

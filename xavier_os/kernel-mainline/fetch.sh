@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch + verify sources on the build host (build-host) into $WORK/src. Idempotent.
+# Fetch + verify sources on the build host into $WORK/src. Idempotent.
 #   KVER=7.3.4 ./fetch.sh            kernel tarball (PGP + sha256sums.asc verified) + OOT sources
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
