@@ -1,6 +1,6 @@
 # packages-base.lock - every package installed in the reference rootfs tarball, as `pacman -Q` + the sync-database entry it came from.
 #
-# Reference : build-host ~/xavier-build/rootfs/rootfs-xavier-board.tar.zst, sha256 64f23df5f68c2aa122b843c45d41957411d2ff6871853964a9bce2dc6706f85b
+# Reference : builder ~/xavier-build/rootfs/rootfs-<hostname>.tar.zst, sha256 64f23df5f68c2aa122b843c45d41957411d2ff6871853964a9bce2dc6706f85b
 #             (build_rootfs.sh 2026-11-11T14:29:13Z, stamp dae71a46e0b3..., ALARM tarball sha256 42a4eeaa038994ffd31fa173256ef2f0ef511358eeb41b9ea1f8626391b9b319).
 # Derived   : read-only from the tarball's ./var/lib/pacman/local (names, versions, reason) and ./var/lib/pacman/sync/{core,extra}.db and
 #             xavier-os.db (%FILENAME% and %SHA256SUM% of the exact package files). Regenerate with `make lock-packages ROOTFS=<tree>`
@@ -11,7 +11,7 @@
 #
 # Gaps (explicit, nothing is guessed):
 #  1. 20 xavier-os rows carry the hashes of the packages INSIDE the tarball (built 2026-11-11 before 15:03). cuda-nvcc-12-2 and cuda-runtime-12-2 were rebuilt
-#     at 15:38-15:39 with the SAME version 12.2.2-1 (pkgrel not bumped) and now have other hashes in build-host ~/xavier-build/rootfs/repo/SHA256SUMS. A rootfs
+#     at 15:38-15:39 with the SAME version 12.2.2-1 (pkgrel not bumped) and now have other hashes in builder ~/xavier-build/rootfs/repo/SHA256SUMS. A rootfs
 #     rebuilt from the current PKGBUILDs therefore differs from the tarball in those two packages by design; artifacts.lock records the current hashes.
 #  2. alarm.db / aur.db were present in the tarball's sync dir but no installed package comes from them (the ALARM kernel, u-boot and firmware packages were
 #     removed by build_rootfs.sh DROP_RE before this inventory).

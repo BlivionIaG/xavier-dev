@@ -78,7 +78,7 @@ rootfs)
     say "== run $run: build_rootfs.sh (snapshot pinned, epoch $SDE)"
     XB=$r OUT=$r/rootfs-tree ALARM_SNAPSHOT=$SNAP SOURCE_DATE_EPOCH=$SDE BUILDER=$BUILDER "$xo/scripts/build_rootfs.sh" --tar >"$r/build.log" 2>&1 || { say "rootfs build failed in run $run: tail of $r/build.log:"; tail -20 "$r/build.log" | tee -a "$rep"; exit 2; }
     "$here/rootfs-manifest.sh" "$r/rootfs-tree" > "$CHK/manifest-$run.tsv"
-    say "   run $run: tar sha256 $(cut -d' ' -f1 "$r/rootfs-xavier-board.tar.zst.sha256" 2>/dev/null || sha256sum "$r"/rootfs-*.tar.zst | cut -d' ' -f1)  entries $(wc -l <"$CHK/manifest-$run.tsv")"
+    say "   run $run: tar sha256 $(sha256sum "$r"/rootfs-*.tar.zst | cut -d' ' -f1)  entries $(wc -l <"$CHK/manifest-$run.tsv")"
   done
   ta=$(sha256sum "$CHK"/A/rootfs-*.tar.zst | cut -d' ' -f1); tb=$(sha256sum "$CHK"/B/rootfs-*.tar.zst | cut -d' ' -f1)
   say; say "tarball  A $ta"; say "tarball  B $tb"

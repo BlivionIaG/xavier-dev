@@ -188,7 +188,8 @@ out_has "BUILD_ROOT=$XOS_WORK" "build confines everything below XOS_WORK"
 out_has 'LIVE_UPGRADE=1.*build_packages.sh build omarchy-desktop' "omarchy-desktop is built separately against the live mirror"
 mk=$(grep -E 'make -C' <<<"$OUT" | grep -E 'PKGS=' | head -n1 || true)
 if [[ -n $mk ]]; then [[ $mk != *omarchy-desktop* ]]; assert "the main make call excludes omarchy-desktop from PKGS" $?; else skip "no make PKGS line in the build plan"; fi
-run --dry-run build --target kernel --kernel build; out_has 'XAVIER_LOCALVERSION=-xavier3' "kernel plan: the release string"; out_has 'OOT_DISPLAY=1' "kernel plan (gpu): display OOT set"
+run --dry-run build --target kernel --kernel build; out_has 'XAVIER_LOCALVERSION=-xavier1' "kernel plan: the release suffix (default)"; out_has 'OOT_DISPLAY=1' "kernel plan (gpu): display OOT set"
+XOS_LOCALVERSION=-mine run --dry-run build --target kernel --kernel build; out_has 'XAVIER_LOCALVERSION=-mine' "kernel plan: XOS_LOCALVERSION sets the release suffix"
 out_has "WORK=$XOS_WORK/mainline" "kernel plan: work area below XOS_WORK"; out_has 'build.sh keygen' "kernel plan: your own signing key is generated"
 out_has 'modsign' "kernel plan says where the key lives"
 run --dry-run build --target kernel --kernel build --profile boot; out_not 'OOT_DISPLAY' "boot profile has no display OOT set"
@@ -313,8 +314,7 @@ for s in scripts/flash/extract_bsp.sh scripts/flash/preflight_host.sh scripts/fl
   xavier_os/scripts/omarchy/install_omarchy_desktop.sh xavier_os/scripts/omarchy/enable_ufw.sh xavier_os/validate/run_on_board.sh; do
   cat >"$FT/$s" <<'EOS'
 #!/usr/bin/env bash
-peer=$(env | sed -n 's/^MI.*ABI_SSH=//p')
-printf 'LOGGER %s %s env: XAVIER_HOST=%s PEER=%s XV_SSH_OPTS=%s STATE=%s L4T_DIR=%s BOARD=%s\n' "$(basename "$0")" "$*" "${XAVIER_HOST:-}" "$peer" "${XV_SSH_OPTS:-}" "${STATE:-}" "${L4T_DIR:-}" "${BOARD:-}" >>"$STUB_LOG"
+printf 'LOGGER %s %s env: XAVIER_HOST=%s PEER=%s SERIAL=%s XV_SSH_OPTS=%s STATE=%s L4T_DIR=%s BOARD=%s\n' "$(basename "$0")" "$*" "${XAVIER_HOST:-}" "${XOS_PEER_SSH:-}" "${XOS_SERIAL_SSH:-}" "${XV_SSH_OPTS:-}" "${STATE:-}" "${L4T_DIR:-}" "${BOARD:-}" >>"$STUB_LOG"
 exit 0
 EOS
   chmod +x "$FT/$s"
@@ -371,7 +371,7 @@ rm -f "$XOS_WORK"/rootfs/repo/omarchy-*; : >"$STUB_LOG"; runt install-onboard --
 # validate
 : >"$STUB_LOG"
 runt validate; rc_is 0 "validate (tier 1)"; log_has 'LOGGER run_on_board.sh --host fake-board --profile auto --out '"$XOS_WORK/validation"' --user alice --tier 1' "tier 1 runs the runner for the configured board and user"
-log_has 'PEER=false' "the authors' serial-reader ssh default is disabled"
+log_has 'SERIAL=false' "the serial-reader ssh command is disabled (XOS_SERIAL_SSH=false)"
 : >"$STUB_LOG"; runt validate --tier functional; rc_is 0 "validate --tier functional prints the plan"; log_not 'LOGGER run_on_board.sh --host fake-board --profile auto --out [^ ]* --user alice --tier functional$' "functional tier needs --yes: the runner was only called with --dry-run"
 log_has 'run_on_board.sh .*--dry-run' "…in dry-run mode"
 : >"$STUB_LOG"; XOS_SSH_KEY=/k/id_test XOS_SSH_OPTS='-o Foo=bar' runt validate; log_has 'XV_SSH_OPTS=-i /k/id_test -o Foo=bar' "ssh key/options are passed to the runner"

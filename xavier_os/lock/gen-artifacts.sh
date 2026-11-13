@@ -4,7 +4,7 @@
 #         manual (their source of truth is kernel-mainline/MANIFEST.md and the recipes' out/ directories).
 # Usage : gen-artifacts.sh [--repo DIR] [--rootfs-tar FILE] [--class bit|content|pinned|reference] [--tar-class CLASS] [--write]
 #           --repo DIR         local repo with *.pkg.tar.zst          (default $XB/repo, XB=$HOME/xavier-build/rootfs)
-#           --rootfs-tar FILE  rootfs tarball                          (default $XB/rootfs-xavier-board.tar.zst; skipped when absent)
+#           --rootfs-tar FILE  rootfs tarball                          (default $XB/rootfs-${XOS_HOSTNAME:-xavier}.tar.zst; skipped when absent)
 #           --class C          determinism class for the package rows (default pinned: set bit only after `make repro-check WHAT=packages` says so)
 #           --tar-class C      class for the rootfs tarball           (default content)
 #           --write            merge the rows (by id) into the block between "# BEGIN generated:packages" and "# END generated:packages" in artifacts.lock; other rows stay (default: print)
@@ -15,7 +15,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 XB=${XB:-$HOME/xavier-build/rootfs}
-repo=$XB/repo tarf=$XB/rootfs-xavier-board.tar.zst class=pinned tclass=content write=0
+repo=$XB/repo tarf=$XB/rootfs-${XOS_HOSTNAME:-xavier}.tar.zst class=pinned tclass=content write=0
 while (($#)); do
   case $1 in
     --repo) repo=${2:?}; shift ;;
@@ -39,8 +39,9 @@ for f in $(cd "$repo" && ls -1 *.pkg.tar.zst 2>/dev/null | LC_ALL=C sort); do
     "$id" "$(sha "$repo/$f")" "$(size "$repo/$f")" "$f" "$class" "$(cat "$here/SOURCE_DATE_EPOCH")" >>"$rows"
 done
 if [[ -s $tarf ]]; then
-  printf 'rootfs-xavier-board\trootfs\t%s\t%s\t%s\t%s\tmake rootfs (build_rootfs.sh --tar, ALARM_SNAPSHOT, SOURCE_DATE_EPOCH)\treport 20 section 5\tsame package set and file content on every build; the tarball bytes differ through the random local pacman keyring (gap G5)\n' \
-    "$(sha "$tarf")" "$(size "$tarf")" "$(basename "$tarf")" "$tclass" >>"$rows"
+  # the row names the file generically: the tarball name carries the builder's hostname, which is not committed
+  printf 'rootfs-<hostname>\trootfs\t%s\t%s\trootfs-<hostname>.tar.zst\t%s\tmake rootfs (build_rootfs.sh --tar, ALARM_SNAPSHOT, SOURCE_DATE_EPOCH)\treport 20 section 5\tsame package set and file content on every build; the tarball bytes differ through the random local pacman keyring (gap G5)\n' \
+    "$(sha "$tarf")" "$(size "$tarf")" "$tclass" >>"$rows"
 fi
 if ((!write)); then cat "$rows"; exit 0; fi
 

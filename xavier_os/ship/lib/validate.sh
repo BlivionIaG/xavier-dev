@@ -9,6 +9,7 @@
 help_validate() {
   cat <<EOF
 Usage: $XOS_PROG validate [--tier 1|functional|cuda|all] [--profile auto|primary|mainline-l1..l4|rescue] [--only GROUP|ID] [--deep] [--out DIR] [--yes] [--dry-run]
+       $XOS_PROG validate --capture-baseline [--profile P|auto]
 
 Run xavier-validate on the board $XOS_BOARD_HOST (XOS_BOARD_HOST) through xavier_os/validate/run_on_board.sh. Results (JSON + text) go to --out
 (default \$XOS_WORK/validation).
@@ -20,15 +21,15 @@ Run xavier-validate on the board $XOS_BOARD_HOST (XOS_BOARD_HOST) through xavier
   --deep             also the opt-in tests (desktop lock/logout, 16 GiB CUDA stress); never implied
   Reboot replays (--with-reboots) are NOT exposed here: they need a serial reader and a human go (ADR 0013).
 
-KNOWN LIMITATION on a second board: the baselines in xavier_os/validate/baselines/*.json hold the authors' board identity (hostname, user, host key
-fingerprint, machine-id, NVMe/USB PARTUUIDs, filesystem UUID, MAC, IP). Checks that compare against them (e.g. BOOT-07/08/10/12, NET-03, IDENT-*) will FAIL on
-another board although nothing is wrong; run_on_board.sh has no per-board baseline override yet. Read results as 'which FAILs are identity-only'. [UNTESTED]
+Per-board baselines: the identity checks (hostname, host-key fingerprint, machine-id, disk and partition UUIDs, MAC, IP) compare against a baseline of YOUR board, which is
+not in the repository. After a first good boot run '$XOS_PROG validate --capture-baseline' (read-only ssh): it writes <profile>.env below \$XAVIER_BOARD_BASELINES
+(default: baselines/ next to the config file). Until it exists those identity checks report that no baseline was captured. [UNTESTED on a second board]
 Exit: the remote xavier-validate exit code (0 pass, 1 failures, 2 errors), 3 = ssh/copy problem.
 EOF
 }
 
 cmd_validate() {
-  local tier=1 profile=auto only='' deep=0 out=''
+  local tier=1 profile=auto only='' deep=0 out='' capture=0
   while (($#)); do
     case $1 in
       -h | --help) help_validate; return 0 ;;
@@ -37,6 +38,7 @@ cmd_validate() {
       --only) only=${2:?--only needs a value}; shift ;;
       --deep) deep=1 ;;
       --out) out=${2:?--out needs a directory}; shift ;;
+      --capture-baseline) capture=1 ;;
       --yes) YES=1 ;;
       *) xos_usage_err "validate: unknown argument $1" ;;
     esac
@@ -47,11 +49,23 @@ cmd_validate() {
   [[ -n $out ]] || out=$XOS_WORK/validation
   local runner=$XOS_DIR/validate/run_on_board.sh
   [[ -x $runner ]] || xos_die -c 3 "missing $runner"
-  # run_on_board.sh defaults a 'serial reader' ssh command to the AUTHORS' builder (a private address with their key): never on a stranger's LAN (see common.sh)
+  # run_on_board.sh reads the ssh command of a 'serial reader' machine from XOS_SERIAL_SSH: `false` here, so nothing is sent to a machine the user did not name for it (see common.sh)
   local xvopts=''
   [[ -z $XOS_SSH_KEY ]] || xvopts="-i $XOS_SSH_KEY"
   [[ -z $XOS_SSH_OPTS ]] || xvopts="$xvopts $XOS_SSH_OPTS"
-  local -a base=(env "$XOS_PEER_PROBE_ENV=false")
+  if ((capture)); then
+    # per-board baseline: read-only ssh round trip, written below XAVIER_BOARD_BASELINES (outside the repository)
+    local cap=$XOS_DIR/validate/capture_baseline.sh
+    [[ -x $cap ]] || xos_die -c 3 "missing $cap"
+    local -a ccmd=(env)
+    [[ -z $xvopts ]] || ccmd+=("XV_SSH_OPTS=${xvopts# }")
+    ccmd+=("$cap" --host "$XOS_BOARD_HOST" --profile "$profile" --out "$XAVIER_BOARD_BASELINES")
+    ((!DRY)) || ccmd+=(--dry-run)
+    { printf '+ '; printf '%q ' "${ccmd[@]}"; printf '\n'; } >&2
+    "${ccmd[@]}"
+    return $?
+  fi
+  local -a base=(env XOS_SERIAL_SSH=false)
   [[ -z $xvopts ]] || base+=("XV_SSH_OPTS=${xvopts# }")
   base+=("$runner" --host "$XOS_BOARD_HOST" --profile "$profile" --out "$out")
   [[ -z $XOS_USER ]] || base+=(--user "$XOS_USER")

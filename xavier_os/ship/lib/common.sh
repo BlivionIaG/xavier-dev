@@ -17,10 +17,9 @@ XOS_DIR=$(cd "$XOS_SHIP/.." && pwd)
 XOS_ROOT=$(cd "$XOS_DIR/.." && pwd)
 XOS_LOCK=$XOS_DIR/lock
 XOS_VERSION=$(tr -d '[:space:]' <"$XOS_SHIP/VERSION" 2>/dev/null || echo unknown)
-# Some pipeline scripts probe "a second machine" through an ssh command that defaults to the AUTHORS' build host (a private address and their key). They read it from an
-# environment variable named after that host; every call into such a script sets it to `false`, so nothing is ever sent to an address that is not yours (the script then
-# reports the probe as "not exercised"). The name is assembled here, once, so that no source file of this tool names the authors' host (scrub gate; DEVELOPER.md section 1).
-XOS_PEER_PROBE_ENV="MI""ABI_SSH"
+# Some pipeline scripts probe "a second machine" (XOS_PEER_SSH) or read the board's serial console through another machine (XOS_SERIAL_SSH) with an ssh command taken from
+# the user's config. Every call into such a script from this tool sets both to `false`, so nothing is ever sent to a machine the user did not name for that purpose (the
+# script then reports the probe as "not exercised").
 
 # ---- global state set by the dispatcher ---------------------------------------------------------------------------------------------------
 DRY=${DRY:-0}
@@ -101,7 +100,10 @@ xos_abspath() { # PATH -> absolute, lexically normalised (no symlink resolution;
 # ---- configuration -------------------------------------------------------------------------------------------------------------------------
 # Precedence: environment > config file > built-in default. The file is parsed, never sourced: only KEY=VALUE lines of known keys are read.
 XOS_KEYS=(XOS_WORK XOS_HOSTNAME XOS_USER XOS_SSH_PUBKEY XOS_BOARD_HOST XOS_SSH_KEY XOS_SSH_OPTS XOS_USB_DEVICE XOS_L4T_DIR XOS_KERNEL
-  XOS_PROFILE XOS_MIN_FREE_GB XOS_CPUS XOS_BOARD_CONF)
+  XOS_PROFILE XOS_MIN_FREE_GB XOS_CPUS XOS_BOARD_CONF
+  XOS_BOARD_IP XOS_BOARD_MAC XOS_BUILDER_HOST XOS_BUILDER_KEY XOS_BUILDER_DIR XOS_SERIAL_SSH XOS_SERIAL_DEVICE XOS_PEER_SSH XOS_LOCALVERSION
+  XOS_TARGET_PARTUUID XOS_KEY_PARTUUID XOS_STOCK_IMAGE_SHA XOS_STOCK_INITRD_SHA XOS_HOSTKEY_FP XOS_MIN_TARGET_GIB XOS_USB_BYID XOS_USB_MIN_GIB XOS_USB_MAX_GIB
+  XAVIER_VIDEO_ARGS XAVIER_BOARD_BASELINES)
 XOS_CONFIG_FILE=${XOS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/xavier-os/config}
 
 xos_config_load() {
@@ -145,6 +147,15 @@ xos_config_load() {
   : "${XOS_MIN_FREE_GB:=80}"
   : "${XOS_CPUS:=4}"
   : "${XOS_BOARD_CONF:=jetson-xavier}"
+  : "${XOS_BOARD_IP:=}"
+  : "${XOS_BUILDER_HOST:=}"
+  : "${XOS_BUILDER_KEY:=}"
+  : "${XOS_BUILDER_DIR:=xavier-build}"
+  : "${XOS_SERIAL_SSH:=}"
+  : "${XOS_SERIAL_DEVICE:=}"
+  : "${XOS_PEER_SSH:=}"
+  : "${XOS_LOCALVERSION:=-xavier1}"
+  : "${XAVIER_BOARD_BASELINES:=$(dirname "$XOS_CONFIG_FILE")/baselines}"
   # derived locations (same layout as the Makefile: BUILD_ROOT=$XOS_WORK, XB=$BUILD_ROOT/rootfs)
   XOS_XB=$XOS_WORK/rootfs
   XOS_CACHE=$XOS_XB/dl

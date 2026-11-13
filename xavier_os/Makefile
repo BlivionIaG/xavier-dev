@@ -1,6 +1,6 @@
 # xavier_os/Makefile - one entry point for the whole reproducible install pipeline (ADR 0012, REPRODUCE.md).
 #
-# Purpose : from a clean checkout on a Linux builder with docker (build-host: Fedora, x86_64 + qemu-user binfmt) to the artifacts that boot the
+# Purpose : from a clean checkout on a Linux builder with docker (x86_64 + qemu-user binfmt) to the artifacts that boot the
 #           Jetson AGX Xavier: fetch pinned inputs -> packages -> rootfs tarball -> kernels -> key/NVMe provisioning commands -> validation.
 # Why     : every input is pinned in lock/ (hash, version or commit); every target is idempotent (stamps / existing artifacts / the
 #           scripts' own stamps); the destructive steps (flash, USB key, NVMe migration) are NEVER run from here, only printed.
@@ -10,14 +10,16 @@
 #           make alarm-snapshot          exact ALARM package files of lock/packages-base.lock -> $(SNAP)
 #           make packages                all PKGBUILDs -> $(REPO)  (PKGS="l4t cuda/gcc12" for a subset; ~1.5 h under qemu for all)
 #           make rootfs                  rootfs tree + deterministic tarball -> $(ROOTFS_TAR)
-#           make kernel-stock | kernel-stage2 | kernel-mainline KVER=6.18.63 PROFILE=boot|gpu
+#           make kernel-stock | kernel-stage2 | kernel-mainline KVER=6.18.63 PROFILE=boot|gpu    (kernel-mainline: compute-only OOT set)
+#           make kernel-mainline-gpu     the gpu kernel of the running system: LOCALVERSION suffix, OOT display set (tegra-drm) + compute set, YOUR signing key (~70 min)
 #           make image-key | nvme | flash-plan     print the exact on-host/on-board commands (nothing is executed)
 #           make validate | validate-functional | validate-cuda | validate-all | validate-test   replay the board validation (validate/validate.mk, docs/status/REPLAY.md)
 #           make verify-lock [ROOTFS=tree]   lock files consistent with PKGBUILDs/recipes/caches/rootfs
 #           make repro-check WHAT=packages|rootfs [PKGS=...]   build twice, compare (see report 20)
-#           make remote TARGET=<target>  rsync this tree to the builder and run the target there (for the macOS editing host)
+#           make remote TARGET=<target>  rsync this tree to XOS_BUILDER_HOST and run the target there (for an editing host that is not the builder)
 #           make clean                   remove stamps, tarballs and the rootfs tree (keeps downloads, snapshot, packages)
-# Owner   : ReproPipeline.  Environment overrides: every `?=` variable below.
+# Owner   : ReproPipeline.  Environment overrides: every `?=` variable below. Values of YOURS (board login, builder login and key, hostname, user, work area, kernel
+#           suffix) come from the environment, then from ~/.config/xavier-os/config (the file `xavier-os init` writes), then from a neutral default; nothing here is anybody's identity.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
@@ -27,14 +29,20 @@ MAKEFLAGS += --no-builtin-rules --no-print-directory
 
 HERE := $(patsubst %/,%,$(abspath $(dir $(lastword $(MAKEFILE_LIST)))))
 
+# ---- the user's own values: environment > ~/.config/xavier-os/config (same file and keys as the xavier-os CLI, ship/lib/xos-env.sh) > neutral default ---------------
+XOS_ENV_SH := $(HERE)/ship/lib/xos-env.sh
+xos_cfg = $(shell bash -c '. "$(XOS_ENV_SH)"; xos_cfg $(1)' 2>/dev/null)
+
 # ---- locations (all below BUILD_ROOT on the builder; nothing outside it is written) -----------------------------------------------------
-BUILD_ROOT    ?= $(HOME)/xavier-build
+BUILD_ROOT    ?= $(or $(call xos_cfg,XOS_WORK),$(HOME)/xavier-build)
+BUILD_ROOT    := $(BUILD_ROOT)
 XB            ?= $(BUILD_ROOT)/rootfs
 DL            ?= $(XB)/dl
 REPO          ?= $(XB)/repo
 SNAP          ?= $(XB)/alarm-snapshot
 ROOTFS_OUT    ?= $(XB)/rootfs-tree
-HOSTNAME_     ?= xavier-board
+HOSTNAME_     ?= $(or $(call xos_cfg,XOS_HOSTNAME),xavier)
+HOSTNAME_     := $(HOSTNAME_)
 ROOTFS_TAR    ?= $(XB)/rootfs-$(HOSTNAME_).tar.zst
 STAMPS        ?= $(XB)/.stamps
 KERNEL_WORK   ?= $(BUILD_ROOT)/kernel
@@ -42,10 +50,16 @@ MAINLINE_WORK ?= $(BUILD_ROOT)/mainline
 USB_STATE     ?= $(BUILD_ROOT)/usb
 L4T_DIR       ?= $(HOME)/l4t
 BUILDER       ?= xavier-alarm-builder
-BOARD         ?= xavier
-BUILD-HOST         ?= builder@192.0.2.50
-BUILD-HOST_KEY     ?= $(HOME)/.ssh/<ANSIBLE_KEY>
-REMOTE_DIR    ?= xavier-build/xavier-os-checkout
+# the board (ssh alias or user@host) and, only for `make remote`, a second machine that builds: no default, see the targets that need them
+BOARD         ?= $(call xos_cfg,XOS_BOARD_HOST)
+BOARD         := $(BOARD)
+BUILDER_HOST  ?= $(call xos_cfg,XOS_BUILDER_HOST)
+BUILDER_HOST  := $(BUILDER_HOST)
+BUILDER_KEY   ?= $(call xos_cfg,XOS_BUILDER_KEY)
+BUILDER_KEY   := $(BUILDER_KEY)
+BUILDER_DIR   ?= $(or $(call xos_cfg,XOS_BUILDER_DIR),xavier-build)
+BUILDER_DIR   := $(BUILDER_DIR)
+REMOTE_DIR    ?= $(BUILDER_DIR)/xavier-os-checkout
 
 # ---- pinned inputs of the build itself ---------------------------------------------------------------------------------------------------
 # the epoch every timestamp derives from (packages: makepkg; rootfs: provenance, pacman INSTALLDATE, tar mtimes). Bump it with the versions.
@@ -54,7 +68,10 @@ export SOURCE_DATE_EPOCH
 KVER    ?= 6.18.63
 PROFILE ?= boot
 $(if $(filter-out boot gpu,$(PROFILE)),$(error PROFILE must be boot or gpu, got $(PROFILE)))
-KREL    := $(KVER)-xavier1$(if $(filter gpu,$(PROFILE)),-gpu)
+# release suffix of the kernel you build (6.18.63<LOCALVERSION>[-gpu]); modules are per release string. Default -xavier1; the authors' running kernel is -xavier3.
+LOCALVERSION ?= $(or $(call xos_cfg,XOS_LOCALVERSION),-xavier1)
+LOCALVERSION := $(LOCALVERSION)
+KREL    := $(KVER)$(LOCALVERSION)$(if $(filter gpu,$(PROFILE)),-gpu)
 # PKGBUILD directories below packages/, in build order (l4t first: later ones may pacman -S earlier results as makedepends)
 PKGS    ?= l4t cuda/cuda-compat-12-2 cuda/cuda-toolkit-12-2 cuda/gcc12 omarchy/mise-bin omarchy/omarchy-jetson-platform omarchy/omarchy-lite omarchy-desktop \
            l4t-r36/l4t-r36 l4t-r36/xavier-userland-select l4t-r36/cuda-compat-12-6 l4t-r36/cuda-compat-12-9
@@ -71,9 +88,11 @@ dry_flag := $(if $(filter 1 yes true,$(DRY_RUN)),--dry-run)
 STOCK_ART  := $(KERNEL_WORK)/out/boot-5.10.216-tegra-stockrebuild.tar
 STAGE2_ART := $(KERNEL_WORK)/out/boot-5.10.216-tegra-arch1.tar
 MAINLINE_ART := $(MAINLINE_WORK)/out/$(KVER)-$(PROFILE)/xavier-mainline-$(PROFILE)-boot-$(KREL).tar.zst
+# the last artifact of the gpu recipe (ootpackage with OOT_DISPLAY=1): the display + compute OOT module set of the release $(KVER)$(LOCALVERSION)-gpu
+MAINLINE_GPU_ART := $(MAINLINE_WORK)/out/$(KVER)-gpu/xavier-mainline-gpu-oot-modules-display-$(KVER)$(LOCALVERSION)-gpu.tar.zst
 
 .PHONY: help check-host fetch fetch-kernel fetch-bsp alarm-snapshot builder-image packages rootfs rootfs-tar \
-        kernel-stock kernel-stage2 kernel-mainline stock-modules image-key nvme flash-plan validate verify-lock \
+        kernel-stock kernel-stage2 kernel-mainline kernel-mainline-gpu stock-modules image-key nvme flash-plan validate verify-lock \
         lock-inputs lock-packages lock-artifacts repro-check ansible-check ansible-test ship-test remote clean all
 
 help: ## list the targets
@@ -140,23 +159,37 @@ kernel-stage2: $(STAGE2_ART) ## 5.10.216 stage-2 (tegra_defconfig + arch.config)
 $(STAGE2_ART):
 	cd $(HERE)/kernel && export WORK=$(KERNEL_WORK) SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) && ./fetch.sh && ./build.sh image && ./build.sh arch && ./build.sh package arch
 
-# profile gpu = in-tree host1x/tegra-drm off + OOT compute modules (nvgpu...): kernel, then oot, then ootpackage
-kernel-mainline: $(MAINLINE_ART) ## mainline KVER (PROFILE=boot|gpu): kernel+modules (+OOT for gpu), persistent module-signing key (~1 h)
+# NOTE: no module-signing key = a NEW one is generated: the key is YOURS (one per user, in $(MAINLINE_WORK)/keys/modsign, mode 0600, never committed, never shared);
+# every artifact hash then differs from kernel-mainline/MANIFEST.md, and a kernel and its modules must be staged together (REPRODUCE.md, "New keys").
+define MODSIGN_KEY_STEP
+{ [[ -e $(MAINLINE_WORK)/keys/modsign/xavier-module-signing.pem ]] || { echo "NOTE: no module-signing key: generating YOUR OWN new one (REPRODUCE.md, New keys)"; ./build.sh keygen; }; }
+endef
+
+# profile gpu = in-tree host1x/tegra-drm off + OOT compute modules (nvgpu...): kernel, then oot, then ootpackage (compute set only; see kernel-mainline-gpu for the display set)
+kernel-mainline: $(MAINLINE_ART) ## mainline KVER (PROFILE=boot|gpu): kernel+modules (+OOT compute set for gpu), YOUR module-signing key (~1 h)
 $(MAINLINE_ART):
-	cd $(HERE)/kernel-mainline && export WORK=$(MAINLINE_WORK) KVER=$(KVER) PROFILE=$(PROFILE) && ./build.sh image && ./fetch.sh \
-	  && { [[ -e $(MAINLINE_WORK)/keys/modsign/xavier-module-signing.pem ]] || { echo "NOTE: no module-signing key: generating a NEW one; every artifact then differs from MANIFEST.md (REPRODUCE.md, New keys)"; ./build.sh keygen; }; } \
+	cd $(HERE)/kernel-mainline && export WORK=$(MAINLINE_WORK) KVER=$(KVER) PROFILE=$(PROFILE) XAVIER_LOCALVERSION=$(LOCALVERSION) && ./build.sh image && ./fetch.sh \
+	  && $(MODSIGN_KEY_STEP) \
 	  && ./build.sh all $(if $(filter gpu,$(PROFILE)),&& ./build.sh oot && ./build.sh ootpackage)
+
+# the recipe of the running gpu kernel (kernel-mainline/MANIFEST.md 5e/5f, ADR 0017 D2): PROFILE=gpu, XAVIER_LOCALVERSION, the patch series of series.gpu (xavier-0002 DESTROY_DUMB
+# included), then the OOT build with OOT_DISPLAY=1 (tegra-drm + tegra_wmark with patches 0401-0406) and its display package. LOCALVERSION default -xavier1; the authors boot -xavier3.
+kernel-mainline-gpu: $(MAINLINE_GPU_ART) ## gpu kernel of the running system: display+compute OOT set (OOT_DISPLAY=1), LOCALVERSION=, YOUR signing key (~70 min, 40 GB)
+$(MAINLINE_GPU_ART):
+	cd $(HERE)/kernel-mainline && export WORK=$(MAINLINE_WORK) KVER=$(KVER) PROFILE=gpu XAVIER_LOCALVERSION=$(LOCALVERSION) OOT_DISPLAY=1 && ./build.sh image && ./fetch.sh \
+	  && $(MODSIGN_KEY_STEP) \
+	  && ./build.sh all && ./build.sh oot && ./build.sh ootpackage
 
 stock-modules: ## stock 5.10.216 module tree tar from the BSP (replaces scripts/usb/pull_board_inputs.sh on a bare board)
 	@XB=$(XB) L4T_DIR=$(L4T_DIR) $(LOCK)/stock-modules.sh --out $(USB_STATE)/modules-5.10.216-tegra.tar
 
 # ---- on-board / on-key steps: PRINTED, never run ----------------------------------------------------------------------------------------
 define FLASH_PLAN
-== Flash a BARE board (host: build-host or any x86_64 Linux with USB passthrough; PHYSICAL: NVMe installed, recovery mode, USB-C) ==
+== Flash a BARE board (host: any x86_64 Linux with USB passthrough; PHYSICAL: NVMe installed, recovery mode, USB-C) ==
   make fetch-bsp                              # BSP + sample rootfs into $(DL), sha256 as in lock/inputs.lock
   L4T_DIR=$(L4T_DIR) scripts/flash/get_bsp.sh && scripts/flash/extract_bsp.sh && scripts/flash/patch_bsp_openssh10.sh
   scripts/flash/preflight_host.sh --strict    # qemu, bzip2, 30 GB, mke2fs features (ADR 0007: no metadata_csum_seed)
-  # PHYSICAL: hold RECOVERY, press RESET, release; `lsusb | grep 0955:7019` must show the APX device
+  # PHYSICAL: power off, hold RECOVERY, press and release POWER, release RECOVERY; `lsusb | grep 0955:7019` must show the APX device
   scripts/flash/flash_xavier.sh --nvme --showlogs     # NVMe: NO --external-only (BootOrderNvme.dtbo must reach UEFI); 20-60 min
   scripts/flash/verify_post_flash.sh          # and on the board: dumpe2fs -h /dev/nvme0n1p1 | grep -i features: no metadata_csum_seed (ADR 0007)
   # only if the board shows the logo and never boots: reset RootfsStatusSlotA, docs/setup/flash-playbook.md 6c (ADR 0003)
@@ -167,24 +200,24 @@ flash-plan: ## print the bare-board flash steps (physical presence: recovery mod
 	@printf '%s\n' "$$FLASH_PLAN"
 
 define IMAGE_KEY
-== Arch USB key (host: build-host; the key is a Kingston DataTraveler 55-60 GiB, prepare_usb.sh refuses any other disk) ==
+== Arch USB key (host: your Linux builder; prepare_usb.sh writes ONE whole USB disk that you name, guarded by XOS_USB_BYID / XOS_USB_MIN_GIB / XOS_USB_MAX_GIB) ==
   make packages rootfs stock-modules          # rootfs tree $(ROOTFS_OUT), tarball $(ROOTFS_TAR), module tar $(USB_STATE)/modules-5.10.216-tegra.tar (prepare_usb.sh default)
   # no running board needed: stock-modules (from the BSP) replaces scripts/usb/pull_board_inputs.sh, the only step that read the board
-  mkdir -p $(USB_STATE) && cp <your ssh-ed25519 public key> $(USB_STATE)/id_board_key.pub
-  xavier_os/scripts/usb/prepare_usb.sh --device /dev/sdX --rootfs $(ROOTFS_OUT)          # prints the plan only (modules tar and pubkey default to $(USB_STATE))
-  xavier_os/scripts/usb/prepare_usb.sh --device /dev/sdX --rootfs $(ROOTFS_OUT) --yes    # DESTRUCTIVE: writes the key
+  mkdir -p $(USB_STATE) && cp <your ssh-ed25519 public key file> $(USB_STATE)/login-key.pub
+  xavier_os/scripts/usb/prepare_usb.sh --device /dev/sdX --rootfs $(ROOTFS_OUT) --pubkey $(USB_STATE)/login-key.pub   # prints the plan only (the modules tar defaults to $(USB_STATE))
+  xavier_os/scripts/usb/prepare_usb.sh --device /dev/sdX --rootfs $(ROOTFS_OUT) --pubkey $(USB_STATE)/login-key.pub --yes    # DESTRUCTIVE: writes the key
   xavier_os/scripts/usb/prepare_usb.sh --device /dev/sdX --verify-only
   # ON THE BOARD (Ubuntu/stock still DEFAULT), key plugged in, as root (ansible role xavier_boot does the label/overlay part declaratively):
   xavier_os/scripts/usb/apply_extlinux_label.sh add --partuuid <key PARTUUID printed by prepare_usb.sh>
   xavier_os/scripts/usb/stage_mainline_e1.sh stage && xavier_os/scripts/usb/stage_mainline_e1.sh config
-  # PHYSICAL: serial capture (build-host ~/xavier-build/e1_serial.sh), COLD power-cycle, digit 1 within 3 s at the extlinux menu -> the key boots
+  # PHYSICAL: serial capture on your own serial reader (scripts/usb/e1_serial.sh; XOS_SERIAL_SSH, XOS_SERIAL_DEVICE), COLD power-cycle, digit 1 within 3 s at the extlinux menu -> the key boots
 endef
 export IMAGE_KEY
-image-key: ## print the commands that build the Arch bootstrap/rescue USB key (build-host; DESTRUCTIVE to the key)
+image-key: ## print the commands that build the Arch bootstrap/rescue USB key (DESTRUCTIVE to the key)
 	@printf '%s\n' "$$IMAGE_KEY"
 
 define NVME_PLAN
-== NVMe: replace Ubuntu by the Arch rootfs, filesystem kept (ADR 0011, docs/research/omarchy-port/17-ubuntu-exit-runbook.md) ==
+== NVMe: replace Ubuntu by the Arch rootfs, filesystem kept (ADR 0011; the maintainers' runbook is not part of an export) ==
   # ON THE BOARD, booted from the key (label arch-usb), as root, ssh agent forwarded to the backup host:
   bash xavier_os/scripts/migrate/backup_ubuntu_rootfs.sh backup           # verified backup first: the next step REFUSES without its record
   bash xavier_os/scripts/migrate/migrate_nvme_to_arch.sh plan; bash xavier_os/scripts/migrate/migrate_nvme_to_arch.sh preflight
@@ -232,10 +265,11 @@ ship-test: ## offline self-test of the xavier-os CLI (ship/): stubs for ssh/curl
 	@bash $(HERE)/ship/tests/run_tests.sh
 
 # ---- convenience ---------------------------------------------------------------------------------------------------------------------------
-remote: ## rsync this tree to the builder (BUILD-HOST) and run TARGET there: make remote TARGET=packages
+remote: ## rsync this tree to the builder (XOS_BUILDER_HOST) and run TARGET there: make remote TARGET=packages
 	@[[ -n "$(TARGET)" ]] || { echo "usage: make remote TARGET=<target> [VAR=...]" >&2; exit 2; }
-	rsync -a --delete -e "ssh -i $(BUILD-HOST_KEY)" --exclude results --exclude gpu-open $(HERE)/ $(BUILD-HOST):$(REMOTE_DIR)/xavier_os/
-	ssh -i $(BUILD-HOST_KEY) $(BUILD-HOST) 'make -C $(REMOTE_DIR)/xavier_os $(TARGET) KVER=$(KVER) PROFILE=$(PROFILE) DRY_RUN=$(DRY_RUN)'
+	@[[ -n "$(BUILDER_HOST)" ]] || { echo "remote: no builder machine: set XOS_BUILDER_HOST (ssh login of your build machine) in ~/.config/xavier-os/config or pass BUILDER_HOST=user@host" >&2; exit 2; }
+	rsync -a --delete -e "ssh $(if $(BUILDER_KEY),-i $(BUILDER_KEY))" --exclude results --exclude gpu-open $(HERE)/ $(BUILDER_HOST):$(REMOTE_DIR)/xavier_os/
+	ssh $(if $(BUILDER_KEY),-i $(BUILDER_KEY)) $(BUILDER_HOST) '$(foreach v,XOS_USER XOS_HOSTNAME,$(if $(call xos_cfg,$(v)),$(v)=$(call xos_cfg,$(v))))  make -C $(REMOTE_DIR)/xavier_os $(TARGET) BUILD_ROOT=$$HOME/$(BUILDER_DIR) HOSTNAME_=$(HOSTNAME_) LOCALVERSION=$(LOCALVERSION) KVER=$(KVER) PROFILE=$(PROFILE) DRY_RUN=$(DRY_RUN)'
 
 all: fetch alarm-snapshot packages rootfs verify-lock ## everything except kernels and the on-board steps
 

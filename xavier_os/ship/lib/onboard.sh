@@ -98,11 +98,11 @@ onb_firewall() {
     xos_warn "$script not found in this tree: the firewall step is skipped"
     return 0
   fi
-  # enable_ufw.sh defaults its 'second machine' reachability probe to the AUTHORS' builder (an ssh to a private address with their key): never on a stranger's LAN.
-  # Setting that variable (name: $XOS_PEER_PROBE_ENV, see common.sh) to `false` makes the probe fail at once, which the script reports as 'not exercised'.
+  # enable_ufw.sh has an optional 'second machine' reachability probe, an ssh command the user may configure (XOS_PEER_SSH). `false` makes it fail at once, which the script
+  # reports as 'not exercised': nothing is contacted that the user did not name for this step.
   xos_note "the optional second-machine reachability check of enable_ufw.sh is disabled here (reported as 'not exercised'); verify TCP/22 from another machine yourself after the apply"
-  xos_run env XAVIER_HOST="$XOS_BOARD_HOST" "$XOS_PEER_PROBE_ENV=false" bash "$script" plan
-  xos_run env XAVIER_HOST="$XOS_BOARD_HOST" "$XOS_PEER_PROBE_ENV=false" bash "$script" apply
+  xos_run env XAVIER_HOST="$XOS_BOARD_HOST" XOS_PEER_SSH=false bash "$script" plan
+  xos_run env XAVIER_HOST="$XOS_BOARD_HOST" XOS_PEER_SSH=false bash "$script" apply
 }
 
 onb_gpu() {

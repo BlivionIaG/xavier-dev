@@ -32,10 +32,10 @@ EOF
 
 fetch_kinds() { # GROUP -> regex over inputs.lock kinds (same sets as lock/fetch.sh)
   case $1 in
-    build) echo '^(deb-nvidia|deb-ubuntu|tarball-.*|file|alarm-tarball)$' ;;
+    build) echo '^(deb-nvidia|deb-ubuntu|tarball-.*|file|alarm-tarball|alarm-package)$' ;;
     kernel) echo '^(kernel-src|toolchain|firmware)$' ;;
     bsp) echo '^bsp$' ;;
-    all) echo '^(deb-nvidia|deb-ubuntu|tarball-.*|file|alarm-tarball|kernel-src|toolchain|firmware|bsp)$' ;;
+    all) echo '^(deb-nvidia|deb-ubuntu|tarball-.*|file|alarm-tarball|alarm-package|kernel-src|toolchain|firmware|bsp)$' ;;
     *) return 1 ;;
   esac
 }

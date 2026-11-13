@@ -50,13 +50,13 @@ if [[ -s $IN ]]; then
       if ($4 !~ /^(sha256:[0-9a-f]{64}|git:[0-9a-f]{40}|docker:sha256:[0-9a-f]{64}|fingerprint:[0-9A-F]{64})$/) print "line " NR ": bad hash " $4
       if ($10 !~ /^(hashed|rev|observed|rolling)$/) print "line " NR ": bad pin " $10
       if ($8 !~ /^(yes|no)$/) print "line " NR ": bad redistributable " $8
-      if ($11 !~ /^(fetch|fetch-nvidia|git|build-host|docker|build-host-private|repo)$/) print "line " NR ": bad where " $11
+      if ($11 !~ /^(fetch|fetch-nvidia|git|builder|docker|builder-private|repo)$/) print "line " NR ": bad where " $11
     }' "$IN")
   [[ -z $bad ]] && pass "inputs.lock: every row has 12 columns and valid hash/pin/redistributable/where" || { fail "inputs.lock structure:"; echo "$bad" | sed 's/^/        /'; }
   dup=$(awk -F'\t' '!/^#/ && $1!="id" && NF>0 {print $1}' "$IN" | sort | uniq -d)
   [[ -z $dup ]] && pass "inputs.lock: ids are unique" || fail "inputs.lock: duplicate ids: $dup"
-  nv=$(awk -F'\t' '!/^#/ && $1!="id" && NF>0 && $8=="no" && $11!~/^(fetch-nvidia|build-host-private|docker)$/ {print $1}' "$IN")
-  [[ -z $nv ]] && pass "inputs.lock: every non-redistributable input is fetched from NVIDIA's CDN, kept on build-host or a local image (no blob lives in git)" || fail "non-redistributable rows with an unexpected 'where': $nv"
+  nv=$(awk -F'\t' '!/^#/ && $1!="id" && NF>0 && $8=="no" && $11!~/^(fetch-nvidia|builder-private|docker)$/ {print $1}' "$IN")
+  [[ -z $nv ]] && pass "inputs.lock: every non-redistributable input is fetched from NVIDIA's CDN, kept on builder or a local image (no blob lives in git)" || fail "non-redistributable rows with an unexpected 'where': $nv"
   n=$(awk -F'\t' '!/^#/ && $1!="id" && NF>0' "$IN" | wc -l | tr -d ' ')
   info "inputs.lock: $n rows; pin classes: $(awk -F'\t' '!/^#/ && $1!="id" && NF>0 {c[$10]++} END{for(k in c) printf "%s=%d ", k, c[k]}' "$IN")"
 fi

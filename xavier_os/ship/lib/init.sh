@@ -38,6 +38,37 @@ init_template() {
 #XOS_L4T_DIR=\$HOME/.local/share/xavier-os/l4t
 #XOS_BOARD_CONF=jetson-xavier
 
+# The board's IPv4 address (firewall and reachability checks; the ansible inventory). Optional elsewhere.
+#XOS_BOARD_IP=
+# Optional second machine on your LAN that builds or reads the board's serial console (the maintainers' workflow; you do not need it):
+# ssh login (user@host), private key, directory below its home, and the ssh command prefixes of the serial reader and of a reachability peer.
+#XOS_BUILDER_HOST=
+#XOS_BUILDER_KEY=
+#XOS_BUILDER_DIR=xavier-build
+#XOS_SERIAL_SSH=
+#XOS_SERIAL_DEVICE=
+#XOS_PEER_SSH=
+
+# Kernel LOCALVERSION suffix of the kernel you build (the release becomes 6.18.63<suffix>-gpu).
+#XOS_LOCALVERSION=-xavier1
+# Per-board validation baselines written by 'xavier-os validate --capture-baseline' (default: baselines/ next to this file).
+#XAVIER_BOARD_BASELINES=
+
+# On-board / migration guard values of YOUR board (scripts/migrate, scripts/usb refuse any other disk). Normally written for you by the baseline capture; read from the
+# board, they are safety guards, not secrets: partition UUIDs of the NVMe root and of the rescue key, sha256 of the stock kernel image and initrd, the ssh host-key
+# fingerprint, the MAC, a by-id glob for the USB stick, size windows in GiB, extra kernel video= arguments.
+#XOS_BOARD_MAC=
+#XOS_TARGET_PARTUUID=
+#XOS_KEY_PARTUUID=
+#XOS_STOCK_IMAGE_SHA=
+#XOS_STOCK_INITRD_SHA=
+#XOS_HOSTKEY_FP=
+#XOS_MIN_TARGET_GIB=64
+#XOS_USB_BYID=
+#XOS_USB_MIN_GIB=14
+#XOS_USB_MAX_GIB=2048
+#XAVIER_VIDEO_ARGS=
+
 # The USB stick for the Arch bootstrap key (image): a WHOLE disk such as /dev/sdb. Its contents are destroyed. Leave empty until you are sure.
 #XOS_USB_DEVICE=
 

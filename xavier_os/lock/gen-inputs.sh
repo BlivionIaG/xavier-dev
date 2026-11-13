@@ -50,7 +50,7 @@ emit() ( # $1 = package dir under packages/
     size=-
     [[ -n $cache && -f $cache/$dest ]] && size=$(wc -c <"$cache/$dest" | tr -d ' ')
     note="PKGBUILD $1"
-    [[ $kind = tarball-github-archive ]] && note="$note; GitHub generates this archive on the fly: its sha256 is not a guaranteed-stable contract (cached copy on build-host is the fallback)"
+    [[ $kind = tarball-github-archive ]] && note="$note; GitHub generates this archive on the fly: its sha256 is not a guaranteed-stable contract (cached copy on builder is the fallback)"
     printf '%s\t%s\t%s\tsha256:%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$dest" "$kind" "${pkgver}" "$sha" "$size" "$url" "$dest" "$red" "$lic" hashed "$where" "$note"
   done
 )

@@ -43,7 +43,7 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -
 in_group() { # kind
   case $group:$1 in
     all:*) return 0 ;;
-    build:deb-nvidia|build:deb-ubuntu|build:tarball-*|build:file|build:alarm-tarball) return 0 ;;
+    build:deb-nvidia|build:deb-ubuntu|build:tarball-*|build:file|build:alarm-tarball|build:alarm-package) return 0 ;;
     kernel:kernel-src|kernel:toolchain|kernel:firmware) return 0 ;;
     bsp:bsp) return 0 ;;
   esac

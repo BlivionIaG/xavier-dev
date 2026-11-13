@@ -14,7 +14,7 @@ Flash a BARE Jetson AGX Xavier (no L4T R35.6.5 yet, or a board you want to start
 Prints the plan with your values and runs nothing. With --yes the host-side steps run in order (stopping at the first failure):
     fetch the BSP (--accept-nvidia-eula is NOT implied: the licence prompt applies), extract it + create user '$XOS_USER' (scripts/flash/extract_bsp.sh),
     preflight (scripts/flash/preflight_host.sh --strict), flash (scripts/flash/flash_xavier.sh --nvme).
-The board must already be in USB recovery mode (hold RECOVERY, press and release RESET, release RECOVERY; 'lsusb' shows 0955:7019). The user password for the
+The board must already be in USB recovery mode (power off, hold RECOVERY, press and release POWER, release RECOVERY; 'lsusb' shows 0955:7019). The user password for the
 sample rootfs is read from the environment (DEFAULT_PASSWORD), never from the config file and never printed.
 
   --emmc     flash rootfs + bootloader to the eMMC instead of the NVMe (fallback; the rest of the project assumes the NVMe)
@@ -82,7 +82,7 @@ $(for c in "${link_cmds[@]}"; do printf '     %s\n' "$c"; done)
   3. L4T_DIR=$l4t DEFAULT_USER=$XOS_USER DEFAULT_PASSWORD=<yours, from the environment> $XOS_ROOT/scripts/flash/extract_bsp.sh
                                                       # apply_binaries (qemu), creates '$XOS_USER', sets APP to 64 GiB; the ext4 setting that keeps UEFI reading extlinux is done at flash time
   4. $XOS_ROOT/scripts/flash/preflight_host.sh --strict
-  5. PHYSICAL: hold RECOVERY, press+release RESET, release RECOVERY; check: lsusb | grep 0955:7019
+  5. PHYSICAL: power off, hold RECOVERY, press+release POWER, release RECOVERY; check: lsusb | grep 0955:7019
   6. L4T_DIR=$l4t BOARD=$XOS_BOARD_CONF $XOS_ROOT/scripts/flash/flash_xavier.sh --$target --dry-run    # shows the l4t_initrd_flash.sh line (and patches the BSP for OpenSSH >= 10)
   7. L4T_DIR=$l4t BOARD=$XOS_BOARD_CONF $XOS_ROOT/scripts/flash/flash_xavier.sh --$target             # 20-60 min. $( [[ $target == nvme ]] && echo 'NVMe: NO --external-only, so BootOrderNvme.dtbo reaches UEFI; MKE2FS_CONFIG without metadata_csum_seed is set by the script')
   8. After the board reboots (Ubuntu 20.04 sample rootfs): $XOS_PROG doctor --scope board    # needs XOS_BOARD_HOST; ssh-copy-id your key first

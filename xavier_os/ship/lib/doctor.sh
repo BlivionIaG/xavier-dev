@@ -115,7 +115,7 @@ doctor_flash() { # strict (1 = explicit --scope flash: unmet = FAIL; 0 = part of
   else chk_info "BSP not extracted at $XOS_L4T_DIR yet ('$XOS_PROG fetch --group bsp', then '$XOS_PROG flash-plan')"; fi
   if xos_have lsusb; then
     if lsusb 2>/dev/null | grep -qiE '0955:(7019|7023|7418|7723|7e18)'; then chk_pass "a Jetson is visible in USB recovery mode (0955:xxxx)"
-    else chk_info "no Jetson in USB recovery mode right now (needed only at flash time: hold RECOVERY, press RESET, release)"; fi
+    else chk_info "no Jetson in USB recovery mode right now (needed only at flash time: power off, hold RECOVERY, press and release POWER, release RECOVERY)"; fi
   fi
 }
 

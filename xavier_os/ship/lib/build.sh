@@ -48,10 +48,8 @@ build_pkgs_without_desktop() {
   printf '%s\n' "${out# }"
 }
 
-# The release string of the kernel the authors run (kernel-mainline/MANIFEST.md 5f) and the display OOT set: the recipe ADR 0017 D2 names. NOT the Makefile target
-# `make kernel-mainline`, which omits both settings and builds 6.18.63-xavier1-gpu with the compute-only OOT set.
-KERNEL_LOCALVERSION=-xavier3
-
+# The release string is your own (XOS_LOCALVERSION, default -xavier1; the authors boot -xavier3). The gpu profile uses the display OOT set (OOT_DISPLAY=1): the recipe of
+# kernel-mainline/MANIFEST.md 5f / ADR 0017 D2, the same as `make kernel-mainline-gpu`. NOT `make kernel-mainline`, which builds the compute-only OOT set.
 build_kernel() { # KERNEL PROFILE
   local mode=$1 profile=$2
   [[ -n $mode ]] || xos_die -c 2 "build --target kernel needs --kernel build (or XOS_KERNEL=build); --kernel prebuilt is gated"
@@ -68,10 +66,10 @@ EOF
   kver=$(sed -n 's/^: "\${DEFAULT_KVER:=\([^}]*\)}".*/\1/p' "$kdir/versions.env")
   [[ -n $kver ]] || xos_die -c 1 "cannot read DEFAULT_KVER from $kdir/versions.env"
   sde=$(tr -d '[:space:]' <"$XOS_LOCK/SOURCE_DATE_EPOCH")
-  local -a kenv=(WORK="$work" KVER="$kver" PROFILE="$profile" CPUS="$XOS_CPUS" SOURCE_DATE_EPOCH="$sde")
-  [[ $profile != gpu ]] || kenv+=(XAVIER_LOCALVERSION="$KERNEL_LOCALVERSION" OOT_DISPLAY=1)
+  local -a kenv=(WORK="$work" KVER="$kver" PROFILE="$profile" CPUS="$XOS_CPUS" SOURCE_DATE_EPOCH="$sde" XAVIER_LOCALVERSION="$XOS_LOCALVERSION")
+  [[ $profile != gpu ]] || kenv+=(OOT_DISPLAY=1)
   xos_note "kernel $kver profile $profile: builds in docker (amd64 container, aarch64 cross compiler), writes only below $work; first use creates YOUR module-signing key in $work/keys/modsign (mode 0600): back it up, never commit or share it"
-  xos_note "modules of one key do not load into a kernel of another key: always stage a kernel and its modules together; the artifact hashes differ from the authors' (kernel-mainline/MANIFEST.md): pass yours to stage_mainline_e*.sh as SHA_BOOT/SHA_MODS/SHA_OOT/SHA_IMAGE/SHA_DTB/SHA_DEP"
+  xos_note "modules of one key do not load into a kernel of another key: always stage a kernel and its modules together; the artifact hashes differ from the authors' (kernel-mainline/MANIFEST.md): stage_mainline_e*.sh verifies against SHA256SUMS.kernel / SHA256SUMS.oot that this build leaves next to the artifacts"
   [[ $profile != gpu ]] || xos_note "the gpu profile is the only one with the display + CUDA module set; [UNTESTED] by the authors on a second builder"
   (
     cd "$kdir" || exit 1
