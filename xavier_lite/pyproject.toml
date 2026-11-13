@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}
 authors = [
-    {name = "user", email = "user@192.0.2.10"},
+    {name = "<AUTHOR>"},
 ]
 keywords = [
     "inference",
@@ -63,9 +63,9 @@ server = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/user/xavier"
-Repository = "https://github.com/user/xavier"
-Issues = "https://github.com/user/xavier/issues"
+Homepage = "https://example.invalid/xavier"
+Repository = "https://example.invalid/xavier"
+Issues = "https://example.invalid/xavier/issues"
 
 [project.scripts]
 xavier-lite = "xavier_lite.server.run:main"

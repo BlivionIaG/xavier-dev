@@ -1,5 +1,7 @@
 # Memory profiling and capacity planning
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 The `bench_memory.py` script profiles the memory footprint of xavier_lite
 on host (or Xavier post-Phase 1) and produces a capacity-planning report.
 Use it to answer questions like:

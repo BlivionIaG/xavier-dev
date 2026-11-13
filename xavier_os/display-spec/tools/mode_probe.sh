@@ -1,5 +1,5 @@
 #!/bin/bash
-# DisplaySpec: reversible per-mode measurement on the running L4 session (run as user on the board).
+# DisplaySpec: reversible per-mode measurement on the running L4 session (run as <USER> on the board).
 # Applies a mode to HDMI-A-1 through Hyprland (hyprctl eval hl.monitor), samples, then the caller restores 1080p60.
 export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
 export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1)

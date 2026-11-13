@@ -158,7 +158,7 @@ Use it for:
 
 Example cron entry (every 5 min):
 ```cron
-*/5 * * * * bash /home/user/Projects/infrastructure/xavier/xavier_lite/deploy/healthcheck.sh 192.0.2.10 8000 || echo "xavier_lite unhealthy" | mail -s "xavier_lite alert" alerts@example.com
+*/5 * * * * bash <REPO>/xavier_lite/deploy/healthcheck.sh <BOARD_IP> 8000 || echo "xavier_lite unhealthy" | mail -s "xavier_lite alert" alerts@example.com
 ```
 
 Example k8s probe:
@@ -230,6 +230,6 @@ at 0, the engine isn't fully loaded yet (wait 30-60 s after `start.sh`).
 
 **"Server reachable but no requests"** (XavierLiteNoTraffic fired)
 
-1. Test manually: `curl -fsS http://192.0.2.10:8000/v1/completions -d '{"prompt":"hi","max_tokens":2}'`
+1. Test manually: `curl -fsS http://<BOARD_IP>:8000/v1/completions -d '{"prompt":"hi","max_tokens":2}'`
 2. If that works: check upstream (gateway, LLM client, DNS)
 3. If that fails: the model is loaded but the scheduler is stuck. `systemctl restart xavier-lite`.

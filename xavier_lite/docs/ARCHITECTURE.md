@@ -1,5 +1,7 @@
 # xavier_lite — Architecture
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 A PagedAttention-lite W4A16 inference server for **Jetson AGX Xavier** (sm_72,
 Volta, 32 GB shared LPDDR4). Built on top of [1CatAI/1Cat-vLLM](https://github.com/1CatAI/1Cat-vLLM)'s
 arch-agnostic Volta kernels.

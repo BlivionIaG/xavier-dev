@@ -14,7 +14,7 @@ All modes share the same config surface (CLI flags + `XAVIER_LITE_*` env vars).
 
 ```bash
 # Install the package (editable mode picks up local changes)
-pip install -e /home/user/Projects/infrastructure/xavier/xavier_lite/
+pip install -e <REPO>/xavier_lite/
 
 # Run the server (Ctrl+C to stop)
 python -m xavier_lite.server.run \
@@ -42,15 +42,15 @@ requests: < 100 ms TTFT for 50-token prompts on Jetson AGX Xavier.
 
 ```bash
 # 1. Copy the unit file
-sudo cp /home/user/Projects/infrastructure/xavier/xavier_lite/deploy/xavier-lite.service \
+sudo cp <REPO>/xavier_lite/deploy/xavier-lite.service \
         /etc/systemd/system/xavier-lite.service
 
 # 2. Create log dir
 sudo mkdir -p /var/log/xavier_lite
-sudo chown user:user /var/log/xavier_lite
+sudo chown <USER>:<USER> /var/log/xavier_lite
 
 # 3. Allow the unit to read the deploy/start.sh
-sudo chmod +x /home/user/Projects/infrastructure/xavier/xavier_lite/deploy/start.sh
+sudo chmod +x <REPO>/xavier_lite/deploy/start.sh
 
 # 4. Reload systemd, enable + start
 sudo systemctl daemon-reload
@@ -77,7 +77,7 @@ sudo systemctl restart xavier-lite
 sudo systemctl stop xavier-lite
 
 # Health check (does NOT need root)
-bash /home/user/Projects/infrastructure/xavier/xavier_lite/deploy/healthcheck.sh 127.0.0.1 8000
+bash <REPO>/xavier_lite/deploy/healthcheck.sh 127.0.0.1 8000
 ```
 
 ### Customize
@@ -93,7 +93,7 @@ Common knobs:
 | `XAVIER_LITE_BLOCKS` | `2048` | KV cache blocks; each block = 16 tokens × 2 (K+V) × num_kv_heads × head_dim × 2 bytes. For Gemma-2-9B-class: 2048 blocks ≈ 1 GB. |
 | `XAVIER_LITE_API_KEY` | (unset) | Optional shared-secret for `/v1/*` auth |
 | `CUDA_VISIBLE_DEVICES` | `0` | GPU index; AGX Xavier has 0 only |
-| `HF_HOME` | `/home/user/.cache/huggingface` | Where HF downloads land |
+| `HF_HOME` | `/home/<USER>/.cache/huggingface` | Where HF downloads land |
 
 The `ExecStartPre=` line fails the start if the 1Cat-VLLM kernels are not
 built — run `scripts/post-install/build_awq_kernels.sh` first.
@@ -108,7 +108,7 @@ docker build -f xavier_lite/Dockerfile -t xavier-lite:latest .
 
 # Run (host network so the server is reachable from your desktop)
 docker run --rm --runtime nvidia --network host \
-    -v /home/user/.cache/huggingface:/home/user/.cache/huggingface:ro \
+    -v /home/<USER>/.cache/huggingface:/home/<USER>/.cache/huggingface:ro \
     -e XAVIER_LITE_MODEL=Qwen/Qwen2.5-7B-Instruct-AWQ \
     xavier-lite:latest
 ```

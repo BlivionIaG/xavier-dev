@@ -1,7 +1,7 @@
 # Dockerfile for xavier_lite inference server
 # Targets Jetson AGX Xavier (sm_72) with CUDA 12.x runtime (r35.6.1)
 #
-# Build context: /home/user/Projects/infrastructure/xavier
+# Build context: <REPO>
 # Build: docker build -f xavier_lite/Dockerfile -t xavier-lite:latest .
 # Run:   docker run --runtime nvidia -p 8000:8000 xavier-lite:latest \
 #          --model Qwen/Qwen2.5-7B-Instruct-AWQ
@@ -15,7 +15,7 @@
 
 FROM dustynv/l4t-pytorch:r35.6.1-cu124-22.04
 
-LABEL maintainer="user@192.0.2.10" \
+LABEL maintainer="<MAINTAINER>" \
       description="xavier_lite: PagedAttention-lite W4A16 inference on Xavier" \
       version="0.1.0"
 

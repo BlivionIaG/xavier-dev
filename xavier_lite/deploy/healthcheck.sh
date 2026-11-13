@@ -7,8 +7,8 @@
 #
 # Usage:
 #   bash xavier_lite/deploy/healthcheck.sh [HOST] [PORT]
-#   bash xavier_lite/deploy/healthcheck.sh 192.0.2.10 8000
-#   curl -fsS http://192.0.2.10:8000/health    # direct
+#   bash xavier_lite/deploy/healthcheck.sh <BOARD_IP> 8000
+#   curl -fsS http://<BOARD_IP>:8000/health    # direct
 #
 # Environment overrides:
 #   XAVIER_LITE_HOST  (default: 127.0.0.1)

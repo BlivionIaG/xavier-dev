@@ -4,7 +4,7 @@ Tests the non-GPU logic: AWQ dequantize, paged KV cache, scheduler,
 awq_linear fallback, config defaults. Runs with pytest or as a script.
 
 Usage:
-    cd /home/user/Projects/infrastructure/xavier
+    cd <REPO>
     pytest xavier_lite/tests/test_xavier_lite.py -v
     # or
     python3 xavier_lite/tests/test_xavier_lite.py

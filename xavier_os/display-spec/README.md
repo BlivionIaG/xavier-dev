@@ -1,5 +1,7 @@
 # display-spec - bring the L4 display back to what the past kernels did (report 28)
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Report: [`docs/research/omarchy-port/28-display-max-spec.md`](../../docs/research/omarchy-port/28-display-max-spec.md) (evidence in `28-evidence/`). Everything here is
 a PROPOSAL next to the build, none of it is applied to any kernel or board: `xavier_os/kernel-mainline/` (series, fragments, the `-xavier2-gpu` build) is owned by
 DisplayCuda/Main, the board kernel is L4 (as of 2026-11-13 the DEFAULT L4 label boots `6.18.63-xavier3-gpu`, which carries 0405 and the render-allowed `DESTROY_DUMB`; the text below was written against `-xavier1-gpu`).
