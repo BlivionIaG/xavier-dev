@@ -88,7 +88,22 @@ gpuc_env_session() {
   # compositor SEGVs at start (core: memchr on string data from std::sort). <= 16 modifiers sort safely: HYPRLAND_EGL_NO_MODIFIERS=1
   # advertises {LINEAR, INVALID} only (clients and the output swapchain then use implicit modifiers); AQ_GBM_QUERY_MODIFIER (patch 0002)
   # makes aquamarine read back the modifier NVIDIA's GBM really picked (0x3000000004fe014) so AddFB2WithModifiers gets it.
-  export HYPRLAND_EGL_NO_MODIFIERS=1
+  # G3 (report 33 §14): with {LINEAR, INVALID} egl-wayland gives clients a LINEAR dma-buf that Hyprland samples as GL_TEXTURE_2D, which NVIDIA marks
+  # external-only: the client window is black. Opt-in switch `touch $GPUC_STATE/modlimit` (or GPUC_MODLIMIT_FORCE=1): an LD_PRELOAD shim cuts the
+  # driver's modifier list to <= 15 entries (block-linear kind 0xfe) so the sort is safe and clients get renderable modifiers, and
+  # HYPRLAND_EGL_NO_MODIFIERS is dropped. The proper fix is the Hyprland sort patch (patches/hyprland/0001).
+  GPUC_MODLIMIT_SO=${GPUC_MODLIMIT_SO:-$GPUC_PREFIX/lib/libgpuc-modlimit.so}
+  if [[ -r $GPUC_MODLIMIT_SO && ( -e $GPUC_STATE/modlimit || -n ${GPUC_MODLIMIT_FORCE:-} ) ]]; then
+    export LD_PRELOAD="$GPUC_MODLIMIT_SO${LD_PRELOAD:+:$LD_PRELOAD}"
+    export GPUC_MODLIMIT=${GPUC_MODLIMIT:-15}
+    unset HYPRLAND_EGL_NO_MODIFIERS
+  else
+    export HYPRLAND_EGL_NO_MODIFIERS=1
+  fi
+  # G3 C1: opt-in (`touch $GPUC_STATE/xwayland-glamor`): Hyprland's own Xwayland (started through PATH) runs glamor on NVIDIA's EGL via session/Xwayland-gpu
+  if [[ -x $GPUC_PREFIX/bin/Xwayland && -e $GPUC_STATE/xwayland-glamor ]]; then
+    export PATH="$GPUC_PREFIX/bin:$PATH"
+  fi
   export AQ_GBM_QUERY_MODIFIER=1
   export AQ_DRM_DEVICES="$GPUC_DRM_DEVICE"
   # G0.3/G0.4 measured: the plane takes NVIDIA's kind-0xfe GBM bo directly (60 fps at 3840x2160, 0 missed vblanks); the CPU copy costs 14-30 ms/frame

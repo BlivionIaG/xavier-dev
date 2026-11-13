@@ -5,6 +5,7 @@
 #   sh gpu-composite/scripts/build.sh pkg      # makepkg of pkgbuilds/aquamarine-xavier-gpu -> out/pkg/*.pkg.tar.zst (NOT installed anywhere)
 #   sh gpu-composite/scripts/build.sh g3       # G3 test clients (wl_egl_client) + the open-source EGL platform packages -> out/g3
 #   sh gpu-composite/scripts/build.sh hypr     # Hyprland 0.57.2 + patches/hyprland (modifier-sort fix), binary only -> out/hypr/Hyprland (hours under qemu)
+#   sh gpu-composite/scripts/build.sh eglplat  # egl-gbm 1.1.4 + egl-wayland 1.1.24 with patches/egl-platform -> out/eglplat/ (needs the :hypr image: meson)
 set -eu
 cd "$HOME/xavier-build/GpuComposite"
 df -h . | tail -1
@@ -14,7 +15,8 @@ case "${1:-build}" in
   pkg) script=container-makepkg.sh ;;
   g3) script=container-g3.sh ;;
   hypr) script=container-hypr.sh; IMG=xavier-gpucomposite-builder:hypr ;;
-  *) echo "usage: build.sh [build|pkg|g3|hypr]" >&2; exit 2 ;;
+  eglplat) script=container-eglplat.sh; IMG=xavier-gpucomposite-builder:hypr ;;
+  *) echo "usage: build.sh [build|pkg|g3|hypr|eglplat]" >&2; exit 2 ;;
 esac
 # QEMU_STACK_SIZE: under qemu-user the default guest stack makes GCC 16 cc1plus segfault on aquamarine's DRM.cpp (pristine v0.16.0 too,
 # every -O level); a 1 GiB guest stack fixes it (measured 2026-11-13).

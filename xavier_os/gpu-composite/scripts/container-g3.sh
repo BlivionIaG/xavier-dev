@@ -19,6 +19,8 @@ gcc -O2 -g -Wall -Wextra -Wno-unused-parameter -I"$OUT" -o "$OUT/bin/wl_egl_clie
     -lwayland-client -lwayland-egl -lEGL -lGLESv2
 echo "== drm_caps"
 gcc -O2 -g -Wall -Wextra -I/usr/include/libdrm -o "$OUT/bin/drm_caps" "$GC/tests/drm_caps.c" -ldrm
+echo "== libgpuc-modlimit.so (LD_PRELOAD shim for Hyprland, report 33 §14)"
+gcc -O2 -fPIC -shared -Wall -Wextra -o "$OUT/bin/libgpuc-modlimit.so" "$GC/session/modlimit-shim.c" -ldl
 ls -l "$OUT/bin"
 
 echo "== Arch Linux ARM packages (egl-wayland egl-wayland2 egl-x11 egl-gbm)"

@@ -1,6 +1,6 @@
 # ADR 0016: GPU-composited Hyprland as an opt-in session
 
-Status: **Proposed** (2026-11-13). Phase 2 (report 33 §11-12) passed G0-G2 on the board: the opt-in GPU session starts, renders through NVIDIA EGL, ran 150 s at 3840x2160@60 with a clean kernel log, and the user saw a normal picture at 1080p60 on the TV. G3 (GL clients) has the user's go (2026-11-13): PHASE-1 is prepared off-board in report 33 §13, board runs are pending. It becomes Accepted only after what is still missing (list at the end of this file).
+Status: **Proposed** (2026-11-13). Phase 2 (report 33 §11-12) passed G0-G2 on the board: the opt-in GPU session starts, renders through NVIDIA EGL, ran 150 s at 3840x2160@60 with a clean kernel log, and the user saw a normal picture at 1080p60 on the TV. G3 (report 33 §14, user go 2026-11-13): GL clients run on the GV11B in that session (plain Wayland EGL client and Chromium measured; X11 GL clients stay software), with our patched egl-wayland/egl-gbm and a modifier-list shim or the Hyprland sort patch; explicit sync does not work on driver 540.5.0, so kernel patch 0410 is not recommended. It becomes Accepted only after what is still missing (list at the end of this file).
 
 ## Context
 
@@ -37,6 +37,6 @@ Hyprland 0.57.2 / aquamarine 0.16.0 render on the CPU (Mesa llvmpipe, about 95 %
 * A human judgement of the 4K60 picture (the live 4K60 minute, Hyprland 8 % of one core, was not watched).
 * Keyboard and mouse input and the cursor plane in the GPU session (the cursor was "visible", software vs hardware not distinguished; no input device was plugged in).
 * The first `systemctl restart sddm` after a GPU session sometimes ends with `sddm-helper exited with 1` (two times of about five; a second restart fixes it; one later first restart worked): cause not found, retry only.
-* G3 (GL clients, explicit sync, kernel patch 0410): the user gave the go on 2026-11-13; it is tracked in report 33 §13 / FEATURES `D10` and is not what makes this ADR Accepted: GL clients are llvmpipe today whatever the compositor does.
+* G3 outcome (report 33 §14 / FEATURES `D10`): GL clients on the GPU work with opt-in pieces (patched egl-wayland + egl-gbm, `modlimit` shim or Hyprland sort patch, Chromium `--disable-gpu-sandbox`); 0410/explicit sync gives nothing usable and stays out of the kernel series. Still missing: a soak with those pieces, 4K60 with GL clients, a decision on the Chromium sandbox flag and on packaging the opt-in pieces.
 
 Live state: the user chose to stay in the GPU session; the one-shot override `99-xavier-gpu-once.conf` is still in place (rollback `phase2.sh rollback`). This does not change the packaged default, which stays the software session; promotion to the default needs a new ADR revision.
