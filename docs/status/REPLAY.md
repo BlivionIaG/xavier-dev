@@ -100,6 +100,7 @@ Printed by every tier-2 run as `SKIP ... manual: <instruction>`:
   retry counter before every reboot (must be 3), never starts the board more than 3 times without a verified reset, stops at the first failure (exit 4). A hang means: stop, keep the serial log,
   ask for a cold power cycle and build-host serial key `0`. It is **not** part of `validate-all`.
 * **The 16 GiB CUDA stress and the 4K modesets are opt-in** (`--deep`, `--with-modesets`): see the CMA finding below.
+* **`CmaFree` is read after `sync; drop_caches 1`** (`CMA-01/02`, `DSP-11`, the modeset leak checks, `cma-per-test.tsv`, `DISP-32`, `CUDX-25`, the soak guard): clean page cache sits in the CMA pool and counts as used (a 22.7 GB file copy aborted the first 12 h soak at 4839 s, not a leak; report 31 §5c). Do not copy large files during a replay or soak, and do not read a raw `CmaFree` as a leak indicator. Off-board tested only.
 
 ## Results
 
