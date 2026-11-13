@@ -32,7 +32,7 @@ move the Jetson to Ubuntu 22.04 (Python 3.10+), bump to 2.21.x.
 ## First-time bootstrap
 
 ```bash
-cd /home/user/Projects/infrastructure/xavier/ansible
+cd <REPO>/ansible
 
 # 1. Create the venv (Python 3.14 from system).
 uv venv .venv --python 3.14
@@ -57,6 +57,21 @@ uv venv .venv --python 3.14 && \
 ```
 
 A `setup.sh` script in this directory automates the above.
+
+---
+
+## Which board (inventory)
+
+`inventory/hosts.yml` holds no address. It reads the board from the environment, so export these first
+(or keep them in `~/.config/xavier-os/config` and `export` them from there):
+
+```bash
+export XOS_BOARD_IP=<BOARD_IP>      # address of the board
+export XOS_USER=<USER>              # login account on the board (also the `xavier_user` variable)
+export XOS_SSH_KEY=<KEY_FILE>       # optional: private key; empty = ssh-agent / ssh config
+```
+
+Without `XOS_BOARD_IP` or `XOS_USER`, a playbook stops with a message naming the variable.
 
 ---
 

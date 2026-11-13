@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   role_name: xavier_llm_build
-  author: user
+  author: xavier contributors
   description: Build llama.cpp natively on the Jetson AGX Xavier with sm_72 CUDA support.
   license: MIT
   min_ansible_version: "2.14"

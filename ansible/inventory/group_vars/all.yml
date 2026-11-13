@@ -3,8 +3,9 @@
 # Override per-host with host_vars/<name>.yml.
 
 # --- SSH / target ---
-xavier_user: user
-xavier_user_home: /home/user
+# The login account on the board: XOS_USER from the environment (same value as ansible_user in hosts.yml).
+xavier_user: "{{ lookup('env', 'XOS_USER') | default(undef(hint='set XOS_USER (login account on the board) in the environment or ~/.config/xavier-os/config'), true) }}"
+xavier_user_home: "/home/{{ xavier_user }}"
 
 # --- Power tuning ---
 # Mode 0 = MAXN (≈30W). See nvpmodel -q / -m. Refusing to pre-lock MAXN
