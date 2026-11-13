@@ -67,8 +67,8 @@ ft_BST_04() {
 
 # REB-01 (kind reboot) has no function here: run_on_board.sh drives N guarded warm reboots from the workstation (l4_cycle.sh) and writes its own JSON.
 
-# cma_free LABEL: CmaFree in MiB (LABEL only names the phase for fixture answers)
-cma_free() { awk '/^CmaFree:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo; }
+# cma_free LABEL: CmaFree in MiB (LABEL only names the phase for fixture answers); read after `sync; drop_caches 1`: clean page cache in the CMA pool counts as used (report 31)
+cma_free() { sync; echo 1 >/proc/sys/vm/drop_caches 2>/dev/null || true; awk '/^CmaFree:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo; }
 
 # CMA-01 (first test of the run): record CmaFree at session start; the CMA pool must have room for the display (display.cma_min_mib)
 ft_CMA_01() {

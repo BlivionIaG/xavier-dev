@@ -237,8 +237,9 @@ declare -a J_RES
 ((QUIET)) || echo "== xavier-validate $XV_VERSION tier=$TIER profile=$PROFILE ($PROFILE_SRC) host=$host kernel=$kernel root=${R:-/} $date_utc"
 if ((!FIXTURE && EUID != 0)); then echo "note: not root: checks that need root are SKIPped (use sudo)"; fi
 
-# tier 2 records CmaFree (MiB) before/after every test: the CMA pool is what display buffers come from, and a leak must be attributable to one test
-cma_mib() { awk '/^CmaFree:/ { printf "%d", $2 / 1024 }' "$R/proc/meminfo" 2>/dev/null; }
+# tier 2 records CmaFree (MiB) before/after every test: the CMA pool is what display buffers come from, and a leak must be attributable to one test.
+# CmaFree counts clean page cache in the pool as used (14 GB of file I/O: 402 -> 12 MiB, `drop_caches` gives it back, report 31), so every reading follows `sync; drop_caches 1`.
+cma_mib() { [[ -n ${R:-} ]] || { sync; echo 1 >/proc/sys/vm/drop_caches 2>/dev/null || true; }; awk '/^CmaFree:/ { printf "%d", $2 / 1024 }' "$R/proc/meminfo" 2>/dev/null; }
 for i in "${!C_ID[@]}"; do
   id=${C_ID[i]}
   applies "$i" || continue

@@ -16,7 +16,8 @@ rc=0; nfail=0
 res() { # id status text
   printf '%-8s %-5s %s\n' "$1" "$2" "$3"; [ "$2" = FAIL ] && nfail=$((nfail+1)); return 0; }
 want() { [ -z "$ONLY" ] || case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-cmafree() { awk '/^CmaFree:/{print int($2/1024)}' /proc/meminfo; }
+# CmaFree counts clean page cache in the pool as used (report 31): read it after `sync; drop_caches 1` (root directly, else sudo -n)
+cmafree() { sync; if [ "$(id -u)" = 0 ]; then echo 1 >/proc/sys/vm/drop_caches 2>/dev/null; else echo 1 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null 2>&1; fi; awk '/^CmaFree:/{print int($2/1024)}' /proc/meminfo; }
 card() { for c in /sys/class/drm/card*-HDMI-A-*; do [ -e "$c" ] && { basename "$c" | sed 's/-HDMI.*//'; return; }; done; }
 C=$(card); C=${C:-card1}
 MT="modetest -M tegra"

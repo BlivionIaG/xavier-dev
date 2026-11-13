@@ -24,8 +24,8 @@ dsp_shot() {
   img_stats "$f"
 }
 dsp_cpu() { cpu_busy_pct "$2"; }
-# CmaFree in MiB (the pool every display buffer comes from); LABEL only names the phase for fixture answers
-dsp_cma() { awk '/^CmaFree:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo; }
+# CmaFree in MiB (the pool every display buffer comes from); LABEL only names the phase for fixture answers; read after `sync; drop_caches 1` (clean page cache in the pool counts as used, report 31)
+dsp_cma() { sync; echo 1 >/proc/sys/vm/drop_caches 2>/dev/null || true; awk '/^CmaFree:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo; }
 # EDID blocks checksum summary of the connector: "blocks=N sums=ok|bad"
 dsp_edid() {
   local f=$1 n i s=ok b
