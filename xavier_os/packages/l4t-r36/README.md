@@ -1,9 +1,9 @@
-# l4t-r36: the R36.5 userland for the E3 kernel (`6.18.63-xavier1-gpu`), next to the R35 one
+# l4t-r36: the R36.5 userland for the E3 kernel (`6.18.63-xavier1-gpu`; as of 2026-11-13 every `*-gpu` kernel incl. the DEFAULT `-xavier3-gpu` uses it), next to the R35 one
 
 Why: the out-of-tree `nvgpu`/`nvmap`/`host1x` modules on the mainline gpu-profile kernel are NVIDIA's **R36.5** driver; its ioctl ABI is not the R35.6.5 one that
 `../l4t` ships for the stock 5.10 kernel (`docs/research/omarchy-port/13-board-probe-x1.md`: four request codes changed size, `NVGPU_GPU_IOCTL_OPEN_TSG`,
 `NVGPU_IOCTL_CHANNEL_SETUP_BIND`, `NVMAP_IOC_ALLOC`, `NVMAP_IOC_QUERY_HEAP_PARAMS`; report 21 section 4 re-checked them against the R36.5.2 libraries).
-So E3 boots the new kernel with the R36.5.2 UMD, while the default entry (`primary`, stock kernel) keeps R35. Report: `docs/research/omarchy-port/21-e3-prep.md`.
+So E3 boots the new kernel with the R36.5.2 UMD, while `primary` (stock kernel, serial-menu only since 2026-11-12; the DEFAULT is the `*-gpu` L4 label) keeps R35. Report: `docs/research/omarchy-port/21-e3-prep.md`.
 
 | package (dir) | contents | depends |
 |---|---|---|

@@ -69,7 +69,7 @@ What is pinned and how strongly: `lock/inputs.lock` (every download with sha256,
 
 ```bash
 make kernel-mainline KVER=6.18.63 PROFILE=boot     # E1/E2 kernel: Image + DTB tar and modules tar under $MAINLINE_WORK/out/6.18.63-boot/
-make kernel-mainline KVER=6.18.63 PROFILE=gpu      # E3 kernel (release 6.18.63-xavier1-gpu) + OOT nvgpu compute modules
+make kernel-mainline KVER=6.18.63 PROFILE=gpu      # E3 kernel (release 6.18.63-xavier1-gpu at build time; as of 2026-11-13 the board runs -xavier3-gpu, built with XAVIER_LOCALVERSION=-xavier3, see kernel-mainline/MANIFEST.md 5f) + OOT nvgpu compute modules
 make kernel-stage2                                  # 5.10.216 with tegra_defconfig + arch.config, signed
 make kernel-stock                                   # rebuild of NVIDIA's stock tree (parity reference only, not shipped)
 ```

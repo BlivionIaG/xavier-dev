@@ -2,7 +2,7 @@
 
 Report: [`docs/research/omarchy-port/28-display-max-spec.md`](../../docs/research/omarchy-port/28-display-max-spec.md) (evidence in `28-evidence/`). Everything here is
 a PROPOSAL next to the build, none of it is applied to any kernel or board: `xavier_os/kernel-mainline/` (series, fragments, the `-xavier2-gpu` build) is owned by
-DisplayCuda/Main, the board kernel is L4 (6.18.63-xavier1-gpu).
+DisplayCuda/Main, the board kernel is L4 (as of 2026-11-13 the DEFAULT L4 label boots `6.18.63-xavier3-gpu`, which carries 0405 and the render-allowed `DESTROY_DUMB`; the text below was written against `-xavier1-gpu`).
 
 | path | what | proven how |
 | --- | --- | --- |

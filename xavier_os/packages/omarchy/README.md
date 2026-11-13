@@ -238,7 +238,7 @@ snapshot/rollback story (Limine's is not available; nothing replaces it). Also u
 ## Effort left
 
 - Add the board test: nothing here has run against real firmware. In the validation container `l4t-init`/`l4t-tools` are test doubles (`test/fixtures/fake-l4t`), not the real packages.
-- Run on the board: `omarchy-jetson-boot update --dry-run` then `update` (Ubuntu stays `DEFAULT primary`), first boot with a serial console attached, then `SET_DEFAULT=yes`.
+- Run on the board: `omarchy-jetson-boot update --dry-run` then `update` (written when Ubuntu was `DEFAULT primary`; as of 2026-11-12 the DEFAULT is `arch-mainline-L4` and only `set_default_label.sh` may change it, ADR 0013, so do not use `SET_DEFAULT=yes`), first boot with a serial console attached.
 - Edition-aware migrations upstream (or ship a filtered `migrations/` here); `omarchy-nvim` and `ufw-docker` in the private repo.
 - Rebase the patches when a new upstream release is cut (cheap: 4 small patches).
 - Upstream the patches (0001-0004), starting with the platform.
