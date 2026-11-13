@@ -11,7 +11,7 @@
 #   phase2.sh g2-collect <label>             G2 step 3: inside the running GPU session: 60 s of metrics + grim screenshot + copy stats
 #   phase2.sh rollback                       kill switch + remove the entry + the autologin override; software session is the default again
 #
-# Layout: $GPUC (default ~/gpuc) holds probes/ (compiled on build-host), pkg/ (the package), the repo's session/ and scripts/ dirs are next to it.
+# Layout: $GPUC (default ~/gpuc) holds probes/ (compiled on the build host), pkg/ (the package), the repo's session/ and scripts/ dirs are next to it.
 # Every experiment goes through m_begin/m_end (scripts/metrics.sh): CmaFree before/after, temps, clean kernel log, CPU%, GPU load.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

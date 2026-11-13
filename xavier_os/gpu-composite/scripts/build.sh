@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host-side wrapper, runs on build-host from ~/xavier-build/GpuComposite (the only directory it touches).
+# Host-side wrapper, runs on the build host from ~/xavier-build/GpuComposite (the only directory it touches).
 # Production Docker host rules: nice 19, at most 2 CPUs, one throw-away container, no other container is touched.
 #   sh gpu-composite/scripts/build.sh          # source build: out/aquamarine-xavier-gpu, out/probes, unit tests
 #   sh gpu-composite/scripts/build.sh pkg      # makepkg of pkgbuilds/aquamarine-xavier-gpu -> out/pkg/*.pkg.tar.zst (NOT installed anywhere)

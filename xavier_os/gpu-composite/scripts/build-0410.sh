@@ -25,7 +25,7 @@ case ${1:-} in
       [ -d "$T/$d" ] || { echo "copy $d"; nice -n 19 cp -a "$SRC/tree/$d" "$T/$d"; }
     done
     # build-$TAG/source points at the container path /work/tree/linux-$TAG: the container mounts $T there.
-    # Patch 0410 is applied inside the container (container-0410.sh): the build-host host has no patch(1).
+    # Patch 0410 is applied inside the container (container-0410.sh): the build host has no patch(1).
     # the deployed module of the same build, for the comparison
     tar -I zstd -xOf "$SRC/out/$TAG/xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst" \
         lib/modules/$KREL/updates/drivers/gpu/drm/tegra/tegra-drm.ko > "$OUT/tegra-drm.ko.deployed"
@@ -33,7 +33,7 @@ case ${1:-} in
   build)
     mkdir -p "$OUT"
     exec nice -n 19 docker run --rm --platform linux/amd64 --security-opt label=disable --cpus 2 --memory 8g --memory-swap 8g \
-      --user "$(id -u):$(id -g)" -e HOME=/tmp -e KREL=$KREL -e TAG=$TAG \
+      --user "$(id -u):$(id -g)" -e HOME=/tmp -e KREL=$KREL -e TAG=$TAG ${KBUILD_BUILD_USER:+-e KBUILD_BUILD_USER=$KBUILD_BUILD_USER} ${KBUILD_BUILD_HOST:+-e KBUILD_BUILD_HOST=$KBUILD_BUILD_HOST} \
       -v "$T:/work/tree:z" -v "$W/out/k0410:/out:z" -v "$SRC/keys/modsign:/keys:ro,z" -v "$W/gpu-composite:/gpuc:ro,z" \
       "$IMG" bash /gpuc/scripts/container-0410.sh
     ;;

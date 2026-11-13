@@ -5,7 +5,8 @@ set -euo pipefail
 : "${KREL:?}" "${TAG:?}"
 S=/work/tree/linux-$TAG B=/work/tree/build-$TAG O=/work/tree/oot-$TAG
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
-export KBUILD_BUILD_USER=xavier KBUILD_BUILD_HOST=build-host
+# build identity (kernel banner): neutral default, same variables as kernel-mainline/build.sh passes in
+export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-xavier} KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-xavier-build}
 [ "$(cat "$B/include/config/kernel.release")" = "$KREL" ] || { echo "kernel.release mismatch" >&2; exit 1; }
 # patch 0410 (the host has no patch(1)): idempotent, -p1 against nvidia-oot
 D=$O/nvidia-oot/drivers/gpu/drm/tegra/drm.c

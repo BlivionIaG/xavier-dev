@@ -76,7 +76,7 @@ cmd_c0() {
   local variant=${1:?shipped|arch|wl2|none} secs=${2:-20} label cp rc=0 g x y w h t gsum=0 gmax=0 gn=0 l
   label=c0-$variant
   need_gpu_session; guard
-  [[ -x $G3/bin/wl_egl_client ]] || die "$G3/bin/wl_egl_client missing (build.sh g3 on build-host, rsync out/g3 to $G3)"
+  [[ -x $G3/bin/wl_egl_client ]] || die "$G3/bin/wl_egl_client missing (build.sh g3 on the build host, rsync out/g3 to $G3)"
   [[ -d $GPUC_PLATFORM_ROOT/$variant ]] || die "run g3-stage first"
   m_begin "$label"
   ls "$HOME/.cache/hyprland" 2>/dev/null | sort > "$GPUC_OUT/$label.crashreports.before"
@@ -168,7 +168,7 @@ cmd_k0410() {
   local ko=$G3/kmod/tegra-drm.ko
   case ${1:?on|off} in
     on)
-      [[ -f $ko ]] || die "$ko missing (build-0410.sh on build-host, copy out/k0410/tegra-drm.ko)"
+      [[ -f $ko ]] || die "$ko missing (build-0410.sh on the build host, copy out/k0410/tegra-drm.ko)"
       guard
       m_begin k0410-on
       trap restore_desktop EXIT INT TERM

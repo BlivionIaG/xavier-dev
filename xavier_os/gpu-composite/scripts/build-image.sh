@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds xavier-gpucomposite-builder: the existing aarch64 ALARM builder + the aquamarine/probe build dependencies.
-# Runs on build-host (production Docker host): nice 19, 2 CPUs, no other container is touched.
+# Runs on the build host (production Docker host): nice 19, 2 CPUs, no other container is touched.
 #   sh build-image.sh            (from ~/xavier-build/GpuComposite)
 set -eu
 cd "$HOME/xavier-build/GpuComposite"

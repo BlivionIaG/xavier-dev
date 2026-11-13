@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds xavier-gpucomposite-builder:hypr = the aarch64 builder + the Hyprland 0.57.2 build dependencies (Arch Linux ARM `extra`, the same
-# repo the board's Hyprland came from). Runs on build-host (production Docker host): nice 19, 2 CPUs, no other container is touched.
+# repo the board's Hyprland came from). Runs on the build host (production Docker host): nice 19, 2 CPUs, no other container is touched.
 #   sh build-image-hypr.sh            (from ~/xavier-build/GpuComposite)
 set -eu
 cd "$HOME/xavier-build/GpuComposite"
