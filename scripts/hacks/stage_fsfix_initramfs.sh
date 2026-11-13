@@ -13,7 +13,7 @@
 #   sudo bash stage_fsfix_initramfs.sh stage    # build /run/initramfs from /srv/alarm/root (Arch rootfs)
 #   sudo bash stage_fsfix_initramfs.sh test     # run the staged script in test mode (never writes a device)
 #   sudo bash stage_fsfix_initramfs.sh clean    # remove /run/initramfs
-#   then: sudo systemctl reboot   (watch serial on build-host ttyUSB3)
+#   then: sudo systemctl reboot   (watch the serial console)
 # Idempotent: stage re-creates /run/initramfs; /run is tmpfs so nothing persists across boots (one-shot).
 # Owner: Main agent (Phase C). Env: ARCH_ROOT (default /srv/alarm/root), DEVICES (default "/dev/nvme0n1p1 /dev/mmcblk0p1").
 set -euo pipefail

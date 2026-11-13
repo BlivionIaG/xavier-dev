@@ -34,13 +34,16 @@
 #   ./scripts/post-install/grow_rootfs.sh
 #   ./scripts/post-install/grow_rootfs.sh --device /dev/nvme0n1p1   # explicit
 #
-# Env: XAVIER_HOST (default user@192.0.2.10), GROW_ROOTFS_DEVICE (default /dev/nvme0n1p1)
+# Env: XAVIER_HOST or XOS_BOARD_HOST (no default), GROW_ROOTFS_DEVICE (default /dev/nvme0n1p1)
 #
 # Owner: xavier repo, scripts/post-install/
 
 set -euo pipefail
 
-HOST="${XAVIER_HOST:-user@192.0.2.10}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
 DEVICE="${GROW_ROOTFS_DEVICE:-/dev/nvme0n1p1}"
 E2FSPROGS_VERSION="${E2FSPROGS_VERSION:-1.47.3}"
 SOURCE_URL="https://mirrors.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v${E2FSPROGS_VERSION}/e2fsprogs-${E2FSPROGS_VERSION}.tar.xz"

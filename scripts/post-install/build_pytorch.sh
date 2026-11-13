@@ -58,7 +58,8 @@ echo "=== Cloning PyTorch 2.7.1 ==="
 cd /opt
 if [ ! -d pytorch ]; then
     sudo git clone --depth 1 --branch v2.7.1 https://github.com/pytorch/pytorch.git
-    sudo chown -R user:user pytorch
+    PT_OWNER="${SUDO_USER:-$(id -un)}"
+    sudo chown -R "$PT_OWNER:$(id -gn "$PT_OWNER")" pytorch
 fi
 cd pytorch
 echo

@@ -12,13 +12,16 @@
 # Usage:
 #   ./scripts/hacks/jetson-xavier-setup.sh
 #
-# Env: XAVIER_HOST (default user@192.0.2.10)
+# Env: XAVIER_HOST or XOS_BOARD_HOST (config file); no default, the script stops without one
 #
 # Requires: SSH passwordless to the board, sudo NOPASSWD on the board.
 
 set -euo pipefail
 
-HOST="${XAVIER_HOST:-user@192.0.2.10}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
 SWAP_FILE="${SWAP_FILE:-/mnt/16GB.swap}"
 SWAP_SIZE="${SWAP_SIZE:-16G}"
 EMC_TARGET_HZ="${EMC_TARGET_HZ:-2133000000}"

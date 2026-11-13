@@ -24,7 +24,7 @@
 #
 # Prerequisites:
 #   - Phase 1 re-flash to r35.6.1 complete (board boots, SSH works)
-#   - user user has NOPASSWD sudo (post-flash script handles this)
+#   - the login account has NOPASSWD sudo (post-flash script handles this)
 #   - ~20 GB free disk on NVMe (PyTorch build + kernel build + model)
 #   - Internet access (for pip wheels, HuggingFace download)
 #
@@ -33,7 +33,7 @@
 
 set -euo pipefail
 
-REPO_DIR="${REPO_DIR:-/home/user/Projects/infrastructure/xavier}"
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 LOG_DIR="/tmp/xavier_lite_setup_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$LOG_DIR"
 SKIP_STEPS=""

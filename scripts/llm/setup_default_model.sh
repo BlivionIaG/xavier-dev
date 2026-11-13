@@ -7,7 +7,7 @@
 #
 # Why: llama.cpp reads models from any path; the HF cache is the
 #      canonical, deduplicated, version-managed location. Files live
-#      under /home/user/.cache/huggingface/hub/ and are shared across
+#      under ~/.cache/huggingface/hub/ of the login account and are shared across
 #      every model consumer on the box. No /mnt/llm-models/ folder.
 #
 # Usage:
@@ -15,7 +15,10 @@
 
 set -euo pipefail
 
-HOST="${XAVIER_HOST:-user@192.0.2.10}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
 JP_TAG="${JETPACK_TAG:-r35.4.1}"
 IMAGE="dustynv/llama_cpp:${JP_TAG}"
 HF_REPO="${LLM_HF_REPO:-google/gemma-4-12B-it-qat-q4_0-gguf}"
@@ -28,23 +31,23 @@ FILES=("$GGUF_FILE")
 echo "=== Setup default model in HF cache on ${HOST} ==="
 echo "  HF repo:  ${HF_REPO}"
 echo "  files:    ${FILES[*]}"
-echo "  dest:     /home/user/.cache/huggingface/hub/  (no /mnt/llm-models)"
+echo "  dest:     ~/.cache/huggingface/hub/ on the board  (no /mnt/llm-models)"
 echo
 
 ssh "$HOST" "set -euo pipefail; \
   docker run --rm \
-    --user \$(id -u user):\$(id -g user) \
-    -v /home/user/.cache/huggingface:/home/user/.cache/huggingface \
-    -e HOME=/home/user \
-    -e HF_HOME=/home/user/.cache/huggingface \
-    -e HF_HUB_CACHE=/home/user/.cache/huggingface/hub \
-    -w /home/user \
+    --user \$(id -u):\$(id -g) \
+    -v \$HOME/.cache/huggingface:\$HOME/.cache/huggingface \
+    -e HOME=\$HOME \
+    -e HF_HOME=\$HOME/.cache/huggingface \
+    -e HF_HUB_CACHE=\$HOME/.cache/huggingface/hub \
+    -w \$HOME \
     ${IMAGE} \
     bash -lc 'huggingface-cli download ${HF_REPO} ${FILES[*]}'"
 
 echo
 echo "=== HF cache contents ==="
-ssh "$HOST" "find /home/user/.cache/huggingface/hub -name '*.gguf' -exec ls -lh {} \;" 2>&1
+ssh "$HOST" "find \$HOME/.cache/huggingface/hub -name '*.gguf' -exec ls -lh {} \;" 2>&1
 echo
 echo "=== Done ==="
 echo "Next:"

@@ -13,11 +13,14 @@
 #   ./scripts/post-install/bootstrap_llm.sh
 #   OLLAMA=1 ./scripts/post-install/bootstrap_llm.sh   # also pull Ollama
 #
-# Env: XAVIER_HOST, JETPACK_TAG (default r35.4.1)
+# Env: XAVIER_HOST or XOS_BOARD_HOST (no default), JETPACK_TAG (default r35.4.1)
 
 set -euo pipefail
 
-HOST="${XAVIER_HOST:-user@192.0.2.10}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
 JP_TAG="${JETPACK_TAG:-r35.4.1}"
 WITH_OLLAMA="${OLLAMA:-0}"
 

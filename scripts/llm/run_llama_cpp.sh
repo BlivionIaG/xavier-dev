@@ -30,13 +30,16 @@
 #   # OpenAI-compatible server on port 8080:
 #   ./scripts/llm/run_llama_cpp.sh --server --port 8080
 #
-# Env: XAVIER_HOST
+# Env: XAVIER_HOST or XOS_BOARD_HOST (no default)
 # Models live in the HF cache on the Jetson
-# (/home/user/.cache/huggingface/hub/), not in a custom folder.
+# (~/.cache/huggingface/hub/ of the login account), not in a custom folder.
 
 set -euo pipefail
 
-HOST="${XAVIER_HOST:-user@192.0.2.10}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
 JP_TAG="${JETPACK_TAG:-r35.4.1}"
 IMAGE="dustynv/llama_cpp:${JP_TAG}"
 
@@ -109,16 +112,16 @@ ssh "$HOST" "set -euo pipefail; \
   echo 'Resolving model paths in HF cache...'; \
   echo '  (run setup_default_model.sh if the download below errors)'; \
   GGUF_DL=\$(docker run --rm \
-    --user \$(id -u user):\$(id -g user) \
-    -v /home/user/.cache/huggingface:/home/user/.cache/huggingface \
-    -e HOME=/home/user \
-    -e HF_HOME=/home/user/.cache/huggingface \
-    -e HF_HUB_CACHE=/home/user/.cache/huggingface/hub \
-    -w /home/user \
+    --user \$(id -u):\$(id -g) \
+    -v \$HOME/.cache/huggingface:\$HOME/.cache/huggingface \
+    -e HOME=\$HOME \
+    -e HF_HOME=\$HOME/.cache/huggingface \
+    -e HF_HUB_CACHE=\$HOME/.cache/huggingface/hub \
+    -w \$HOME \
     ${IMAGE} \
     huggingface-cli download ${HF_REPO} ${GGUF_FILE}); \
   echo \"  gguf:  \$GGUF_DL\"; \
-  $([ -n "${MMPROJ_FILE}" ] && echo "MMPROJ_DL=\$(docker run --rm --user \$(id -u user):\$(id -g user) -v /home/user/.cache/huggingface:/home/user/.cache/huggingface -e HOME=/home/user -e HF_HOME=/home/user/.cache/huggingface -e HF_HUB_CACHE=/home/user/.cache/huggingface/hub -w /home/user ${IMAGE} huggingface-cli download ${HF_REPO} ${MMPROJ_FILE}); echo \"  mmproj: \$MMPROJ_DL\""); \
+  $([ -n "${MMPROJ_FILE}" ] && echo "MMPROJ_DL=\$(docker run --rm --user \$(id -u):\$(id -g) -v \$HOME/.cache/huggingface:\$HOME/.cache/huggingface -e HOME=\$HOME -e HF_HOME=\$HOME/.cache/huggingface -e HF_HUB_CACHE=\$HOME/.cache/huggingface/hub -w \$HOME ${IMAGE} huggingface-cli download ${HF_REPO} ${MMPROJ_FILE}); echo \"  mmproj: \$MMPROJ_DL\""); \
   echo; echo 'Run this on the Jetson (SSH in first, or run as-is from here):'; \
   $(if [ "$SERVER" = "1" ]; then
     MMPROJ_FLAG=$([ -n "${MMPROJ_FILE}" ] && echo '--mmproj \"\$MMPROJ_DL\"' || echo "")

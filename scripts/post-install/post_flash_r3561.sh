@@ -5,8 +5,7 @@
 
 set -euo pipefail
 
-REPO_DIR="/home/user/Projects/infrastructure/xavier"
-XAVIER_HOST="user@192.0.2.10"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 echo "=========================================="
 echo "  Xavier Post-Flash Setup (r35.6.1)"
@@ -44,10 +43,11 @@ echo "Board rebooting... wait 30s then reconnect"
 sleep 30
 echo
 
-# Step 4: NOPASSWD sudo
-echo "=== Step 4: NOPASSWD sudo for user ==="
-echo 'user ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/90-user-nopasswd
-sudo chmod 440 /etc/sudoers.d/90-user-nopasswd
+# Step 4: NOPASSWD sudo (for the account running this script)
+ME="$(id -un)"
+echo "=== Step 4: NOPASSWD sudo for $ME ==="
+echo "$ME ALL=(ALL) NOPASSWD: ALL" | sudo tee "/etc/sudoers.d/90-$ME-nopasswd"
+sudo chmod 440 "/etc/sudoers.d/90-$ME-nopasswd"
 echo
 
 # Step 5: Install CUDA 12.4 toolkit (corupta confirmed on r35.6.1)

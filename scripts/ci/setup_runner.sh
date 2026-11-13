@@ -14,7 +14,7 @@
 #   - Pass via: --token <TOKEN>  OR  export GH_RUNNER_TOKEN=<TOKEN>
 #
 # Usage:
-#   bash scripts/ci/setup_runner.sh --token <TOKEN> [--name xavier-ci] [--labels xavier,linux,ARM64]
+#   bash scripts/ci/setup_runner.sh --token <TOKEN> --repo <owner/name> [--name xavier-ci] [--labels xavier,linux,ARM64]
 #   bash scripts/ci/setup_runner.sh --help
 #
 # After setup, the runner will pick up jobs from .github/workflows/xavier-lite-tests.yml
@@ -22,7 +22,7 @@
 
 set -euo pipefail
 
-REPO="${GITHUB_REPOSITORY:-user/xavier}"
+REPO="${GITHUB_REPOSITORY:-}"   # owner/name; no built-in default (--repo or GITHUB_REPOSITORY)
 RUNNER_VERSION="${RUNNER_VERSION:-2.319.1}"  # Matches GitHub-hosted
 RUNNER_HOME="${RUNNER_HOME:-/opt/actions-runner}"
 RUNNER_NAME="${RUNNER_NAME:-xavier-ci}"
@@ -62,6 +62,10 @@ RUNNER_TOKEN="${RUNNER_TOKEN:-${GH_RUNNER_TOKEN:-}}"
 
 # ─── preflight checks ──────────────────────────────────────────────────────────
 
+if [[ -z "$REPO" ]]; then
+    echo "ERROR: the GitHub repository (owner/name) is required: --repo <owner/name> or export GITHUB_REPOSITORY" >&2
+    exit 1
+fi
 if [[ -z "$RUNNER_TOKEN" ]]; then
     echo "ERROR: --token is required (or set GH_RUNNER_TOKEN env var)" >&2
     echo "Generate one at: https://github.com/${REPO}/settings/actions/runners/new" >&2

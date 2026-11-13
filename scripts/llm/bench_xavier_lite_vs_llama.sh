@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-REPO_DIR="${REPO_DIR:-/home/user/Projects/infrastructure/xavier}"
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 RESULTS_DIR="$REPO_DIR/docs/research/benchmarks"
 mkdir -p "$RESULTS_DIR"
 DATE=$(date +%Y%m%d-%H%M%S)

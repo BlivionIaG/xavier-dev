@@ -30,7 +30,7 @@
 # shared with the GPU). Needs `cuda12-env` / /usr/local/cuda-12.2 from the xavier_cuda
 # Ansible role.
 #
-# Env: XAVIER_HOST (default xavier; the old user@192.0.2.10 is stale),
+# Env: XAVIER_HOST or XOS_BOARD_HOST (no default; an ssh alias or user@host),
 #      LLAMA_REF (default aa75ff323 = master 2026-11-10, b12270-12),
 #      BUILD_JOBS (4), BENCH_REPS (3), MODEL_DIR (/mnt/llm-models),
 #      BASELINE_IMAGE (dustynv/llama_cpp:r35.4.1), BENCH_MODELS (space separated file
@@ -38,7 +38,10 @@
 
 set -euo pipefail
 
-HOST="${XAVIER_HOST:-xavier}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../xavier_os/ship/lib/xos-env.sh
+. "$HERE/../../xavier_os/ship/lib/xos-env.sh"
+HOST=$(xos_need_cfg "the board's ssh alias or user@host" XAVIER_HOST XOS_BOARD_HOST) || exit 2
 STEP="${1:-all}"
 export LLAMA_REF="${LLAMA_REF:-aa75ff323}"
 export BUILD_JOBS="${BUILD_JOBS:-4}"
