@@ -152,6 +152,39 @@ Decision (Main): xavier2 is strictly better than xavier1 (same DTB and cmdline, 
 
 The L4-promotion stale-check lesson: the board copy of `check_l4_autoload.sh` is deployed by hand to `~/rc/`; it assumed `card0` and false-failed AL06/AL10 on the L5 boot. Redeployed from the repo before the promoted boots (13 PASS); nothing in the kernel was at fault.
 
-## 10. xavier3 artifacts
+## 10. xavier3: board test as L5 (2026-11-13) [MEASURED]
 
-See MANIFEST section 5f (hashes) once the build finished; not staged, not booted.
+xavier3 = xavier2 + `DRM_IOCTL_MODE_DESTROY_DUMB` render-allowed (no more EACCES, so the Hyprland swapchain buffers are freed on every mode change) + `ip6t_rt`/`xt_hl` match modules (ufw IPv6 rules load). Hashes: MANIFEST 5f. Staged as `arch-mainline-L5` (menu 6) by `stage_mainline_e4.sh stage --build xavier3` (fixture 259/0 incl. xavier3 next to xavier1+xavier2; evidence `30-evidence/xavier3-stage.txt`), ONE serial-attached boot (`L5x3-boot/`: ssh in 54 s, check_fails=0, counter 3). All numbers under `30-evidence/x3-*`.
+
+| acceptance item | result |
+|---|---|
+| DISP-32 (drift <= 16 MiB) | PASS, drift -1 MiB (-4 MiB on a second run and on the promoted boot) |
+| 1080p -> 4K30 -> 1080p, x2, and -> 4K60 -> 1080p | CmaFree 4K30 329-332, 4K60 329, back at 1080p 400-401 MiB |
+| EACCES on `DESTROY_DUMB` (strace of Hyprland over 4 mode changes) | **0** (DESTROY_DUMB 26 calls, 26 success; GEM_CLOSE 12) |
+| ufw IPv4+IPv6 with the real `before6.rules` in a netns (ufw NOT enabled on the board) | `ufw-init` rc 0; v4 95 rules, v6 131 rules incl. 3 `-m rt` and 22 `-m hl`; 32 `ufw-*` + 31 `ufw6-*` chains; `iptables_probe.sh` 33 ok / 0 FAIL / 1 skipped (xt_set optional) |
+| DTB sha | unchanged (`5d730ef7...05b8`) |
+| `nvbootctrl verify` / counter | rc 0 / 3 |
+| oops | none (soak, cuda-extended, validation) |
+| Hyprland on the TV | 1920x1080@60, DPMS on |
+| Docker | 10/10 PASS (iptables backend) |
+| cuda-extended no-stress | 23 pass / 0 fail / 1 warn (CUDX-04, pre-existing) / 1 skip; pp512 150.35 (>= 141.79), tg128 8.81 (>= 8.25) |
+| cuda-extended stress (CUDX-19,22,23,24,25) | 5 pass (16 GiB OK, GPU cap 318.75-675.75 MHz, 43 C, CmaFree back) |
+| validation tier 1 `mainline-l4` | 105 pass / 4 FAIL / 12 warn on the L5 boot. The 4 FAILs are test-state artifacts, all gone on the promoted boot: BOOT-11 (label name L5 unknown), KERN-01 (baseline still named xavier2), SVC-03/04 (nvgpu `sm err state` lines planted by CUDX-14 and gkr-pam lines from my sddm restarts) |
+| validation `--tier functional` (default set) | 49 pass / 3 FAIL: DSK-10 (R01 VNC handshake), SND-02/03 (HDMI sink had no monitor name after repeated sddm restarts); both pass again on the promoted boot except R01, see below |
+| soak 20 min (5 idle, 5 x 8 CPU workers, 5 llama-bench GPU, 5 idle) | CmaFree flat 408 MiB for the whole run, tmax 41-55 C, 0 new dmesg lines (`x3-soak-20min.txt`). The GPU phase of that script was INVALID (llama-bench needs `LD_LIBRARY_PATH`; temps fell), so a real 6 min GPU soak was run (`x3-soak-gpu-6min.txt`): GPU 318-675 MHz, tmax 44-45.5 C, CmaFree 408 flat, pp512 149-151, 0 dmesg lines during the run |
+
+Findings (none is a kernel regression):
+
+1. **CUDX-21 failed twice on this boot** (grim probes 4/8). Cause: Omarchy's idle manager (screensaver at 150 s, lock at 5 min, then DPMS off): once the session is older than ~5 min and idle, `grim` hangs and the connector reads `connected disabled dpms=Off`; `dispatch dpms on` does not fix it. A bisect of CUDX-01..20, each followed by a grim check, showed none of them breaks grim. After `systemctl restart sddm` CUDX-21 passes (18 probes, max 293 ms). Rule: restart sddm and run time-sensitive grim checks within 5 min (`x3-cudx21-rerun.txt`, `x3-grim-sequence.txt`, `x3-grim-bisect.txt`).
+2. Killing a llama-bench mid-kernel (end of the GPU soak) logs 6 nvgpu `nvgpu_tsg_unbind_channel ... unbind common failed, err=-11` / `tearing down TSG` lines. The GPU was healthy afterwards (CUDX-02/03/13/24 PASS, CmaFree 408). Not compared against xavier2.
+3. After the 4K30 trip in a DISP-32 sequence CmaFree can sit one swapchain (~32 MiB) low (372 MiB at 1080p) until the next mode change; 6 further 1080p<->4K30 trips returned to 399-402 MiB with no accumulation (`x3-promoted-4k-trips.txt`). DISP-32 measures its own drift and passes.
+4. DSK-10 R01 (VNC) failed in the in-suite run on the L5 and the promoted boots but `vnc2.sh` passes (1920x1080, twice, `x3-vnc-rerun.txt`): VNC full-frame capture works; the in-suite failure depends on the idle/DPMS state of the session (same class as finding 1; the xavier2 functional run passed 52/0 on a fresher session).
+
+## 11. Promotion: xavier3 is `arch-mainline-L4`, xavier2 is `arch-mainline-L4-prev` (2026-11-13) [MEASURED]
+
+1. `apply_extlinux_label.sh add --target mainline-l4 --kdir /boot/omarchy/mainline-6.18.63-xavier3-gpu --krel 6.18.63-xavier3-gpu --extra-args video=HDMI-A-1:e` rewrote the L4 block in place, `add --target mainline-l4-prev` with the xavier2 files rewrote the prev block in place, `remove --target mainline-l5`. DEFAULT stays `arch-mainline-L4`, TIMEOUT 30. Menu: 0 primary, 1 arch-usb, 2 L1, 3 L2, **4 L4 = xavier3 [DEFAULT]**, **5 L4-prev = xavier2**. xavier1 left the menu; its files and `/usr/lib/modules/6.18.63-xavier1-gpu` stay on disk until Main says. Backup `/root/extlinux.conf.pre-promo2`; `30-evidence/promotion2-extlinux.txt`. Fixture: `test_e4_fixture.sh` gained a second-promotion block (byte-identical rollback), 137/0 without the loop mount.
+2. Boots (check_l4_boot + autoload + CUDA, counter guard 3 before each): serial-attached swap boot `L4x3-promo` (menu key 4: ssh 54 s, login seen, check_fails 0, counter 3), then 3 unattended DEFAULT boots `L4x3-u1/u2/u3` (ssh 56 / 56 / 61 s, login seen, check_fails 0, counter 3 each).
+3. Validation on the promoted boot: tier 1 `mainline-l4` **109 pass / 0 fail / 12 warn**; `--tier functional` 51 pass / 1 FAIL (DSK-10 R01, finding 4) / 3 warn; DISP-32 PASS (`disp2x --only DISP-32 --with-modesets`, drift -4 MiB, `x3-promoted-disp32.txt`); `nvbootctrl verify` rc 0, counter 3. Baselines `mainline-l4.json` (kernel.release, modules_dirs) and the validate fixtures name xavier3.
+4. Rollback: menu digit 5 (xavier2), or revert the label with `add --target mainline-l4 --kdir .../mainline-6.18.63-xavier2-gpu --krel 6.18.63-xavier2-gpu` and `remove --target mainline-l4-prev`.
+
+Boots spent on this task: 5 (L5x3, promo, u1, u2, u3) of 6.

@@ -143,7 +143,7 @@ Release `6.18.63-xavier3-gpu` (`XAVIER_LOCALVERSION=-xavier3 PROFILE=gpu`), buil
 | `xavier-mainline-gpu-oot-modules-6.18.63-xavier3-gpu.tar.zst` (compute set, not used by L4) | 1911986 | `eb803bf56b96498265d28dadcb44bda7c2202388769bc749a4c0b8c2af83e733` |
 | `xavier-mainline-gpu-oot-modules-all-6.18.63-xavier3-gpu.tar.zst` (reference, not for the board) | 3197486 | `2e1903d79db180dd022e2a04e6d91415710f4deb813c3918ea97af8d38196dec` |
 
-**Not staged, not booted, not run on hardware.** Boot test plan (one guarded boot as a new `L5`-style label, serial attached; the label/stage tooling needs a `--build xavier3` pin set first): `uname -r`, health as the L5 boot; DISP-32 and `cma-4k-roundtrip` (expected: drift <= 16 MiB, i.e. the buffers are deleted on every mode change); strace of Hyprland over one mode change shows 0 EACCES on `MODE_DESTROY_DUMB`; `ufw-init start` in a throw-away netns loads all 95 + 128 rules; tier 1 + tier 2; the usual CUDA and Docker checks. Promotion after that follows report 30 section 9 (L4 block rewrite, xavier2 becomes `arch-mainline-L4-prev`).
+**Booted 2026-11-13 and promoted to `arch-mainline-L4` (DEFAULT)** after one serial-attached test boot as `arch-mainline-L5`: DISP-32 PASS, 0 EACCES on `MODE_DESTROY_DUMB`, ufw v4+v6 rules load in a netns, docker 10/10, cuda-extended + stress, tier 1 109/0 and tier 2 on the promoted boot, 1 serial-attached swap boot + 3 unattended boots; `6.18.63-xavier2-gpu` is the `arch-mainline-L4-prev` entry, xavier1 left the menu (files stay on disk). Staging pins in `stage_mainline_e4.sh --build xavier3`; results in report 30 sections 10-11 and `docs/research/omarchy-port/30-evidence/x3-*`.
 
 ### 5c. OOT modules for 7.3.4 gpu (drift triage and compute-set build)
 

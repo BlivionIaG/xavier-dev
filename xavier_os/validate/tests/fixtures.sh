@@ -56,7 +56,7 @@ _profile_vars() {
       KREL=6.18.63-xavier1-gpu ROOTDEV=nvme0n1p1 ROOTUUID=$APP NCPU=8 DTMODEL='NVIDIA Jetson AGX Xavier Developer Kit' ASSIGN=3
       CMDLINE="root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7" ;;
     mainline-l4)
-      KREL=6.18.63-xavier2-gpu ROOTDEV=nvme0n1p1 ROOTUUID=$APP NCPU=8 DTMODEL='NVIDIA Jetson AGX Xavier Developer Kit' ASSIGN=3
+      KREL=6.18.63-xavier3-gpu ROOTDEV=nvme0n1p1 ROOTUUID=$APP NCPU=8 DTMODEL='NVIDIA Jetson AGX Xavier Developer Kit' ASSIGN=3
       CMDLINE="root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv,tegra_drm video=HDMI-A-1:e" ;;
   esac
   if [[ $P == rescue ]]; then BR=$D/mnt/xavier-nvme-app; BRP=/mnt/xavier-nvme-app; else BR=$D; BRP=; fi
@@ -72,6 +72,7 @@ g_boot() {
   fx_bw /boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1 MLIMAGE; fx_bw /boot/omarchy/mainline-6.18.63/tegra194-p2972-0000.dtb MLDTB
   fx_bw /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu MLGPUIMAGE; fx_bw /boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb MLGPUDTB
   fx_bw /boot/omarchy/mainline-6.18.63-xavier2-gpu/Image-6.18.63-xavier2-gpu MLGPU2IMAGE; fx_bw /boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb MLGPU2DTB
+  fx_bw /boot/omarchy/mainline-6.18.63-xavier3-gpu/Image-6.18.63-xavier3-gpu MLGPU3IMAGE; fx_bw /boot/omarchy/mainline-6.18.63-xavier3-gpu/tegra194-p2972-0000.dtb MLGPU3DTB
   fx_bw /boot/extlinux/extlinux.conf "TIMEOUT 30
 DEFAULT arch-mainline-L4
 
@@ -109,17 +110,17 @@ LABEL arch-mainline-L2
 
 # BEGIN xavier-arch-mainline-L4
 LABEL arch-mainline-L4
-      MENU LABEL Arch Linux ARM (NVMe, mainline 6.18.63-xavier2-gpu, E4 display + CUDA)
-      LINUX /boot/omarchy/mainline-6.18.63-xavier2-gpu/Image-6.18.63-xavier2-gpu
-      FDT /boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb
+      MENU LABEL Arch Linux ARM (NVMe, mainline 6.18.63-xavier3-gpu, E4 display + CUDA)
+      LINUX /boot/omarchy/mainline-6.18.63-xavier3-gpu/Image-6.18.63-xavier3-gpu
+      FDT /boot/omarchy/mainline-6.18.63-xavier3-gpu/tegra194-p2972-0000.dtb
       APPEND root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M video=HDMI-A-1:e
 # END xavier-arch-mainline-L4
 
 # BEGIN xavier-arch-mainline-prev-L4
 LABEL arch-mainline-L4-prev
-      MENU LABEL Arch Linux ARM (NVMe, mainline 6.18.63-xavier1-gpu, L4-prev rollback)
-      LINUX /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu
-      FDT /boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb
+      MENU LABEL Arch Linux ARM (NVMe, mainline 6.18.63-xavier2-gpu, L4-prev rollback)
+      LINUX /boot/omarchy/mainline-6.18.63-xavier2-gpu/Image-6.18.63-xavier2-gpu
+      FDT /boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb
       APPEND root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M video=HDMI-A-1:e
 # END xavier-arch-mainline-prev-L4"
   local k
@@ -139,6 +140,7 @@ PARTUUID=$APP"
   for k in 5.10.216-tegra 6.18.63-xavier1; do fx_w "/usr/lib/modules/$k/modules.dep" "x"; done
   [[ $P != mainline-l3 && $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier1-gpu/modules.dep x
   [[ $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier2-gpu/modules.dep x
+  [[ $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier3-gpu/modules.dep x
   local rsrc=/dev/$ROOTDEV
   # mainline without initramfs shows the pseudo source /dev/root; the real device is named by /sys/dev/block/<major:minor> (measured on L4)
   if _ml; then rsrc=/dev/root; fx_ln "../../devices/platform/bus@0/14100000.pcie/pci0004:00/0004:00:00.0/0004:01:00.0/nvme/nvme0/nvme0n1/$ROOTDEV" /sys/dev/block/259:1; fi

@@ -20,9 +20,11 @@ SKIP_LOOP=${SKIP_LOOP:-0}
 ART3=${E3_ART:-$HOME/xavier-build/mainline/out/6.18.63-gpu}
 ART4=${E4_ART:-$HOME/xavier-build/DisplayCuda/work/out/6.18.63-gpu}
 ART5=${E5_ART:-$HOME/xavier-build/DockerKernel/work/out/6.18.63-gpu}     # the xavier2 (stabilization, L5) boot/modules/display tarballs; the L5 stage tests are skipped when absent
+ART6=${E6_ART:-$HOME/xavier-build/DockerKernel/work3/out/6.18.63-gpu}    # the xavier3 boot/modules/display tarballs; the xavier3 stage tests are skipped when absent
 ART3OOT=${E3_OOT_ART:-$HOME/xavier-build/NvhostCtrl/out}
 KREL=6.18.63-xavier1-gpu
 KREL2=6.18.63-xavier2-gpu
+KREL3=6.18.63-xavier3-gpu
 T=$(mktemp -d "${TMPDIR:-/tmp}/e4fixture.XXXXXX")
 LOOP=
 PASS=0 FAIL=0
@@ -276,6 +278,19 @@ EOF
   check "  status of the promoted L4 verifies (xavier2 files named in the block)" bash -c "bash '$LABEL' status --target mainline-l4 --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --extlinux '$X' >/dev/null"
   check "remove L4-prev: the promoted state is exactly back" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' remove --target mainline-l4-prev >/dev/null && [[ \$(cat '$X') == '$post' ]]"
   check "rollback by rewriting L4 back to xavier1: the file is byte-identical to the pre-promotion state" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && [[ \$(cat '$X') == '$pre' ]]"
+
+  # ---- second promotion (xavier3 into L4, xavier2 moves to L4-prev, xavier1 leaves the menu; its files stay on disk): both blocks rewritten IN PLACE
+  local K3=/boot/omarchy/mainline-6.18.63-xavier3-gpu
+  lab add --target mainline-l4 --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=HDMI-A-1:e' >/dev/null
+  lab add --target mainline-l4-prev --extra-args 'video=HDMI-A-1:e' >/dev/null
+  local s2; s2=$(cat "$X")
+  check "promote 2: L4 block to xavier3" lab add --target mainline-l4 --kdir "$K3" --krel 6.18.63-xavier3-gpu --extra-args 'video=HDMI-A-1:e'
+  check "promote 2: L4-prev block to xavier2 (rewritten in place)" lab add --target mainline-l4-prev --kdir "$K2" --krel 6.18.63-xavier2-gpu --extra-args 'video=HDMI-A-1:e'
+  check "  L4 = xavier3, L4-prev = xavier2, no xavier1 path left, DEFAULT and TIMEOUT untouched, order L4 then L4-prev" bash -c "l4=\$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' '$X'); pv=\$(awk '/BEGIN xavier-arch-mainline-prev-L4/{f=1} f{print} /END xavier-arch-mainline-prev-L4/{exit}' '$X'); [[ \$l4 == *'LINUX $K3/Image-6.18.63-xavier3-gpu'* && \$pv == *'LINUX $K2/Image-6.18.63-xavier2-gpu'* && \$pv == *'FDT $K2/tegra194-p2972-0000.dtb'* ]] && ! grep -q 'mainline-6.18.63-gpu' '$X' && grep -qx 'DEFAULT arch-mainline-L4' '$X' && grep -qx 'TIMEOUT 30' '$X' && bash '$LABEL' status --extlinux '$X' | grep -Fx -e '  1 = arch-mainline-L4  [DEFAULT]' -e '  2 = arch-mainline-L4-prev' | wc -l | grep -qx 2"
+  check "  status of the promoted L4 (xavier3) and of L4-prev (xavier2) verify" bash -c "bash '$LABEL' status --target mainline-l4 --kdir '$K3' --krel 6.18.63-xavier3-gpu --partuuid '$P' --extlinux '$X' >/dev/null && bash '$LABEL' status --target mainline-l4-prev --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --extlinux '$X' >/dev/null"
+  check "rollback of promotion 2 (prev back to xavier1, L4 back to xavier2): byte-identical to the state before it" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4-prev --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && $SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --kdir '$K2' --krel 6.18.63-xavier2-gpu --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && [[ \$(cat '$X') == '$s2' ]]"
+  lab remove --target mainline-l4-prev >/dev/null
+  lab add --target mainline-l4 --extra-args 'video=HDMI-A-1:e' >/dev/null
   lab remove --target mainline-l4 >/dev/null; $SUDO sed -i 's/^DEFAULT .*/DEFAULT primary/' "$X"
   check "promotion tests cleaned up: stock file restored" bash -c "[[ \$(sha256sum <'$X') == '$stock' ]]"
   check_fail "unknown target mainline-l9 refused" bash "$LABEL" render --target mainline-l9 --partuuid "$P" --extlinux "$X"
@@ -517,6 +532,35 @@ loop_tests() {
     snap 11; cmp -s "$T/snap.0" "$T/snap.11" && ok "  fixture identical to the original after unstaging both" || { bad "  fixture differs after unstaging both"; diff "$T/snap.0" "$T/snap.11" | head; }
   else
     echo "skip L5/xavier2 stage tests: no xavier2 tarballs in $ART5 (E5_ART)"
+  fi
+
+  # ---- xavier3 (report 30 sec 8): staged NEXT to xavier1 and xavier2; unstaging it never touches either
+  if [[ -f $ART6/xavier-mainline-gpu-boot-$KREL3.tar.zst && -f $ART6/xavier-mainline-gpu-modules-$KREL3.tar.zst && -f $ART6/xavier-mainline-gpu-oot-modules-display-$KREL3.tar.zst && -f $ART5/xavier-mainline-gpu-boot-$KREL2.tar.zst ]]; then
+    mkdir -p "$T/art3" "$T/art2"; for f in boot modules oot-modules-display; do cp "$ART6/xavier-mainline-gpu-$f-$KREL3.tar.zst" "$T/art3/"; cp "$ART5/xavier-mainline-gpu-$f-$KREL2.tar.zst" "$T/art2/"; done
+    D3=boot/omarchy/mainline-6.18.63-xavier3-gpu
+    check_fail "xavier3: the xavier2 tarballs are not accepted as xavier3 (names/pins differ)" st stage --build xavier3 --dir "$T/art2"
+    check "xavier3: stage --dry-run" st stage --build xavier3 --dir "$T/art3" --dry-run
+    st stage --dir "$T/art" >/dev/null && st stage --build xavier2 --dir "$T/art2" >/dev/null && ok "  xavier1 + xavier2 staged" || bad "  staging xavier1/xavier2 failed"
+    snap 12
+    check "xavier3: stage next to the other two" st stage --build xavier3 --dir "$T/art3"
+    snap 13
+    [[ -z $(comm -23 <(sort "$T/snap.12") <(sort "$T/snap.13")) ]] && ok "  nothing of xavier1/xavier2 changed or vanished" || { bad "  staging xavier3 changed an older build"; comm -23 <(sort "$T/snap.12") <(sort "$T/snap.13") | head -5; }
+    $SUDO mount -o ro "$LOOP" "$T/mnt"
+    check "  xavier3 Image and padded DTB in their own directory" bash -c "test -f '$T/mnt/$D3/Image-$KREL3' && test -f '$T/mnt/$D3/tegra194-p2972-0000.dtb' && test ! -e '$T/mnt/$D3/Image-$KREL2'"
+    check "  xavier3 padded DTB is byte-identical to xavier2's" bash -c "cmp '$T/mnt/$D3/tegra194-p2972-0000.dtb' '$T/mnt/boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb'"
+    check "  xavier3 has the ufw-v6 match modules (ip6t_rt, xt_hl) and xavier2 does not" bash -c "cd '$T/mnt/usr/lib/modules' && find '$KREL3/kernel' -name 'ip6t_rt.ko*' | grep -q . && find '$KREL3/kernel' -name 'xt_hl.ko*' | grep -q . && ! find '$KREL2/kernel' -name 'xt_hl.ko*' | grep -q ."
+    check "  xavier3 OOT set merged (tegra-drm, nvgpu, nvmap, host1x, host1x-nvhost)" bash -c "cd '$T/mnt/usr/lib/modules/$KREL3/updates' && test -f drivers/gpu/drm/tegra/tegra-drm.ko && test -f nvgpu.ko && test -f drivers/video/tegra/nvmap/nvmap.ko && test -f drivers/gpu/host1x/host1x.ko && test -f drivers/gpu/host1x-nvhost/host1x-nvhost.ko"
+    $SUDO umount "$T/mnt"
+    check "xavier3: stage again" st stage --build xavier3 --dir "$T/art3"
+    ! grep -q -E 'wrote |extract |\[dry-run\]' "$T/last.out" && ok "  second run wrote nothing" || { bad "  second run wrote something"; cat "$T/last.out"; }
+    check "xavier3: status runs" st status --build xavier3 --dir "$T/art3"
+    grep -q 'sha256 OK' "$T/last.out" && ok "  status reports the xavier3 pins as OK" || bad "  status does not report sha256 OK"
+    check "xavier3: unstage (the rollback)" st unstage --build xavier3
+    snap 14; cmp -s "$T/snap.12" "$T/snap.14" && ok "  fixture identical to the xavier1+xavier2 state after unstaging xavier3" || { bad "  fixture differs after unstaging xavier3"; diff "$T/snap.12" "$T/snap.14" | head; }
+    st unstage --build xavier2 >/dev/null; st unstage >/dev/null
+    snap 15; cmp -s "$T/snap.0" "$T/snap.15" && ok "  fixture identical to the original after unstaging all three" || { bad "  fixture differs after unstaging all three"; diff "$T/snap.0" "$T/snap.15" | head; }
+  else
+    echo "skip xavier3 stage tests: tarballs missing in $ART6 (E6_ART) or $ART5"
   fi
   check "e2fsck -fn on the fixture is clean" $SUDO e2fsck -fn "$LOOP"
 }

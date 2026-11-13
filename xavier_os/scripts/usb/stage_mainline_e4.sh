@@ -34,8 +34,8 @@
 #   stage_mainline_e4.sh docker on|off          enable/disable docker.socket (socket activation; the config overlay's xavier-dockerd picks the firewall backend, report 27)
 #   stage_mainline_e4.sh print loader|unit|conf|backend|rule|dockerd|dropin   show one payload (no root needed)
 # Options: --dir DIR  --pkgdir DIR  --compat V  --root DIR (an already mounted rootfs tree; fixtures)  --replace  --force  --dry-run  -h
-#          --build xavier1|xavier2   which kernel build stage/unstage/status act on (default xavier1 = 6.18.63-xavier1-gpu, label L4; xavier2 = 6.18.63-xavier2-gpu, label L5:
-#                                    own /boot/omarchy dir, own modules dir, own tarballs; the other build is never touched). Same as env E4_BUILD.
+#          --build xavier1|xavier2|xavier3  which kernel build stage/unstage/status act on (default xavier1 = 6.18.63-xavier1-gpu, label L4; xavier2 = 6.18.63-xavier2-gpu; xavier3 =
+#                                    6.18.63-xavier3-gpu (report 30 sec 8): own /boot/omarchy dir, own modules dir, own tarballs; the other builds are never touched). Same as env E4_BUILD.
 # Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP KDIR_REL (override a pin of the chosen build), E4_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
 #
 # The sha256 below are the artifacts of 2026-11-12: boot/modules from build-host ~/xavier-build/mainline/out/6.18.63-gpu/SHA256SUMS.kernel (E3, unchanged),
@@ -70,7 +70,16 @@ pick_build() {
       : "${SHA_DTB:=5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}"       # padded tegra194-p2972-0000.dtb: byte-identical to xavier1's (no DT patch changed)
       : "${SHA_DEP:=100de33cf64dc5dc1bd780df92fe2f28f6353bfe2183a17242ca8579f7dd06a0}"       # merged modules.dep (the display OOT tarball's, 964 lines)
       : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier2-gpu}" ;;
-    *) die "--build $BUILD: expected xavier1 (L4) or xavier2 (L5)" ;;
+    xavier3)
+      : "${KREL:=6.18.63-xavier3-gpu}"
+      : "${SHA_BOOT:=bf665891935cf1e60b3715b2323bdb2c0d538daed169380491c69f87ac332530}"
+      : "${SHA_MODS:=177797d65fa67ea0364b1e13e78daf7bbd1aed93e0b956ff0a81efcf2e8a8ac4}"       # has ip6t_rt.ko / xt_hl.ko (ufw before6.rules)
+      : "${SHA_OOT:=9368e972766c9aaf4e95d828558e7c6d4fd3492d6206e6cf82c6daa7dcce3661}"       # ...-oot-modules-display-<krel>.tar.zst (same OOT source as xavier2, rebuilt for this release string)
+      : "${SHA_IMAGE:=c029106061f4f138ada9e6f03d7b59f5cae2ddf3d95d3bb2a25705f94b5195f5}"     # Image-6.18.63-xavier3-gpu inside the boot tarball (DRM DESTROY_DUMB render-allowed, xavier-0002)
+      : "${SHA_DTB:=5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}"       # padded tegra194-p2972-0000.dtb: byte-identical to xavier1's and xavier2's
+      : "${SHA_DEP:=f3b4619b248330db8488fd718d611331d77e5f4f703d37a120dbb9711501425a}"       # merged modules.dep (the display OOT tarball's, 966 lines)
+      : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier3-gpu}" ;;
+    *) die "--build $BUILD: expected xavier1 (L4), xavier2 or xavier3" ;;
   esac
   TAR_BOOT=xavier-mainline-gpu-boot-$KREL.tar.zst
   TAR_MODS=xavier-mainline-gpu-modules-$KREL.tar.zst
@@ -101,7 +110,7 @@ while (($#)); do
     --dir) (($# >= 2)) || die "--dir needs a directory"; DIR=${2%/}; shift 2 ;;
     --pkgdir) (($# >= 2)) || die "--pkgdir needs a directory"; PKGDIR=${2%/}; shift 2 ;;
     --compat) (($# >= 2)) || die "--compat needs 12.6|12.9|both|none"; COMPAT=$2; shift 2 ;;
-    --build) (($# >= 2)) || die "--build needs xavier1|xavier2"; BUILD=$2; shift 2 ;;
+    --build) (($# >= 2)) || die "--build needs xavier1|xavier2|xavier3"; BUILD=$2; shift 2 ;;
     --root) (($# >= 2)) || die "--root needs a mounted rootfs directory"; ROOT=${2%/}; shift 2 ;;
     --replace) REPLACE=1; shift ;;
     --force) FORCE=1; shift ;;
