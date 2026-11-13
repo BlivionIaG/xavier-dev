@@ -18,7 +18,7 @@ BROKEN rows: `D06` (software-only desktop), `X03` (no host firewall: ufw not ena
 
 **Top 10 to fix, by impact** (current priorities, 2026-11-13):
 
-1. **Audio audibility** (`A02`): HDMI sink, ELD and a RUNNING 440 Hz stream are proven, nobody has heard it (`MAN-01`).
+1. ~~Audio audibility (`A02`)~~: **confirmed by the user 2026-11-13 ("audio works")**. Remaining audio items: the default sink is chosen by hand (HDMI3 sink, 71 % volume), the ELD is invalid when the TV is off or plugged late, analog output and microphone are untested (`A03`).
 2. **USB keyboard/mouse in the default software session and at SDDM/lock** (`I01`): a Logitech wireless receiver was verified 2026-11-13 in the GPU-composited session (keyboard 90 events, mouse 1288 events, cursor moved); wired keyboard, SDDM/lock-screen typing and the software session are not exercised.
 3. **ufw enable decision** (`C06`/`X03`): rules load (v4 95 + v6 131 in a netns on `-xavier3-gpu`), ufw is not enabled, so there is no host firewall and Docker published ports bypass it. User decision.
 4. **GPU-composited Hyprland** (`D06`): the desktop renders on the CPU (llvmpipe), the GPU is idle for it (open render stack is a long-term item).
@@ -31,7 +31,7 @@ BROKEN rows: `D06` (software-only desktop), `X03` (no host firewall: ufw not ena
 
 Fixed since the last list (kept for the record): `CU21` CMA leak (0405 + `DESTROY_DUMB` render-allow, DISP-32 PASS, 26 `DESTROY_DUMB` / 0 EACCES); Docker runs on the iptables backend on `-xavier2/3-gpu` (the `xavier-dockerd` nftables-backend wrapper is kept only for kernels without `xt_MASQUERADE`); cold boot without the key (`B11`).
 
-**Top 10 never tested** (NOT-TESTED rows): `V06` 12 h soak result / update drill / security audit (soak in progress); `A02` audibility by a human (WORKS-WITH-CAVEAT, listening missing); `I01` physical USB keyboard/mouse; `D04` real hotplug; `C04` GPU/CUDA in containers; `CU24` PyTorch/ONNX/OpenCV (and `CU13` Nsight, `CU27` CUDA 12.4+); `O13` `omarchy-update` end to end; `M03` weekly security-update timer; `S04` NVMe throughput on mainline; `D07` hardware video decode/encode (also `P05`/`CU18` MAXN: not approved; `B09` hang recovery never needed).
+**Top 10 never tested** (NOT-TESTED rows): `V06` 12 h soak result / update drill / security audit (no full soak completed yet); `I01` typing at the lock screen/SDDM, a wired keyboard and the software session (a wireless receiver works in the GPU session); `D04` real hotplug; `C04` GPU/CUDA in containers; `CU24` PyTorch/ONNX/OpenCV (and `CU13` Nsight, `CU27` CUDA 12.4+); `O13` `omarchy-update` end to end; `M03` weekly security-update timer; `S04` NVMe throughput on mainline; `D07` hardware video decode/encode (also `P05`/`CU18` MAXN: not approved; `B09` hang recovery never needed).
 
 ## How to read / how to update
 
@@ -169,7 +169,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
 |---|---|---|---|---|---|---|
 | A01 | HDA (tegra-hda) + APE sound cards enumerate | WORKS | both | `AUD-01` `AUD-03` PASS | - | [VAL-L4] |
-| A02 | HDMI audio to the TV: valid ELD, PipeWire HDMI sink, tone playback | WORKS-WITH-CAVEAT | L4 | `AUD-02` PASS (`LG TV SSCR2`); `pw-play --target ...HDMI3__sink` 440 Hz 5 s exit 0, ALSA stream RUNNING | **Audibility not confirmed by a human**; default sink is the stereo fallback; ELD invalid when the TV is off or plugged late | [R25 §11.2][R25] |
+| A02 | HDMI audio to the TV: valid ELD, PipeWire HDMI sink, tone playback | WORKS-WITH-CAVEAT | L4 | `AUD-02` PASS (`LG TV SSCR2`); `pw-play --target ...HDMI3__sink` 440 Hz 5 s exit 0, ALSA stream RUNNING; **user confirmed audible sound from the TV on 2026-11-13 ("audio works")**; board read 2026-11-13 ~16:00Z: default sink is `alsa_output.platform-3510000.hda.HiFi__HDMI3__sink` (hw:HDA,8) at volume 0.71 | Default sink was selected by hand (not by a package default); ELD invalid when the TV is off or plugged late; what the user played is not recorded; analog output and microphone untested (`A03`) | [R25 §11.2][R25] |
 | A03 | Analog (rt5659 / APE) output and microphone | NOT-TESTED | L4 | Only the APE stereo-fallback sink exists; no microphone (`VO04` NA) | - | [R25 §9.6][R25] |
 
 ## 9. Input

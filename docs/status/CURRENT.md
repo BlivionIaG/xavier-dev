@@ -52,7 +52,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAV
 ## What needs the user
 
 1. **USB keyboard/mouse**: verified 2026-11-13 with a Logitech wireless receiver in the GPU session (keyboard and mouse events, cursor moves, `I01`); still to try: typing the lock-screen password, SDDM, a wired keyboard, the default software session (`MAN-05`).
-2. **Audio listening**: run `SND-03` and listen at the TV for a 440 Hz tone (`MAN-01`); only the stream state is proven.
+2. **Audio**: confirmed audible on the TV by the user 2026-11-13 ("audio works"; default sink HDMI3, volume 0.71, chosen by hand). Still open: making the HDMI sink the default automatically, and the analog output and microphone (`A03`).
 3. **TV hotplug**: unplug/replug the HDMI cable and a USB device (`MAN-03`); also judge the picture (`MAN-02`).
 4. **ufw decision**: enable the host firewall or keep it off (Docker published ports bypass it).
 5. **Rescue key**: plugging the USB key back in is optional (cold boot works without it; the `BOOT-12` check wants it present).
