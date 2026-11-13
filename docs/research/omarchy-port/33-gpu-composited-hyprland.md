@@ -282,3 +282,65 @@ Evidence: `xavier_os/gpu-composite/evidence/2026-11-13/g3/` (client outputs, met
 ### 14.6 State left on the board
 
 GPU session running (stock tegra_drm, card0, kernel unchanged, no reboot, `99-xavier-gpu-once.conf` untouched, packaged default session unchanged). Opt-in switches ON: `~/.local/share/xavier-gpu/{modlimit,xwayland-glamor}` (+ `/opt/xavier-gpu/{lib/libgpuc-modlimit.so,bin/Xwayland,session/env.sh}`); remove the two files and restart sddm to return to the Phase 2 session. 'Stay awake' was switched on during the tests and **switched off again**. Private files: `~/gpuc/g3`, `~/dsp-egl` (+ egl-wayland), `~/.local/share/xavier-gpu/egl_platform.d/*`. Untested and open: a soak with the shim + Xwayland glamor, 4K60 with GL clients, GPU benefit of Xwayland glamor, Chromium WebGL/video load, Hyprland-patch build result (build-host, 835/1120).
+
+## 15. Packaging of the G3 pieces (2026-11-14, off-board; nothing here has been installed on the board)
+
+Goal: after a reboot the board lands in a documented, reproducible state with nothing that depends on a hand-placed file. The software-rendered session stays the default; everything below is opt-in.
+
+### 15.1 Packages (`xavier_os/packages/gpu-session/`)
+
+| Package | Contents | Source pin (sha256) | Package sha256 (built twice, identical) |
+|---|---|---|---|
+| `egl-wayland-xavier` 1.1.24-1 | `libnvidia-egl-wayland.so.1.1.24` (upstream + patches 0002 explicit sync opt-in, 0003 no `card0` requirement), JSON in `/usr/share/xavier-gpu/egl_platform.d/{wayland,wayland+gbm}/` | `4297ebcbe1476347519971c41be648e748aee0e2fdbff4a84bd3b52ef665dcab` (NVIDIA/egl-wayland tag 1.1.24) | `6445f4f16d6d9313c3d25f4651d7a833591cab143f9852053cad025030da53b2` |
+| `egl-gbm-xavier` 1.1.4-1 | `libnvidia-egl-gbm.so.1.1.3` (upstream meson names it 1.1.3; patch 0001 accepts the `tegra` GBM backend), JSON `wayland+gbm/15_nvidia_gbm.json` | `9738d7961550a67f2fcca5923374d1869ac214e00e96da6393b7206e3ef293e0` (NVIDIA/egl-gbm tag 1.1.4) | `a746b259606fe22724899ae5c7d58e54b90f72ac33a90b1e862667cc14ed1fbb` |
+| `xavier-gpu-session` 0.1.0-1 | `/opt/xavier-gpu/{session/*, lib/libgpuc-modlimit.so, bin/Xwayland (wrapper), bin/chromium-gpu}`, `/usr/share/xavier-gpu/chromium/{gpu-session.conf,NO-GPU-SANDBOX.conf}`, `.INSTALL` hook that writes the `omarchy-gpu` SDDM entry | local files (shim source `b6356bde90b0e3c386709f584fa139bb3fac344f74eb82253c15ff59303af746`) | `cf43df427b05e259409e42a3244f423241e01ca4165538aa2f2dddee8ef710e7` |
+| `hyprland-xavier-gpu` 0.57.2-1 | **PKGBUILD only**: Hyprland + `0001-initdrmformats-sort-strict-weak-ordering.patch`; not in `PKGS`, not in the lock, not built as a package | `34dbec0738ab88c8228caf89385662688ab1601ea58fbe5c60a6b6ab383db46d` | not built |
+
+The three built packages are in `inputs.lock` (`generated:pkgbuild` rows for the two upstream tarballs) and `artifacts.lock` (`pkg-*` rows, class `bit`). `aquamarine-xavier-gpu` (already on the board) is unchanged and still built by `gpu-composite/scripts/build.sh pkg`.
+
+**Reproducibility check.** `lock/repro-check.sh packages` on the build host (two fresh builds, same epoch 1794441600, same builder image): 3 identical, 0 different, report `~/xavier-build/GpuComposite/out/pkgs-gpu-session/report-packages.txt`. **Caveat, different from the other packages:** the pinned ALARM snapshot is not on the build host, and `meson`, `eglexternalplatform` and `wayland-protocols` are not in `lock/packages-base.lock` (they would not be in a snapshot either). The builder for these three is therefore a derived image (`xavier-alarm-builder` + live `pacman -Syu` + those makedepends, committed once as `xavier-gpusession-builder`, image id `sha256:a138c10259df…`); both runs used that one image, so the identity holds for that toolchain, not for the snapshot toolchain. `make packages PKGS=gpu-session/...` with `SNAPSHOT=1` will fail on the missing makedepends until they are added to the snapshot (a decision for the pipeline owner).
+
+### 15.2 The `/dev/dri/card0` question
+
+tegra-drm is `card1` after a boot because simpledrm owns minor 0 (the board shows `card0` only after the module-reload trick of `phase3.sh tegra_drm_quiesce`, which is not persistent). NVIDIA's EGL names `/dev/dri/card0`. Options weighed: (a) a phantom `card0` node by tmpfiles (hack, misleads every other DRM user), (b) keeping simpledrm from binding (a boot-line change, needs a boot, touches the default path), (c) the module-reload sequence at boot (not robust, touches the display), (d) **the patched egl-wayland (0003)**: `stat(card0)` failing falls back to the render node's device number. (d) is the chosen fix: it needs no boot or kernel change and the default session never loads the library.
+
+### 15.3 What the switches do (all off until the file exists in `~/.local/share/xavier-gpu/`)
+
+| Switch file | Effect |
+|---|---|
+| `modlimit` | the GPU session preloads `libgpuc-modlimit.so` into Hyprland (cuts NVIDIA's modifier list to 15 entries; GL client windows are not black) |
+| `xwayland-glamor` | Hyprland finds `/opt/xavier-gpu/bin/Xwayland`: glamor on NVIDIA EGL through `egl-gbm-xavier` (variant `wayland+gbm`) |
+| `chromium-gpu` | `chromium-gpu` runs Chromium with NVIDIA EGL and the safe flags of `gpu-session.conf` |
+| `chromium-no-gpu-sandbox` | **security trade-off**: `chromium-gpu` also passes `--disable-gpu-sandbox` (`NO-GPU-SANDBOX.conf`). Without it the GPU process cannot open the nvrm channel and Chromium falls back to software. With it the GPU process, which handles untrusted web content, runs unsandboxed. Not created by any package |
+
+The packaged EGL JSON never goes to glvnd's system directory (`/usr/share/egl/egl_external_platform.d` stays empty of NVIDIA entries): `env.sh` points `__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS` at `/usr/share/xavier-gpu/egl_platform.d/<variant>` for one process only. The NVIDIA userland tree (`~/dsp-egl`, `setup-private-dirs.sh --check`) stays a private, non-redistributable prerequisite and is not packaged.
+
+### 15.4 Hyprland: shim or patched package?
+
+The qemu build of the patched Hyprland binary on the build host was at step 884 of 1120 when this was written (about 1.5 steps per minute while the host is busy), so it is unfinished and nothing depends on it. **Recommendation: keep the shim (`modlimit`) as the shipped opt-in mechanism and keep `hyprland-xavier-gpu` as a ready PKGBUILD.** Reasons: the shim is 60 lines and already measured (G3), while a forked compositor package has to follow every Arch Linux ARM `hyprland` update (rebuild of about 1100 steps under qemu, roughly ten hours, plus the aquamarine ABI), and the right end state is the upstream fix (`hyprwm/Hyprland`, not yet submitted). Neither is a default.
+
+### 15.5 Kernel patch 0410
+
+Not in the kernel series. The explicit-sync path hangs in NVIDIA's EGL (C3.1), so the evidence (`evidence/2026-11-13/g3/`) and `phase3.sh k0410` stay in the research tree only.
+
+### 15.6 Board install commands (run by Main after the BOARD GO; not run by the author)
+
+The three files are on the build host in `~/xavier-build/GpuComposite/out/pkgs-gpu-session/` (with `SHA256SUMS`). Copy them to the board (`scp` from build-host through your workstation or directly), then on the board:
+
+```
+cd <dir with the three packages>
+sha256sum -c SHA256SUMS                      # a746b259…1fbb egl-gbm-xavier, 6445f4f1…53b2 egl-wayland-xavier, cf43df42…10e7 xavier-gpu-session
+sudo pacman -U ./egl-wayland-xavier-1.1.24-1-aarch64.pkg.tar.zst ./egl-gbm-xavier-1.1.4-1-aarch64.pkg.tar.zst ./xavier-gpu-session-0.1.0-1-aarch64.pkg.tar.zst
+```
+
+`xavier-gpu-session` owns the files that were hand-placed on the board earlier: `/opt/xavier-gpu/{lib/libgpuc-modlimit.so,bin/Xwayland,session/env.sh,session/xavier-gpu-session}` (and `/usr/share/wayland-sessions/omarchy-gpu.desktop` is rewritten by its hook). pacman refuses to overwrite untracked files, so run this once before the `pacman -U` above: `sudo rm -f /opt/xavier-gpu/lib/libgpuc-modlimit.so /opt/xavier-gpu/bin/Xwayland /opt/xavier-gpu/session/env.sh /opt/xavier-gpu/session/xavier-gpu-session`; if pacman still reports "exists in filesystem", remove exactly the files it names. The hook runs `/opt/xavier-gpu/session/install-session.sh --apply` (it needs `aquamarine-xavier-gpu`, already installed). The default session and SDDM autologin are not touched. Then, for the user who runs the GPU session:
+
+```
+mkdir -p ~/.local/share/xavier-gpu
+touch ~/.local/share/xavier-gpu/modlimit ~/.local/share/xavier-gpu/xwayland-glamor
+# optional: touch ~/.local/share/xavier-gpu/chromium-gpu
+# optional, security trade-off (see 15.3): touch ~/.local/share/xavier-gpu/chromium-no-gpu-sandbox
+/opt/xavier-gpu/session/setup-private-dirs.sh --check     # NVIDIA userland tree present?
+```
+
+Boot discipline (ADR 0013) applies to the reboot itself. After it, `omarchy-gpu` appears as a second SDDM session; the default stays the software session. Expected checks after the reboot: `ls -l /dev/dri` (tegra-drm is `card1`; the patched egl-wayland must still work: `wl_egl_client` from `phase3.sh c0`), `ls /usr/share/egl/egl_external_platform.d/` shows no NVIDIA entry, and `CmaFree >= 256 MiB` after `drop_caches` before starting the GPU session. Removal: `sudo pacman -Rns xavier-gpu-session egl-gbm-xavier egl-wayland-xavier` (the `pre_remove` hook deletes the session entry).
