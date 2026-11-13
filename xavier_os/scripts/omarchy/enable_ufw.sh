@@ -2,14 +2,14 @@
 # enable_ufw.sh - turn the host firewall (ufw) on, on the Xavier, WITHOUT locking ssh out. Runs on the WORKSTATION and drives the board over ssh.
 # Purpose: Omarchy's own firewall step (/usr/share/omarchy/install/config/firewall.sh on the board: default deny incoming / allow outgoing,
 #   LocalSend 53317, the allow-docker-dns rules, `ufw-docker install`, ENABLED=yes, `systemctl enable ufw`) does NOT allow ssh (a desktop
-#   assumption). Applied as is it would lock this headless board out (ssh is the only management path besides build-host's serial console).
+#   assumption). Applied as is it would lock this headless board out (ssh is the only management path besides the serial console on the serial host).
 #   This script applies exactly Omarchy's rule set plus `ufw allow 22/tcp comment 'xavier-ssh'` (IPv4 and IPv6, NOT `ufw limit`: rate
 #   limiting breaks automation that opens many ssh sessions) and proves the result before it commits to it.
 # Why: user directive 2026-11-13 ("if ufw is something default on omarchy we get that but dont forget to first ensure ssh isnt blocked");
 #   report 34 (design, measurements, rule set), report 30 section 10 (the kernel loads ufw's real rules), report 27 (Docker on this kernel).
 # Usage: enable_ufw.sh [plan|apply|rollback|status] [--dry-run] [--host H] [--guard-seconds N] [--snapshot DIR] [--no-docker-tests]
 #   plan      (default) READ-ONLY. Current state, the kernel capability test (iptables_probe.sh in a throw-away netns), reachability of port 22
-#             from this machine over IPv4/IPv6 and from build-host, and the exact steps `apply` would run. Changes nothing on the board.
+#             from this machine over IPv4/IPv6 and from the second machine (XOS_PEER_SSH), and the exact steps `apply` would run. Changes nothing on the board.
 #   apply     1 snapshot to /var/lib/xavier-ufw/<UTC>/ (copies of /etc/ufw, /etc/default/ufw, iptables-save, sysctls, listeners);
 #             2 LOCKOUT GUARD FIRST: `systemd-run --unit=xavier-ufw-guard --on-active=N --collect /usr/bin/ufw --force disable`
 #               (a transient timer that disables the firewall after N s, default 300, unless cancelled) and verify that the timer exists;
@@ -17,7 +17,7 @@
 #               Omarchy's real firewall.sh minus its last two lines (the ENABLED=yes edit and `systemctl enable ufw`, which must not happen
 #               before the verification), then `ufw --force enable`;
 #             4 verify from THIS machine over brand-new ssh connections (no ControlMaster): ssh over IPv4, over IPv6 (when this machine
-#               reaches the board's global address), TCP/22 banner from build-host, a closed port still times out (DROP, not RST), the IPv6
+#               reaches the board's global address), TCP/22 banner from the second machine, a closed port still times out (DROP, not RST), the IPv6
 #               default route, gateway pings and IPv6 internet ping unchanged, a DHCP renew (the lease must refresh), docker DNS + egress, a published
 #               container port (reachable from the board; a client with a PUBLIC source address blocked until `ufw-docker allow`, open after it, blocked again after the delete);
 #             5 ONLY if every check passed: cancel the guard (stop xavier-ufw-guard.timer), `systemctl enable ufw`, one more fresh ssh;
@@ -29,7 +29,9 @@
 #   --dry-run (apply, rollback) print every step and the board-side commands; run only the read-only preflight; change nothing.
 #   --no-docker-tests  skip the container egress / published-port checks (the board without Docker)
 #   show-remote NAME   print one of the board-side scripts (preflight snapshot guard enable cancel rollback netstate renew docker_egress docker_pub)
-# Environment: XAVIER_HOST (default xavier, an ssh config alias), BUILD-HOST_SSH (default: the ansible key, builder@192.0.2.50).
+# Environment (environment first, then ~/.config/xavier-os/config): XAVIER_HOST | XOS_BOARD_HOST (the board's ssh alias or user@host; no default, the script stops and
+#   names the key), XOS_PEER_SSH (optional: the ssh command prefix that reaches a SECOND machine on the board's network, e.g. `ssh -T -o BatchMode=yes user@host`; it
+#   opens TCP/22 to the board from there. Unset: that probe is reported 'not exercised' and nothing is contacted; `false`: it fails at once, i.e. also 'not exercised').
 # Refuses to apply (exit 4) when the kernel cannot load the xtables modules ufw needs (iptables_probe.sh must exit 0: the stock 5.10 `primary`
 #   kernel is the case this protects), when ufw/ufw-docker/firewall.sh are missing, when sshd does not listen on 22, or when IPV6 != yes.
 # Idempotent: re-running apply on an active firewall re-asserts the same rules (ufw skips existing ones), keeps the first pre-state snapshot.
@@ -43,8 +45,10 @@ PROG=enable_ufw.sh
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROBE=$HERE/../usb/iptables_probe.sh
 
-HOST=${XAVIER_HOST:-xavier}
-BUILD-HOST_SSH=${BUILD-HOST_SSH:-ssh -T -i $HOME/.ssh/<ANSIBLE_KEY> -o BatchMode=yes -o ConnectTimeout=8 builder@192.0.2.50}
+HOST=${XAVIER_HOST:-}   # resolved after the arguments (--host) are read: no built-in default
+# shellcheck source=../../ship/lib/xos-env.sh
+. "$HERE/../../ship/lib/xos-env.sh"
+PEER_SSH=$(xos_cfg XOS_PEER_SSH || true)   # a command prefix, deliberately word-split at use; empty = no second machine
 MODE=plan DRY=0 GUARD_SECONDS=300 SNAP='' DOCKER_TESTS=1
 STATE=/var/lib/xavier-ufw
 PUB_PORT=18095 CLOSED_PORT=18096 LOCALSEND_PORT=53317
@@ -360,7 +364,7 @@ fail() { FAILED=$((FAILED + 1)); log "FAIL  $1"; }
 skip() { SKIPPED=$((SKIPPED + 1)); log "SKIP  $1 (not exercised)"; }
 check() { local name=$1 rc=0; shift; "$@" >/tmp/.xufw-check.$$ 2>&1 || rc=$?; if ((rc == 0)); then pass "$name: $(tr '\n' ' ' </tmp/.xufw-check.$$ | cut -c1-200)"; else fail "$name (rc $rc): $(tr '\n' ' ' </tmp/.xufw-check.$$ | cut -c1-300)"; fi; rm -f /tmp/.xufw-check.$$; return "$rc"; }
 
-# ---- reachability from the workstation / build-host ----------------------------------------------------------------------------------
+# ---- reachability from the workstation / the second machine --------------------------------------------------------------------
 HOST_IP=''
 host_ip() { [[ -n $HOST_IP ]] || HOST_IP=$(ssh -G "$HOST" 2>/dev/null | awk '$1=="hostname"{print $2; exit}'); printf '%s' "$HOST_IP"; }
 ssh_v4() { fresh_ssh -4 "$HOST" | grep -q '^ssh-ok$'; }
@@ -370,11 +374,11 @@ tcp_probe() { # tcp_probe ADDR PORT -> prints open|refused|timeout (from this ma
   out=$(nc -vz -w 3 "$@" 2>&1) || rc=$?
   if ((rc == 0)); then echo open; elif grep -qi 'refused' <<<"$out"; then echo refused; else echo timeout; fi
 }
-build-host_banner() { $BUILD-HOST_SSH "timeout 8 bash -c 'exec 3<>/dev/tcp/$(host_ip)/22; read -r -t 5 l <&3; echo banner=\$l'" 2>&1 | grep -o 'banner=SSH-2.0[^ ]*'; }
+peer_banner() { [[ -n $PEER_SSH ]] || return 1; $PEER_SSH "timeout 8 bash -c 'exec 3<>/dev/tcp/$(host_ip)/22; read -r -t 5 l <&3; echo banner=\$l'" 2>&1 | grep -o 'banner=SSH-2.0[^ ]*'; }
 
 # ---- preflight ---------------------------------------------------------------------------------------------------------------
 PF=''
-V6='' IFACE='' V6_BEFORE=0 BUILD-HOST_BEFORE=0 BB_IMAGE=''
+V6='' IFACE='' V6_BEFORE=0 PEER_BEFORE=0 BB_IMAGE=''
 preflight() {
   log "board $HOST: reading state (read-only)"
   PF=$(rexec preflight) || die "cannot reach $HOST over ssh (or sudo -n failed)" 3
@@ -389,8 +393,8 @@ preflight() {
   printf '%s\n' "$probe_out" | sed 's/^/    /'
   PROBE_RC=$probe_rc
   if [[ -n $V6 ]] && [[ $(tcp_probe -6 "$V6" 22) == open ]] && ssh_v6; then V6_BEFORE=1; fi
-  if [[ -n $(build-host_banner || true) ]]; then BUILD-HOST_BEFORE=1; fi
-  log "reachability BEFORE: ssh/IPv4 $(ssh_v4 && echo ok || echo FAIL); ssh/IPv6 ${V6:+$V6 }$([[ $V6_BEFORE == 1 ]] && echo ok || echo 'not reachable from this machine (not exercised)'); build-host->$(host_ip):22 $([[ $BUILD-HOST_BEFORE == 1 ]] && echo 'banner ok' || echo 'no banner (not exercised)')"
+  if [[ -n $(peer_banner || true) ]]; then PEER_BEFORE=1; fi
+  log "reachability BEFORE: ssh/IPv4 $(ssh_v4 && echo ok || echo FAIL); ssh/IPv6 ${V6:+$V6 }$([[ $V6_BEFORE == 1 ]] && echo ok || echo 'not reachable from this machine (not exercised)'); second machine->$(host_ip):22 $([[ $PEER_BEFORE == 1 ]] && echo 'banner ok' || echo 'no banner (not exercised)')"
 }
 
 refuse_unless_safe() {
@@ -412,7 +416,7 @@ describe_steps() {
   3. enable    : (detached unit xavier-ufw-apply) ufw allow 22/tcp comment 'xavier-ssh'  ->  Omarchy firewall.sh without its last 2 lines  ->  ufw --force enable
                  Omarchy's rules: default deny incoming / allow outgoing; allow 53317/udp,tcp (LocalSend); allow in udp from 172.16.0.0/12 and 192.168.0.0/16 to 172.17.0.1:53 (allow-docker-dns);
                  ufw-docker install (DOCKER-USER block in /etc/ufw/after.rules and after6.rules: published container ports are blocked for non-private source addresses until \`ufw-docker allow NAME PORT\`; RFC1918 LAN clients stay trusted)
-  4. verify    : fresh ssh IPv4$([[ $V6_BEFORE == 1 ]] && echo ", fresh ssh IPv6 $V6"), build-host TCP/22 banner$([[ $BUILD-HOST_BEFORE == 1 ]] || echo ' (not reachable now: skipped)'), closed port $CLOSED_PORT must time out, allowed 53317 must answer RST,
+  4. verify    : fresh ssh IPv4$([[ $V6_BEFORE == 1 ]] && echo ", fresh ssh IPv6 $V6"), second-machine TCP/22 banner$([[ $PEER_BEFORE == 1 ]] || echo ' (not reachable now: skipped)'), closed port $CLOSED_PORT must time out, allowed 53317 must answer RST,
                  v6 default route + gateway pings + v6 internet ping unchanged, DHCP renew refreshes the lease, $([[ $DOCKER_TESTS == 1 ]] && echo "docker DNS+egress, published port $PUB_PORT (localhost ok; public-source client blocked, open after ufw-docker allow, blocked after delete)" || echo 'docker tests skipped')
   5. commit    : only when all of 4 passed: systemctl stop xavier-ufw-guard.timer; systemctl enable ufw; one more fresh ssh.  Any failure: rollback (guard stays armed until it ran).
 EOF
@@ -453,7 +457,7 @@ rollback_now() { # rollback_now [SNAPSHOT]: when ssh is down (rc 255) wait for t
     ((rc != 255)) && die "the rollback script failed on the board (rc $rc): the guard timer (if still armed) disables ufw at its deadline; fix and run '$PROG rollback'" 3
     if ((i == 3)); then
       log "the board does not answer ssh: the guard timer disables ufw by itself ${GUARD_SECONDS}s after it was armed; waiting for it, then retrying the rollback"
-      sleep "$((GUARD_SECONDS + 20))"; rexec rollback "$snap" || die "rollback did not run: reach the board (build-host serial console) and run $PROG rollback" 3
+      sleep "$((GUARD_SECONDS + 20))"; rexec rollback "$snap" || die "rollback did not run: reach the board (serial console on the serial host) and run $PROG rollback" 3
     fi
     sleep 4
   done
@@ -476,7 +480,7 @@ verify_all() { # the checks of step 4; the number of failures lands in $FAILED
   ws_ip=$(host_ip)
   check "fresh ssh IPv4 (new connection, ControlMaster=no)" ssh_v4 || true
   if [[ $V6_BEFORE == 1 ]]; then check "fresh ssh IPv6 $V6" ssh_v6 || true; else skip "ssh over IPv6 (board global address ${V6:-none} is not reachable from this machine)"; fi
-  if [[ $BUILD-HOST_BEFORE == 1 ]]; then check "second source: build-host TCP/22 banner" build-host_banner || true; else skip "build-host -> board TCP/22"; fi
+  if [[ $PEER_BEFORE == 1 ]]; then check "second source: second-machine TCP/22 banner" peer_banner || true; else skip "second machine -> board TCP/22"; fi
   n=$(tcp_probe "$ws_ip" "$CLOSED_PORT"); [[ $n == timeout ]] && pass "unused port $CLOSED_PORT times out (silent DROP = default deny incoming is in force)" || fail "unused port $CLOSED_PORT answered '$n' (expected timeout)"
   n=$(tcp_probe "$ws_ip" "$LOCALSEND_PORT"); [[ $n == refused ]] && pass "LocalSend port $LOCALSEND_PORT passes the firewall (nothing listens: RST)" || fail "port $LOCALSEND_PORT is '$n' (expected refused = allowed by the firewall, no listener)"
   ping -c 2 -t 4 "$ws_ip" >/dev/null 2>&1 && pass "ICMP echo from this machine still answered (ufw's before.rules allows it)" || fail "ICMP echo from this machine unanswered"
@@ -586,7 +590,7 @@ do_apply() {
 
 After the next reboot check (from the workstation, fresh connection):
   ssh $HOST 'systemctl is-enabled ufw; sudo ufw status | head -3; systemctl is-active ufw; systemctl list-units --failed --no-legend'
-  - ssh must come up in ~60 s (an unreachable board = ufw failed closed: build-host serial console, 'sudo ufw --force disable');
+  - ssh must come up in ~60 s (an unreachable board = ufw failed closed: serial console on the serial host, 'sudo ufw --force disable');
   - 'ufw status' = active with 22/tcp (xavier-ssh), 53317 and the two allow-docker-dns rules; 'iptables -S DOCKER-USER' shows the ufw-docker block;
   - 'ufw.service' active (exited), no failed unit, docker egress works (run xavier_os/scripts/usb/docker_check.sh), $PROG status from here.
 EOF
@@ -608,6 +612,7 @@ while (($#)); do
   shift
 done
 [[ $GUARD_SECONDS =~ ^[0-9]+$ ]] && ((GUARD_SECONDS >= 60)) || { echo "$PROG: --guard-seconds must be a number >= 60" >&2; exit 2; }
+if [[ $MODE != show-remote && -z $HOST ]]; then HOST=$(xos_need_cfg "the board's ssh alias or user@host; or pass --host, or set XAVIER_HOST" XOS_BOARD_HOST) || exit 2; fi
 if [[ $MODE == show-remote ]]; then
   [[ " ${REMOTE_NAMES[*]} " == *" $REMOTE_WHICH "* ]] || { echo "$PROG: unknown remote script $REMOTE_WHICH" >&2; exit 2; }
   "remote_$REMOTE_WHICH"; exit 0

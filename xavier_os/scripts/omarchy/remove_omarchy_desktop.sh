@@ -8,7 +8,7 @@
 # Why: "a reversible install" (Main, 2026-11-12): a rebuild from scratch is remove + install. What it cannot undo is listed below.
 # Usage: sudo bash remove_omarchy_desktop.sh [--dry-run] [--user NAME] [--purge-user-layer] [--allow-any-root]
 #   --dry-run            print every action, change nothing
-#   --user NAME          owner of the user layer (default user)
+#   --user NAME          owner of the user layer (default: $TARGET_USER, else XOS_USER from the environment or ~/.config/xavier-os/config; required)
 #   --purge-user-layer   MOVE (never delete) what the user layer added to $HOME into ~/omarchy-removed-<timestamp>/ (pre-home.txt diff)
 # Cannot be undone (measured by test_remove_container.sh, evidence in docs/research/omarchy-port/25-evidence/remove-test/):
 #   - package UPGRADES the transaction made to packages that existed before (listed at the end as "changed"; Arch keeps no old versions:
@@ -24,15 +24,25 @@
 set -euo pipefail
 export LC_ALL=C
 PROG=remove_omarchy_desktop.sh
+# The user's values: the environment ($TARGET_USER, $XOS_USER, $XOS_KEY_PARTUUID) and, in a checkout, ~/.config/xavier-os/config. This script is usually
+# copied to the board ALONE, where there is no lib and no config: then only the environment and --user are read.
+_xe=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../ship/lib/xos-env.sh
+if [[ -r $_xe ]]; then
+  # shellcheck source=../../ship/lib/xos-env.sh
+  . "$_xe"
+else
+  xos_cfg() { local v=${1:-}; v=${!v:-}; [[ -n $v ]] && printf '%s' "$v"; }
+  xos_need_cfg() { local v; v=$(xos_cfg "$2") && { printf '%s' "$v"; return 0; }; printf '%s: set %s in the environment (%s)\n' "${0##*/}" "$2" "$1" >&2; return 2; }
+fi
 DRY=0
-TARGET_USER=user
+TARGET_USER=${TARGET_USER:-}
 PURGE_USER=0
 ALLOW_ANY_ROOT=0
 STATE_DIR=/var/lib/xavier-omarchy
 LOCAL_REPO=/var/lib/xavier-repo
 PACMAN_CONF=/etc/pacman.conf
 LOG=/var/log/xavier-omarchy-install.log
-KEY_PARTUUID=a0000000-0000-4000-8000-000000000011
+KEY_PARTUUID=$(xos_cfg XOS_KEY_PARTUUID | tr 'A-F' 'a-f' || true)   # XOS_KEY_PARTUUID: the USB rescue key, never a target (unset: only the root-device guard applies)
 APP_DEV=/dev/nvme0n1p1
 MARK='managed by install_omarchy_desktop.sh'
 
@@ -46,6 +56,7 @@ while (($#)); do
     *) echo "$PROG: unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
 done
+[[ -n $TARGET_USER ]] || TARGET_USER=$(xos_need_cfg "the account whose user layer is removed; or pass --user NAME" XOS_USER) || exit 2
 
 say() { printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "$PROG" "$*"; }
 warn() { say "WARNING: $*" >&2; }
@@ -58,7 +69,8 @@ pm() { OMARCHY_ALLOW_DIRECT_PACMAN=1 pacman --noconfirm --color never "$@"; }
 
 if ((!ALLOW_ANY_ROOT)); then
   [[ $(findmnt -no SOURCE /) == "$APP_DEV" ]] || die "root is not $APP_DEV (the NVMe Arch); the rescue key must stay untouched"
-  [[ $(blkid -s PARTUUID -o value "$(findmnt -no SOURCE /)" | tr 'A-F' 'a-f') != "$KEY_PARTUUID" ]] || die "root is the rescue key"
+  if [[ -z $KEY_PARTUUID ]]; then say "XOS_KEY_PARTUUID is not set: the rescue-key PARTUUID compare is skipped (the root device must still be $APP_DEV)"
+  else [[ $(blkid -s PARTUUID -o value "$(findmnt -no SOURCE /)" | tr 'A-F' 'a-f') != "$KEY_PARTUUID" ]] || die "root is the rescue key"; fi
 fi
 boot_digest() {
   {

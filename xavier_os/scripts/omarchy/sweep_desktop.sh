@@ -5,7 +5,7 @@
 #   the menus. Items that need hardware the board lacks (Wi-Fi, Bluetooth, battery, a physical keyboard, a TV that is on) are reported NA with the
 #   reason, never PASS.
 # Usage: bash sweep_desktop.sh [--with-lock] [--with-logout] [--with-docker] [--out FILE] [--only PREFIX]
-#   Run it AS THE DESKTOP USER on the board (ssh user@xavier), with the session up (boot menu digit 3 = L2, digit 4 = L4). Needs passwordless sudo only for
+#   Run it AS THE DESKTOP USER on the board (ssh <USER>@<BOARD_HOST>), with the session up (boot menu digit 3 = L2, digit 4 = L4). Needs passwordless sudo only for
 #   ydotoold (a transient system unit, stopped at the end), the sddm/PAM items and `pacman -Sy` into a COPY of the database.
 #   --with-lock    lock/unlock round trip: swaps /etc/pam.d/omarchy-lock-password for a pam_permit stand-in (the real file is restored on exit,
 #                  a trap restores it even when the script dies), then proves the REAL file asks for a password and rejects a wrong one
@@ -398,7 +398,7 @@ if want L; then
     printf '#%%PAM-1.0\nauth sufficient pam_permit.so\nauth required pam_deny.so\naccount required pam_permit.so\n' | sudo tee /etc/pam.d/omarchy-lock-password >/dev/null; sleep 2
     ydotool type x; sleep 1; chord $ENTER; sleep 4
     sudo cp -a "$real" /etc/pam.d/omarchy-lock-password; RESTORE_PAM=
-    [[ $still == true && $why == yes ]] && pass L02 "real PAM file prompts for the password and rejects a wrong one (pam_unix: Failed to authenticate)" || fail L02 "wrong password check$still pam-failure-logged=$why"
+    [[ $still == true && $why == yes ]] && pass L02 "real PAM file prompts for the password and rejects a wrong one (pam_unix: Failed to authenticate)" || fail L02 "wrong-password case: locked=$still pam-failure-logged=$why"
     [[ $(omarchy-shell lock isLocked 2>/dev/null) == false ]] && pass L03 "session left unlocked, real PAM file restored" || fail L03 "SESSION STILL LOCKED"
   else skip L01 "lock round trip (pass --with-lock: swaps the PAM file for a stand-in during the test)"; fi
 fi

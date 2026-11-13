@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# test_remove_container.sh - prove remove_omarchy_desktop.sh in an aarch64 Arch Linux ARM container on build-host (never on the board).
+# test_remove_container.sh - prove remove_omarchy_desktop.sh in an aarch64 Arch Linux ARM container on the build host (never on the board).
 # Purpose: install_omarchy_desktop.sh followed by remove_omarchy_desktop.sh must give the pre-install machine back, except for what is
 #   listed as "cannot be undone" in the header of the remove script. This script runs that whole cycle off-board and compares the states.
 # Why: the remove script was only syntax-checked; the board is not to be used as a test bed for an undo.
 # Usage (on the workstation):
-#   xavier_os/scripts/omarchy/test_remove_container.sh run [--from post-install] [--no-reinstall]   sync files to build-host, start the driver detached
+#   xavier_os/scripts/omarchy/test_remove_container.sh run [--from post-install] [--no-reinstall]   sync files to the build host, start the driver detached
 #   xavier_os/scripts/omarchy/test_remove_container.sh wait                                          block (sleep 300 s between looks) until it ends
 #   xavier_os/scripts/omarchy/test_remove_container.sh status                                         last timing lines + the running stage
 #   xavier_os/scripts/omarchy/test_remove_container.sh fetch [DIR]                                    copy the logs back (default: docs/research/omarchy-port/25-evidence/remove-test)
@@ -20,11 +20,12 @@
 #     reinstall       (g) install again, pacman -Q against the first install's pkglist-after.txt
 #     purge           (e') --purge-user-layer in rt-purge: the user layer moved aside, user data kept
 #     pacnew          (e'') fixture in rt-pn: a merged tpm2-tss profile (pacnew-old/) must be swapped back to .pacnew by the remove
-# Prerequisites: ssh key ~/.ssh/<ANSIBLE_KEY> for builder@build-host (192.0.2.50, override BUILD-HOST/BUILD-HOST_KEY); on build-host the image
+# Prerequisites: the build host named by XOS_BUILDER_HOST (user@host or ssh alias; optional XOS_BUILDER_KEY = ssh identity file, XOS_BUILDER_DIR = work dir under its
+#   home, default xavier-build; environment or ~/.config/xavier-os/config); on it the image
 #   xavier-omarchy-clean (xavier_os/packages/omarchy/test/Dockerfile.*), docker + qemu-user for linux/arm64, ~25 GiB free, network to
-#   pkgs.omarchy.org and the ALARM mirrors. Package sources on build-host (copied, never moved): ~/xavier-build/OmarchyFull/out (omarchy-desktop),
-#   ~/xavier-build/DisplayCuda/xb/repo (omarchy-jetson-platform), ~/xavier-build/rootfs/repo (l4t-core, l4t-init, l4t-tools). Everything
-#   lives in ~/xavier-build/DesktopFinish/remove-test/; containers run niced with --cpus 2 --memory 8g. The install under qemu takes
+#   pkgs.omarchy.org and the ALARM mirrors. Package sources on the build host (copied, never moved): ~/<XOS_BUILDER_DIR>/OmarchyFull/out (omarchy-desktop),
+#   ~/<XOS_BUILDER_DIR>/DisplayCuda/xb/repo (omarchy-jetson-platform), ~/<XOS_BUILDER_DIR>/rootfs/repo (l4t-core, l4t-init, l4t-tools). Everything
+#   lives in ~/<XOS_BUILDER_DIR>/DesktopFinish/remove-test/; containers run niced with --cpus 2 --memory 8g. The install under qemu takes
 #   roughly an hour; re-runnable (containers and the rt-post-install image are replaced).
 # Inside the container the same file runs as `test_remove_container.sh --stage NAME` (root, PATH with /opt/xshim first).
 # Owner: DesktopFinish.RemoveTest.
@@ -281,24 +282,32 @@ if [[ ${1:-} == --stage ]]; then shift; stage_main "$@"; exit $?; fi
 # ===================================================================================================================================
 # workstation side
 # ===================================================================================================================================
-host=${BUILD-HOST:-builder@192.0.2.50}
-key=${BUILD-HOST_KEY:-$HOME/.ssh/<ANSIBLE_KEY>}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
-W=xavier-build/DesktopFinish/remove-test
-ssh_() { ssh -i "$key" -o BatchMode=yes "$host" "$@"; }
-
+# shellcheck source=../../ship/lib/xos-env.sh
+. "$here/../../ship/lib/xos-env.sh"
 cmd=${1:-}; shift || true
+host='' key='' BD=xavier-build
+case $cmd in
+  run | status | wait | fetch)
+    host=$(xos_need_cfg "the build host that runs the aarch64 container: user@host or an ssh alias" XOS_BUILDER_HOST) || exit 2
+    key=$(xos_cfg XOS_BUILDER_KEY || true)   # optional ssh identity file for the build host
+    BD=$(xos_cfg XOS_BUILDER_DIR || echo xavier-build) ;;
+esac
+kopt=()
+[[ -z $key ]] || kopt=(-i "$key")
+W=$BD/DesktopFinish/remove-test
+ssh_() { ssh "${kopt[@]+"${kopt[@]}"}" -o BatchMode=yes "$host" "$@"; }
 case $cmd in
   run)
     ssh_ "mkdir -p $W/scripts $W/logs $W/pkgs/own $W/pkgs/l4t"
-    rsync -a -e "ssh -i $key" "$here/install_omarchy_desktop.sh" "$here/remove_omarchy_desktop.sh" "$here/test_remove_container.sh" "$host:$W/scripts/"
-    ssh_ "cd $W && cp -n ~/xavier-build/OmarchyFull/out/omarchy-desktop-0.1.0-4-aarch64.pkg.tar.xz ~/xavier-build/DisplayCuda/xb/repo/omarchy-jetson-platform-0.1.0-2-aarch64.pkg.tar.zst pkgs/own/ &&
-      cp -n ~/xavier-build/rootfs/repo/l4t-{core,init,tools}-35.6.5-1-aarch64.pkg.tar.zst pkgs/l4t/ &&
+    rsync -a -e "ssh ${key:+-i $key}" "$here/install_omarchy_desktop.sh" "$here/remove_omarchy_desktop.sh" "$here/test_remove_container.sh" "$host:$W/scripts/"
+    ssh_ "cd $W && cp -n ~/$BD/OmarchyFull/out/omarchy-desktop-0.1.0-4-aarch64.pkg.tar.xz ~/$BD/DisplayCuda/xb/repo/omarchy-jetson-platform-0.1.0-2-aarch64.pkg.tar.zst pkgs/own/ &&
+      cp -n ~/$BD/rootfs/repo/l4t-{core,init,tools}-35.6.5-1-aarch64.pkg.tar.zst pkgs/l4t/ &&
       (cd pkgs/own && sha256sum -- *.pkg.tar.* >SHA256SUMS) && chmod -R a+rX pkgs scripts"
     ssh_ "cat >$W/driver.sh && chmod +x $W/driver.sh" <<'DRIVER'
 #!/usr/bin/env bash
-# runs on build-host, detached; args: [--from post-install] [--no-reinstall]
+# runs on the build host, detached; args: [--from post-install] [--no-reinstall]
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 FROM=start REINSTALL=1
@@ -347,7 +356,7 @@ DRIVER
   fetch)
     dest=${1:-$repo/docs/research/omarchy-port/25-evidence/remove-test}
     mkdir -p "$dest"
-    # logs + the comparison outputs (cmp-*), every file capped at 200 kB; the raw captures (inventories, /etc hashes) stay on build-host
+    # logs + the comparison outputs (cmp-*), every file capped at 200 kB; the raw captures (inventories, /etc hashes) stay on the build host
     ssh_ "cd $W && rm -rf fetch && mkdir fetch && cp logs/*.log logs/timings.txt fetch/ &&
       for d in logs/state-*/cmp-* logs/state-*/*.diff logs/state-*/first-pkglist-after.txt logs/state-*/user-layer-mode; do
         [ -e \$d ] || continue; o=fetch/\${d#logs/}; mkdir -p \$(dirname \$o)

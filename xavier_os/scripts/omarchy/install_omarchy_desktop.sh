@@ -11,9 +11,9 @@
 #                                             [--sync yes|no] [--no-user-layer] [--allow-any-root] [--min-free-gib N] [--firewall auto|no]
 #   --dry-run        read-only: preflight + a real dependency resolution against a COPY of the pacman database; changes nothing
 #   --pkg-dir DIR    directory with omarchy-desktop-*.pkg.tar.* and omarchy-jetson-platform-*.pkg.tar.* (built by
-#                    xavier_os/packages/omarchy-desktop/test/run-validation.sh on build-host); an optional SHA256SUMS there is checked.
+#                    xavier_os/packages/omarchy-desktop/test/run-validation.sh on the build host); an optional SHA256SUMS there is checked.
 #                    Omit it when the packages already are in /var/lib/xavier-repo (a re-run).
-#   --user NAME      the owner of the desktop session and of the user layer (default user)
+#   --user NAME      the owner of the desktop session and of the user layer (default: $TARGET_USER, else XOS_USER from the environment or ~/.config/xavier-os/config; required)
 #   --monitor-mode M the TV mode written to the user's hypr/monitors.lua (default 1920x1080@60: 4K@60 on the CPU renderer keeps all 8 cores
 #                    busy, report 18); `preferred` keeps Omarchy's own line (3840x2160@60 on the LG TV)
 #   --autostart l2   enable SDDM with autologin for --user, ONLY on mainline "xavier" kernels (the L2 menu entry): the unit has
@@ -52,10 +52,20 @@
 set -euo pipefail
 export LC_ALL=C
 PROG=install_omarchy_desktop.sh
+# The user's values: the environment ($TARGET_USER, $XOS_USER, $XOS_KEY_PARTUUID) and, in a checkout, ~/.config/xavier-os/config. This script is usually
+# copied to the board ALONE, where there is no lib and no config: then only the environment and --user are read (xavier-os passes --user).
+_xe=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../ship/lib/xos-env.sh
+if [[ -r $_xe ]]; then
+  # shellcheck source=../../ship/lib/xos-env.sh
+  . "$_xe"
+else
+  xos_cfg() { local v=${1:-}; v=${!v:-}; [[ -n $v ]] && printf '%s' "$v"; }
+  xos_need_cfg() { local v; v=$(xos_cfg "$2") && { printf '%s' "$v"; return 0; }; printf '%s: set %s in the environment (%s)\n' "${0##*/}" "$2" "$1" >&2; return 2; }
+fi
 
 DRY=0
 PKG_DIR=
-TARGET_USER=user
+TARGET_USER=${TARGET_USER:-}
 AUTOSTART=off
 SYNC=yes
 USER_LAYER=1
@@ -69,7 +79,7 @@ STATE_DIR=/var/lib/xavier-omarchy
 LOG=/var/log/xavier-omarchy-install.log
 PACMAN_CONF=/etc/pacman.conf
 OMARCHY_SERVER='https://pkgs.omarchy.org/stable/$arch'
-KEY_PARTUUID=a0000000-0000-4000-8000-000000000011      # the USB rescue key: never a target
+KEY_PARTUUID=$(xos_cfg XOS_KEY_PARTUUID | tr 'A-F' 'a-f' || true)   # XOS_KEY_PARTUUID: the USB rescue key, never a target (unset: only the root-device guard applies)
 APP_DEV=/dev/nvme0n1p1                                  # the NVMe root: the only mutation target
 # Names that exist in Arch Linux ARM AND in Omarchy's repository where a dependency wants Omarchy's build (a versioned depend of
 # omarchy-desktop). The first repository wins for a bare name, so the bare name would pick Arch Linux ARM's older one and make
@@ -101,6 +111,7 @@ while (($#)); do
     *) echo "$PROG: unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
 done
+[[ -n $TARGET_USER ]] || TARGET_USER=$(xos_need_cfg "the account that owns the desktop session; or pass --user NAME" XOS_USER) || exit 2
 [[ $AUTOSTART == off || $AUTOSTART == l2 ]] || { echo "$PROG: --autostart must be off or l2" >&2; exit 2; }
 [[ $SYNC == yes || $SYNC == no ]] || { echo "$PROG: --sync must be yes or no" >&2; exit 2; }
 [[ $FIREWALL == auto || $FIREWALL == no ]] || { echo "$PROG: --firewall must be auto or no" >&2; exit 2; }
@@ -178,7 +189,8 @@ preflight() {
   src=$(findmnt -no SOURCE /); ruuid=$(root_partuuid)
   if ((!ALLOW_ANY_ROOT)); then
     [[ $src == "$APP_DEV" ]] || die "root is $src, not $APP_DEV (the NVMe Arch); the rescue key must stay untouched. --allow-any-root overrides (fixtures only)"
-    [[ $ruuid != "$KEY_PARTUUID" ]] || die "root PARTUUID is the rescue key's"
+    if [[ -z $KEY_PARTUUID ]]; then say "XOS_KEY_PARTUUID is not set: the rescue-key PARTUUID compare is skipped (the root device must still be $APP_DEV)"
+    else [[ $ruuid != "$KEY_PARTUUID" ]] || die "root PARTUUID is the rescue key's"; fi
   fi
   say "root $src (PARTUUID ${ruuid:-?}), kernel $(uname -r)"
   local avail_gib

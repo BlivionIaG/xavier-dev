@@ -3,7 +3,8 @@
 # Purpose: start the same session SDDM would start (uwsm -> Hyprland, the omarchy session of omarchy-desktop) as a transient systemd unit
 #   with a logind seat0 session on a VT (PAMName=login), so it works over ssh and ssh keeps working whatever the compositor does.
 # Why: report 18 step 3 ("start Hyprland manually first"); the unit is transient, so a reboot always returns to a headless login prompt.
-# Usage: sudo bash run_hyprland_manual.sh start|stop|status [--user user] [--vt 1] [--plain] [--wait SECONDS] [--dry-run]
+# Usage: sudo bash run_hyprland_manual.sh start|stop|status [--user NAME] [--vt 1] [--plain] [--wait SECONDS] [--dry-run]
+#   --user NAME  the session owner (default: $TARGET_USER, else XOS_USER from the environment or ~/.config/xavier-os/config; required)
 #   start     needs the mainline kernel (tegra-drm: /dev/dri/by-path/platform-13e00000.host1x-card); refuses when sddm.service is active
 #   --plain   run `start-hyprland` directly instead of `uwsm start ...` (fallback when uwsm itself is the problem)
 #   stop      stops the unit (uwsm and Hyprland exit; the VT returns to the console)
@@ -12,7 +13,16 @@ set -euo pipefail
 export LC_ALL=C
 PROG=run_hyprland_manual.sh
 UNIT=xavier-hyprland-manual
-TARGET_USER=user
+# The user's values: the environment and, in a checkout, ~/.config/xavier-os/config. Copied to the board ALONE there is no lib: only the environment and --user are read.
+_xe=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../ship/lib/xos-env.sh
+if [[ -r $_xe ]]; then
+  # shellcheck source=../../ship/lib/xos-env.sh
+  . "$_xe"
+else
+  xos_cfg() { local v=${1:-}; v=${!v:-}; [[ -n $v ]] && printf '%s' "$v"; }
+  xos_need_cfg() { local v; v=$(xos_cfg "$2") && { printf '%s' "$v"; return 0; }; printf '%s: set %s in the environment (%s)\n' "${0##*/}" "$2" "$1" >&2; return 2; }
+fi
+TARGET_USER=${TARGET_USER:-}
 VT=1
 PLAIN=0
 WAIT=60
@@ -30,6 +40,7 @@ while (($#)); do
     *) echo "$PROG: unknown option $1" >&2; exit 2 ;;
   esac
 done
+[[ -n $TARGET_USER ]] || TARGET_USER=$(xos_need_cfg "the account that owns the session; or pass --user NAME" XOS_USER) || exit 2
 say() { printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "$PROG" "$*"; }
 die() { say "ERROR: $*" >&2; exit 1; }
 act() { if ((DRY)); then say "DRY-RUN: $*"; else "$@"; fi; }

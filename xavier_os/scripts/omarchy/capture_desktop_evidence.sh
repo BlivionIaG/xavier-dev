@@ -5,14 +5,24 @@
 #   load, memory, temperatures, EMC rate, input devices, session/journal excerpts, wayvnc status. Safe on any kernel: sections that need
 #   a session or a mainline-only interface say so and continue.
 # Why: report 18 (evidence for "Hyprland is running on the TV"); screenshots stay on the board in --out, copy them off for the report.
-# Usage: sudo bash capture_desktop_evidence.sh [--user user] [--out /var/tmp/xavier-omarchy-evidence] [--tag NAME] [--cpu-sample SECONDS]
+# Usage: sudo bash capture_desktop_evidence.sh [--user NAME] [--out /var/tmp/xavier-omarchy-evidence] [--tag NAME] [--cpu-sample SECONDS]
+#   --user NAME  the session owner (default: $TARGET_USER, else XOS_USER from the environment or ~/.config/xavier-os/config; required)
 # Output: a text report on stdout, the screenshot as <out>/<tag>-<UTC>.png, the report as <out>/<tag>-<UTC>.txt.
 # Changes nothing except the files in --out (screenshot, report) and the transient grim process. No nvpmodel, clocks, services.
 # Owner: OmarchyInstall.
 set -uo pipefail
 export LC_ALL=C
 PROG=capture_desktop_evidence.sh
-TARGET_USER=user
+# The user's values: the environment and, in a checkout, ~/.config/xavier-os/config. Copied to the board ALONE there is no lib: only the environment and --user are read.
+_xe=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../ship/lib/xos-env.sh
+if [[ -r $_xe ]]; then
+  # shellcheck source=../../ship/lib/xos-env.sh
+  . "$_xe"
+else
+  xos_cfg() { local v=${1:-}; v=${!v:-}; [[ -n $v ]] && printf '%s' "$v"; }
+  xos_need_cfg() { local v; v=$(xos_cfg "$2") && { printf '%s' "$v"; return 0; }; printf '%s: set %s in the environment (%s)\n' "${0##*/}" "$2" "$1" >&2; return 2; }
+fi
+TARGET_USER=${TARGET_USER:-}
 OUT=/var/tmp/xavier-omarchy-evidence
 TAG=desktop
 CPU_SAMPLE=5
@@ -26,6 +36,7 @@ while (($#)); do
     *) echo "$PROG: unknown option $1" >&2; exit 2 ;;
   esac
 done
+[[ -n $TARGET_USER ]] || TARGET_USER=$(xos_need_cfg "the account that owns the session; or pass --user NAME" XOS_USER) || exit 2
 ((EUID == 0)) || { echo "$PROG: run as root (sudo)" >&2; exit 1; }
 uid=$(id -u "$TARGET_USER") || exit 1
 ts=$(date -u +%Y%m%dT%H%M%SZ)
