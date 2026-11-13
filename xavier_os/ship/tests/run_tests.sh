@@ -180,7 +180,7 @@ done
 [[ ! -e $TMP/dry-out ]]; assert "export --dry-run created no output directory" $?
 OUT=$(grep -vE 'cmd=sh -s|opts=-V$' "$STUB_LOG" || true); [[ -z $OUT ]]; assert "--dry-run ran no command on the board (only 'ssh -V' of the workstation check is allowed; stub calls above)" $?
 unset XOS_USB_DEVICE
-run --dry-run image; out_has 'alice' "image plan uses the configured user"; out_has 'BLOCKERS' "image plan lists its blockers"
+run --dry-run image; out_has 'alice' "image plan uses the configured user"; out_has 'CAVEATS' "image plan lists its caveats"
 out_not 'kl.?etor([^a-z]|$)|19.?2\.168\.|che.?nco' "image plan carries none of the authors' values"
 run --dry-run flash-plan; out_has 'new user: alice' "flash-plan uses the configured user"; out_has 'UNTESTED' "flash-plan says it is untested on a second board"
 run --dry-run build; out_has 'HOSTNAME_=alicebox' "build passes the configured hostname"; out_has 'TARGET_USER=alice' "build passes the configured user"

@@ -36,24 +36,26 @@ The board-side steps (extlinux label, boot from the key, backup, migration) are 
 Needs: '$XOS_PROG build' finished (rootfs tree), the BSP extracted (flash-plan), XOS_USB_DEVICE (a whole USB disk such as /dev/sdX; its contents are destroyed),
 XOS_SSH_PUBKEY, XOS_BOARD_HOST for the on-board steps.
 
-[UNTESTED] on any board other than the authors'. Two scripts still carry the authors' hardware facts and refuse a different one (see 'BLOCKERS' in the output).
+[UNTESTED] on any board other than the authors'. The scripts take your values from the config (docs/ship/DEVELOPER.md section 2.2); read 'CAVEATS' in the output.
 EOF
 }
 
 # bsp_names: dest file names of the BSP rows, one per line
 image_bsp_names() { xos_lock_rows '^bsp$' | cut -f7; }
 
-image_blockers() {
+image_caveats() {
   cat <<'EOF'
 
-BLOCKERS for a second person (found by the gap analysis, docs/ship/DEVELOPER.md section 1; not fixed here: those scripts are not part of this tool):
-  1. scripts/usb/prepare_usb.sh refuses any USB stick that is not one specific vendor/model of 55-60 GiB (a guard written for the authors' one key): your stick will be refused.
-  2. scripts/migrate/{common,migrate_nvme_to_arch,verify_nvme_arch}.sh hard-code the authors' board: the NVMe APP PARTUUID, the minimum size (>= 400 GiB), the stock Image/initrd
-     sha256 and the host key fingerprint, and refuse any other board outside the fixture test mode.
-  3. scripts/flash/extract_bsp.sh seeds your ssh public key only for the authors' account name; for another user you log in with DEFAULT_PASSWORD or the serial console.
-  4. scripts/migrate/backup_ubuntu_rootfs.sh streams the backup to an ssh host (BACKUP_DEST_HOST, no default that works for you) and the migration refuses without its record.
-  5. Recovery from a boot hang needs a serial console and the authors' key-press helper (e1_serial.sh on their builder); you need your own USB serial reader.
-Until those are parameterised, the 'image' steps above are a plan to read, not a tested path.
+CAVEATS for a second person (the steps below were run by the authors on one board only; docs/ship/DEVELOPER.md section 1):
+  1. scripts/usb/prepare_usb.sh writes ONE whole USB disk that you name (--device, XOS_USB_DEVICE, or a by-id glob XOS_USB_BYID); it refuses a mounted disk, a non-USB disk, the
+     system disk and a size outside XOS_USB_MIN_GIB..XOS_USB_MAX_GIB (default 14..2048 GiB).
+  2. scripts/migrate/* run ON THE BOARD from the key, as root, with no config file there: pass any pins in their environment (XOS_TARGET_PARTUUID, XOS_KEY_PARTUUID,
+     XOS_STOCK_IMAGE_SHA, XOS_STOCK_INITRD_SHA, XOS_HOSTKEY_FP); unpinned they detect the target and require the stock kernel banner. They only act on /dev/nvme0n1p1 of at least
+     XOS_MIN_TARGET_GIB (default 64) GiB.
+  3. scripts/flash/extract_bsp.sh creates the account XOS_USER (or --user / DEFAULT_USER) and seeds XOS_SSH_PUBKEY into it; without a key you log in with DEFAULT_PASSWORD or the serial console.
+  4. scripts/migrate/backup_ubuntu_rootfs.sh streams the backup to an ssh host that YOU name (--dest, BACKUP_DEST_HOST or XOS_BUILDER_HOST); the migration refuses without its record.
+  5. Recovery from a boot hang needs a serial console: a USB serial adapter on a machine you name (XOS_SERIAL_SSH, XOS_SERIAL_DEVICE; scripts/usb/e1_serial.sh).
+Do not treat the 'image' steps as a tested path for a second board: they are a plan to read.
 EOF
 }
 
@@ -116,7 +118,7 @@ cmd_image() {
   local usb=${XOS_USB_DEVICE:-/dev/sdX} pub=${XOS_SSH_PUBKEY:-<your .pub file>} tree=$XOS_XB/rootfs-tree state=$XOS_WORK/usb
   local mods=$state/modules-5.10.216-tegra.tar host=${XOS_BOARD_HOST:-<board>}
   cat <<EOF
-== Image plan: Arch USB key, then the NVMe -- [UNTESTED] by us on a second board (read BLOCKERS at the end)
+== Image plan: Arch USB key, then the NVMe -- [UNTESTED] by us on a second board (read CAVEATS at the end)
 A. On THIS machine (Linux x86_64, root via sudo). Prerequisites: '$XOS_PROG build' done ($tree), BSP extracted ($XOS_L4T_DIR/Linux_for_Tegra).
   1. make -C $XOS_DIR stock-modules BUILD_ROOT=$XOS_WORK L4T_DIR=$XOS_L4T_DIR USB_STATE=$state    # 5.10.216 module tar from the BSP, no running board needed
   2. $XOS_DIR/scripts/usb/prepare_usb.sh --device $usb --rootfs $tree --modules-tar $mods --pubkey $pub --hostname $XOS_HOSTNAME --user $XOS_USER      # prints the plan only
@@ -137,7 +139,7 @@ C. On the BOARD booted from the key (ssh as $XOS_USER with your key), as root:
  12. PHYSICAL: cold power-cycle; then $XOS_PROG install-onboard (desktop, firewall, GPU units) and $XOS_PROG validate.
 Rollback: migrate_nvme_to_arch.sh rollback --boot-only|--full (from the key). The kept Ubuntu backup restores the old system.
 EOF
-  image_blockers
+  image_caveats
   if ((YES)); then
     [[ -n $XOS_USB_DEVICE ]] || xos_die -c 2 "image --yes needs XOS_USB_DEVICE (a whole USB disk, e.g. /dev/sdX)"
     [[ -n $XOS_SSH_PUBKEY && -s $XOS_SSH_PUBKEY ]] || xos_die -c 2 "image --yes needs XOS_SSH_PUBKEY (a readable public key file)"
