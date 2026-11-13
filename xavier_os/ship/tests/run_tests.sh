@@ -276,8 +276,9 @@ grep -q '^inputs_lock_sha256='"$(sha "$TMP/fixture.lock")" "$ack"; assert "ackno
 log_has 'curl-stub https://developer.download.nvidia.com/fixture/nv-b.deb' "the NVIDIA URL was requested (through the stub, no network)"
 run fetch; rc_is 0 "second fetch is a no-op"; out_has '0 fetched' "nothing re-downloaded"
 run fetch --check; rc_is 0 "fetch --check passes when everything verifies"
-# corruption: flip a byte
-printf 'X' | dd of="$CACHE/open-a.bin" bs=1 seek=10 conv=notrunc 2>/dev/null
+# corruption: change one byte to a different value (the file is random: a fixed byte would equal the old one once in 256 runs)
+old=$(dd if="$CACHE/open-a.bin" bs=1 skip=10 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+printf '%b' "\\0$(printf '%03o' $(((old + 1) % 256)))" | dd of="$CACHE/open-a.bin" bs=1 seek=10 conv=notrunc 2>/dev/null
 run fetch --check; rc_is 1 "a corrupted cache file is detected"; out_has 'MISSING/WRONG: open-a.bin' "names the corrupted file"
 run fetch; rc_is 0 "fetch repairs it"; [[ $(sha "$CACHE/open-a.bin") == "$(sha "$STUB_SRV/open-a.bin")" ]]; assert "repaired file verifies" $?
 # resume: a truncated .part
@@ -311,7 +312,7 @@ mkdir -p "$FT/xavier_os" "$FT/scripts/flash" "$FT/xavier_os/scripts/usb" "$FT/xa
 cp -R "$SHIP" "$FT/xavier_os/ship"
 rm -rf "$FT/xavier_os/ship/tests" "$FT/xavier_os/ship/scrub" "$FT/xavier_os/ship/manifest"
 for s in scripts/flash/extract_bsp.sh scripts/flash/preflight_host.sh scripts/flash/flash_xavier.sh xavier_os/scripts/usb/prepare_usb.sh xavier_os/scripts/usb/stage_mainline_e4.sh \
-  xavier_os/scripts/omarchy/install_omarchy_desktop.sh xavier_os/scripts/omarchy/enable_ufw.sh xavier_os/validate/run_on_board.sh; do
+  xavier_os/scripts/omarchy/install_omarchy_desktop.sh xavier_os/scripts/omarchy/enable_ufw.sh xavier_os/validate/run_on_board.sh xavier_os/validate/capture_baseline.sh; do
   cat >"$FT/$s" <<'EOS'
 #!/usr/bin/env bash
 printf 'LOGGER %s %s env: XAVIER_HOST=%s PEER=%s SERIAL=%s XV_SSH_OPTS=%s STATE=%s L4T_DIR=%s BOARD=%s\n' "$(basename "$0")" "$*" "${XAVIER_HOST:-}" "${XOS_PEER_SSH:-}" "${XOS_SERIAL_SSH:-}" "${XV_SSH_OPTS:-}" "${STATE:-}" "${L4T_DIR:-}" "${BOARD:-}" >>"$STUB_LOG"
@@ -375,6 +376,8 @@ log_has 'SERIAL=false' "the serial-reader ssh command is disabled (XOS_SERIAL_SS
 : >"$STUB_LOG"; runt validate --tier functional; rc_is 0 "validate --tier functional prints the plan"; log_not 'LOGGER run_on_board.sh --host fake-board --profile auto --out [^ ]* --user alice --tier functional$' "functional tier needs --yes: the runner was only called with --dry-run"
 log_has 'run_on_board.sh .*--dry-run' "…in dry-run mode"
 : >"$STUB_LOG"; XOS_SSH_KEY=/k/id_test XOS_SSH_OPTS='-o Foo=bar' runt validate; log_has 'XV_SSH_OPTS=-i /k/id_test -o Foo=bar' "ssh key/options are passed to the runner"
+: >"$STUB_LOG"; runt validate --capture-baseline; rc_is 0 "validate --capture-baseline"; log_has 'LOGGER capture_baseline.sh --host fake-board --profile auto --out [^ ]*/baselines --user alice' "capture-baseline runs the capture script for the configured board and user, output below the baselines directory (outside the tree)"
+: >"$STUB_LOG"; runt validate --capture-baseline --profile primary; log_has 'capture_baseline.sh --host fake-board --profile primary' "capture-baseline takes --profile"; log_not 'run_on_board.sh' "capture-baseline does not run the validation"
 runt validate --tier bogus; rc_is 2 "bad tier is a usage error"
 export XOS_USB_DEVICE=
 unset XOS_L4T_DIR

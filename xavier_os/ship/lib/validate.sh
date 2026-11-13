@@ -22,8 +22,8 @@ Run xavier-validate on the board $XOS_BOARD_HOST (XOS_BOARD_HOST) through xavier
   Reboot replays (--with-reboots) are NOT exposed here: they need a serial reader and a human go (ADR 0013).
 
 Per-board baselines: the identity checks (hostname, host-key fingerprint, machine-id, disk and partition UUIDs, MAC, IP) compare against a baseline of YOUR board, which is
-not in the repository. After a first good boot run '$XOS_PROG validate --capture-baseline' (read-only ssh): it writes <profile>.env below \$XAVIER_BOARD_BASELINES
-(default: baselines/ next to the config file). Until it exists those identity checks report that no baseline was captured. [UNTESTED on a second board]
+not in the repository. After a first good boot run '$XOS_PROG validate --capture-baseline' (read-only ssh): it writes common.env (board-wide) and <profile>.env below
+\$XAVIER_BOARD_BASELINES (default: baselines/ next to the config file). Until they exist those identity checks report SKIP, not PASS. [UNTESTED on a second board]
 Exit: the remote xavier-validate exit code (0 pass, 1 failures, 2 errors), 3 = ssh/copy problem.
 EOF
 }
@@ -60,6 +60,7 @@ cmd_validate() {
     local -a ccmd=(env)
     [[ -z $xvopts ]] || ccmd+=("XV_SSH_OPTS=${xvopts# }")
     ccmd+=("$cap" --host "$XOS_BOARD_HOST" --profile "$profile" --out "$XAVIER_BOARD_BASELINES")
+    [[ -z $XOS_USER ]] || ccmd+=(--user "$XOS_USER")
     ((!DRY)) || ccmd+=(--dry-run)
     { printf '+ '; printf '%q ' "${ccmd[@]}"; printf '\n'; } >&2
     "${ccmd[@]}"

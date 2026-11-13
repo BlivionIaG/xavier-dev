@@ -61,6 +61,7 @@ xavier_os/ship/
   xavier-os              dispatcher: global flags, config load, command routing
   VERSION                the version (also the default export name)
   lib/common.sh          layout, output helpers, config parser, dry-run runner, ssh helpers, lock reader
+  lib/xos-env.sh         the same config keys for scripts run by hand (xos_cfg, xos_cfg_any, xos_need_cfg; sourced by validate/, scripts/, the Makefile)
   lib/doctor.sh          workstation, flash host, board checks (read-only)
   lib/board-probe.sh     the ONE script piped to the board over ssh (POSIX sh, read-only)
   lib/fetch.sh           pinned downloads with the NVIDIA acknowledgement gate
@@ -86,23 +87,62 @@ xavier_os/ship/
 * Everything it runs is printed first (`+ command` or `[dry-run] command`), quoted so it can be pasted.
 * ssh to the board is always `BatchMode`, with a connect timeout; the only thing piped to the board by `doctor`/`status` is `lib/board-probe.sh`.
 
-### 2.2 Configuration
+### 2.2 Config keys
 
 `~/.config/xavier-os/config` (path override: `--config FILE` or `XOS_CONFIG`). Format `KEY=VALUE`, `#` comments, optional quotes; a leading `~/` or `$HOME/` is expanded and
 **nothing else**: the file is data, never sourced (a test proves a command substitution in a value is not executed). Precedence: environment > file > default. Unknown keys warn.
-`xavier-os init` writes a template in which every key is commented out; it never contains a secret.
+`xavier-os init` writes a template in which every key is commented out; it never contains a secret. Create it with mode 600.
 
-| Key | Default | Meaning |
-|---|---|---|
-| `XOS_WORK` | `~/.local/share/xavier-os` | downloads (`rootfs/dl`), package repo (`rootfs/repo`), rootfs, kernel build (`mainline`), validation results |
-| `XOS_HOSTNAME`, `XOS_USER` | `xavier`, `xavier` | identity of the installed system |
-| `XOS_SSH_PUBKEY` | empty | public key file installed for that user (without it you cannot log in) |
-| `XOS_BOARD_HOST` | empty | ssh alias or `user@host` of the board (needed by `doctor` board part, `install-onboard`, `validate`, `status`) |
-| `XOS_SSH_KEY`, `XOS_SSH_OPTS` | empty | private key path and extra ssh options for the board |
-| `XOS_USB_DEVICE` | empty | whole USB disk for the bootstrap key; **destroyed** by `image --yes` |
-| `XOS_L4T_DIR`, `XOS_BOARD_CONF` | `<work>/l4t`, `jetson-xavier` | where the NVIDIA BSP is extracted; BSP board configuration |
-| `XOS_KERNEL`, `XOS_PROFILE` | empty, `gpu` | `build` (the only implemented value) and the kernel profile (`boot` or `gpu`) |
-| `XOS_MIN_FREE_GB`, `XOS_CPUS` | `80`, `4` | free-space check, build parallelism |
+**One rule for the whole tree**: a value that belongs to one person, host, disk or account is a key below (or lives in a per-board baseline file, next section) and is **never**
+written in a committed file. A script that needs such a value and finds none stops with `set KEY in ~/.config/xavier-os/config or the environment (what it is)`; no script
+falls back to anybody's identity, and no built-in default is an address, a login, a key file, a UUID or a hash. Three readers share the file:
+
+* the CLI (`lib/common.sh`, list `XOS_KEYS`; an unknown key warns);
+* the Makefile (`xos_cfg` at the top; each key becomes a variable that a command-line `VAR=...` overrides), which reads the file through `lib/xos-env.sh`;
+* scripts run by hand (`validate/`, `scripts/`, `xavier_os/scripts/`, `ansible` inventory): `. xavier_os/ship/lib/xos-env.sh`, then `xos_cfg KEY` (prints the value, rc 1 when unset),
+  `xos_cfg_any ALIAS KEY` or `xos_need_cfg "what it is" ALIAS KEY` (stops with the message above, rc 2). The environment wins, even when empty; bash 3.2 compatible (macOS).
+  Scripts that run **on the board** do not read the file (the board has none): the host-side caller passes values as arguments or environment.
+
+To add a key: name it `XOS_<NOUN>`, add it to `XOS_KEYS` in `lib/common.sh`, to the template in `lib/init.sh` and to this table, and read it with `xos_need_cfg`.
+
+| Key | Meaning | Unset means | Read by | Env alias read first |
+|---|---|---|---|---|
+| `XOS_WORK` | work area: downloads (`rootfs/dl`), package repo (`rootfs/repo`), rootfs, kernel build (`mainline`), validation results | `~/.local/share/xavier-os` (CLI); `~/xavier-build` when `make` is run by hand | CLI, Makefile | `BUILD_ROOT` (make) |
+| `XOS_HOSTNAME` | hostname of the installed system | `xavier` | CLI, Makefile, `build_rootfs.sh`, `prepare_usb.sh`, `verify_nvme_arch.sh`, ansible | `HOSTNAME_` |
+| `XOS_USER` | login name of the installed system (also the user of the on-board scripts) | `xavier` (CLI); stop (scripts that act on a board) | CLI, `build_rootfs.sh`, `scripts/omarchy/*`, `scripts/migrate/*`, `scripts/flash/extract_bsp.sh`, ansible | `TARGET_USER`, `DEFAULT_USER` |
+| `XOS_SSH_PUBKEY` | public key file installed for that user (without it you cannot log in) | empty; the CLI warns | CLI, `build_rootfs.sh`, `prepare_usb.sh`, `pull_board_inputs.sh`, `extract_bsp.sh` | `SSH_PUBKEY_FILE`, `PUBKEY` |
+| `XOS_BOARD_HOST` | ssh alias or `user@host` of the board | stop (every board command) | CLI, Makefile (`BOARD`), `validate/`, `scripts/omarchy`, `scripts/migrate`, `scripts/usb`, `scripts/flash`, `scripts/probe`, `scripts/llm` | `XAVIER_HOST` |
+| `XOS_BOARD_IP` | IPv4 address of the board (firewall and reachability checks, ansible inventory) | stop where it is compared; otherwise not needed | `enable_ufw.sh`, `push_rootfs.sh`, `e2_collect.sh`, ansible | `EXPECT_IP` |
+| `XOS_BOARD_MAC` | MAC of the board's Ethernet (written into the device tree by the staging scripts) | stop where it is staged | `stage_mainline_e1.sh`, `verify_nvme_arch.sh`, ansible | `ETH_MAC`, `EXPECT_MAC` |
+| `XOS_SSH_KEY`, `XOS_SSH_OPTS` | private key path and extra ssh options for the board | empty (ssh default) | CLI | |
+| `XOS_BUILDER_HOST` | ssh login of an optional second machine on your LAN that builds (`make remote`, backups, the omarchy container tests) | stop in the workflows that need it; not needed to build on your own machine | Makefile (`remote`), `push_rootfs.sh`, `pull_board_inputs.sh`, `backup_ubuntu_rootfs.sh`, `packages/*/test/run-validation.sh` | `BUILD_HOST` |
+| `XOS_BUILDER_KEY` | private key file for that machine | empty (ssh default) | the same | `BUILD_KEY` |
+| `XOS_BUILDER_DIR` | directory below the builder's home that holds the work area | `xavier-build` | Makefile (`remote`), `scripts/migrate`, `scripts/usb`, `validate/run_on_board.sh` | |
+| `XOS_SERIAL_SSH` | ssh command prefix of the machine that reads the board's serial console | empty: the serial reader is reported "not exercised" (the CLI passes `false`) | `validate/run_on_board.sh`, `l4_cycle.sh`, `reboot_loop.sh` | |
+| `XOS_SERIAL_DEVICE` | the serial adapter's device node on that machine | stop where the reader runs | `e1_serial.sh`, `run_on_board.sh` | |
+| `XOS_PEER_SSH` | ssh command prefix of a second LAN machine used to probe the firewall result from outside | empty: probe reported "not exercised" (the CLI passes `false`) | `scripts/omarchy/enable_ufw.sh` | |
+| `XOS_USB_DEVICE` | whole USB disk for the bootstrap key; **destroyed** by `image --yes` | empty; `image --yes` refuses | CLI | |
+| `XOS_USB_BYID`, `XOS_USB_MIN_GIB`, `XOS_USB_MAX_GIB` | guard for `prepare_usb.sh`: `/dev/disk/by-id` glob of your stick, size window in GiB | window 14 to 2048 GiB, no model match | `prepare_usb.sh` | |
+| `XOS_TARGET_PARTUUID`, `XOS_KEY_PARTUUID` | PARTUUID of the NVMe root and of the rescue key (migration guards, label staging) | stop in the migration scripts | `scripts/migrate/*`, `stage_mainline_e1.sh`, `scripts/omarchy/*`, ansible | |
+| `XOS_STOCK_IMAGE_SHA`, `XOS_STOCK_INITRD_SHA` | sha256 of the stock kernel image and initrd on your board (migration guard) | stop in the migration scripts | `scripts/migrate/*` | |
+| `XOS_HOSTKEY_FP` | ssh host-key fingerprint of the board (migration guard) | stop in the migration scripts | `scripts/migrate/*` | |
+| `XOS_MIN_TARGET_GIB` | minimum size of the NVMe target disk, GiB | `64` | `scripts/migrate/*` | |
+| `XAVIER_VIDEO_ARGS` | extra kernel `video=` arguments for a label (forced HDMI mode); not `XOS_`-prefixed for historical reasons | empty | `apply_extlinux_label.sh`, `stage_mainline_e*.sh` | |
+| `XAVIER_BOARD_BASELINES` | directory of the per-board validation baselines | `baselines/` next to the config file | `validate/` | |
+| `XOS_L4T_DIR`, `XOS_BOARD_CONF` | where the NVIDIA BSP is extracted; BSP board configuration | `<work>/l4t`, `jetson-xavier` | CLI, Makefile (`L4T_DIR`) | `L4T_DIR`, `BOARD` (flash scripts) |
+| `XOS_KERNEL`, `XOS_PROFILE` | `build` (the only implemented value) and the kernel profile (`boot` or `gpu`) | empty, `gpu` | CLI | |
+| `XOS_LOCALVERSION` | release suffix of the kernel you build: `6.18.63<suffix>-gpu` | `-xavier1` | CLI, Makefile (`LOCALVERSION`) | `XAVIER_LOCALVERSION` |
+| `XOS_MIN_FREE_GB`, `XOS_CPUS` | free-space check, build parallelism | `80`, `4` | CLI | |
+
+The "read by" column is the state of the tree at the commit that wrote it; `grep -rn KEY xavier_os scripts` is the source of truth. The guards (`XOS_*_PARTUUID`, `XOS_STOCK_*`,
+`XOS_HOSTKEY_FP`, `XOS_BOARD_MAC`) are **read from your board**, they are safety guards and not secrets; keep them in your config file, never in the repository.
+
+#### Per-board validation baselines
+
+The identity checks of `validate` (expected hostname, host-key fingerprint, machine-id, storage model, partition UUIDs, MAC, USB id, benchmark reference numbers) compare against a
+baseline of **your** board. It is generated, not shipped: `xavier-os validate --capture-baseline [--profile P]` (read-only ssh; runs `xavier_os/validate/capture_baseline.sh`) writes
+`<profile>.env` into `$XAVIER_BOARD_BASELINES`, outside the tracked tree, and `validate` reads that file. The tracked baseline files hold only the generic structure (neutral template
+values). Capture it once after a first good boot, and again after a re-flash.
 
 ### 2.3 Subcommands
 
@@ -142,6 +182,22 @@ xavier_os/ship/
 ```
 xavier_os/ship/xavier-os export --out dist            # dist/xavier-os-<VERSION>/, .tar.gz, .tar.gz.sha256, .excluded-paths.txt
 ```
+
+**Developer loop (see what the gate still reports on HEAD)**: the export stages the tree, runs the scrub tool on it and, on findings, refuses. To look at the findings and the
+staged tree without producing a tarball:
+
+```
+xavier_os/ship/xavier-os export --out /tmp/xos --keep-failed          # exit 1 on findings; keeps /tmp/xos/xavier-os-<VERSION>.rejected
+xavier_os/ship/scrub/scrub_check.sh /tmp/xos/xavier-os-<VERSION>.rejected            # file:line [CLASS] mask(length) for every finding, then a per-class table
+xavier_os/ship/scrub/scrub_check.sh --summary /tmp/xos/xavier-os-<VERSION>.rejected  # counts per class and the busiest files
+```
+
+Only committed content is staged (`git archive HEAD`): commit your change first, then re-run (about 40 s). The scrub never prints a matched value, only its first two
+characters and its length. A value that identifies a real machine, person, disk or account is **rewritten in the source** (a config key, a placeholder, a generated per-board
+value), never allowlisted; `xavier_os/ship/scrub/allowlist.txt` takes only documentation addresses (192.0.2.0/24, 198.51.100.0/24, `00:00:5e:00:53:xx`), public constants
+(UUID type GUIDs, EFI vendor GUIDs), placeholder e-mail domains and reviewed synthetic fixtures, each with a comment saying why. Documents that describe the maintainers' own
+history (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, the evidence and results directories) are **not part of the export** (`manifest/export-exclude.txt`):
+a shipped document that links to one says so ("not part of an export"), it does not repeat its content.
 
 How it works (`lib/export.sh`):
 
