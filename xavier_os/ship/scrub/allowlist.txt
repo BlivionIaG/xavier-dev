@@ -68,3 +68,14 @@ USERNAME value /home/builder
 USERNAME value /home/example
 USERNAME value /Users/example
 USERNAME value /Users/user
+# synthetic test accounts / path fragments in the container and patch tests (reviewed 2026-11-13: no real account)
+USERNAME value /home/tester
+USERNAME value /home/.local
+
+# --- NVIDIA public UEFI vendor GUID of the RootfsStatusSlotA variable (edk2-nvidia constant, identical on every Jetson; reviewed 2026-11-13)
+UUID value 781e084c-a330-417c-b678-38e696380cb9
+# synthetic fixture PARTUUID / UUID family used by the validation fixtures (a0000000-0000-4000-8000-0000000000NN: no disk has these)
+UUID regex a0000000-0000-4000-8000-0000000000[0-9a-f][0-9a-f]
+
+# --- public kernel mailing lists and maintainer contact addresses quoted in the nouveau plan and the kernel fetch recipe (reviewed 2026-11-13)
+EMAIL regex .*@(lists\.freedesktop\.org|vger\.kernel\.org|kernel\.org)
