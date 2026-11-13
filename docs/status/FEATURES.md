@@ -3,7 +3,7 @@
 State as of **2026-11-13** (board `xavier-board`, Jetson AGX Xavier 32 GB, Arch Linux ARM + Omarchy on NVMe). One-page summary: [`CURRENT.md`](./CURRENT.md).
 Default boot entry `arch-mainline-L4` = mainline **6.18.63-xavier3-gpu** + out-of-tree NVIDIA R36.5 GPU stack (display + CUDA + Hyprland on the LG TV, 1080p60); `arch-mainline-L4-prev` (menu key 5) = `-xavier2-gpu`
 (xavier1 left the menu, files stay on disk); fallbacks `primary` (stock 5.10.216-tegra) and `arch-usb` (rescue key), all chosen from the serial menu only (ADR 0013, Accepted). `omarchy-desktop` 0.1.0-5 is deployed (report 31 §2).
-Upstream plan: hybrid, private first (ADR draft `proposed-0015`, Accepted-private-first; report 29). **The 12 h soak is IN PROGRESS (started 2026-11-13T12:16Z, result pending: no soak result is claimed anywhere in this file).**
+Upstream plan: hybrid, private first (ADR 0015, Accepted-private-first; report 29). **The 12 h soak is IN PROGRESS (started 2026-11-13T12:16Z, result pending: no soak result is claimed anywhere in this file).**
 User directive: stabilise 6.18 LTS first (no 7.x). **CUDA is a required feature** (details per library: [`cuda.md`](./cuda.md)).
 
 ## Counts (rows by status, 160 rows, 2026-11-13)

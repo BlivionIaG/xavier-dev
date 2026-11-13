@@ -1,6 +1,6 @@
-# ADR 0015 (proposed number) - Omarchy: a thin downstream patch queue plus small upstream PRs, not a long-lived fork
+# ADR 0015 - Omarchy: a thin downstream patch queue plus small upstream PRs, not a long-lived fork
 
-- Status: **Accepted-private-first** (2026-11-12, user decisions D-1..D-4 below; Main assigns the final number and may rename this file, it is still named `proposed-0015-...`).
+- Status: **Accepted-private-first** (2026-11-12, user decisions D-1..D-4 below). Number 0015 assigned 2026-11-13: the file was renamed from `proposed-0015-...` (0014 was never used).
 - Date: 2026-11-12. Author: UpstreamStrategy (research and drafts only; nothing was sent to any third party).
 - Parents: ADR 0005 (Omarchy-style OS on the L4T kernel; "D7 Omarchy upstream PR vs fork" left open in `docs/projects/omarchy-xavier.md`), ADR 0008 (mainline 6.18 + OOT nvgpu), ADR 0012 (reproducible pipeline, pinned inputs), ADR 0013 (one boot per approval; board is not a CI machine).
   `AGENTS.md`: no secrets, no outbound side effects without approval, atomic commits.

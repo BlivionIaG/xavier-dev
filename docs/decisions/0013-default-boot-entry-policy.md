@@ -8,6 +8,8 @@
 
 The L4 entry (`arch-mainline-L4`, 6.18.63-xavier1-gpu: display, CUDA, Hyprland) is the desktop the user wants. The boot menu only takes its digit from the serial console (`ttyTCU0`, `L4TLauncher.c:1360-1368`, report 07); the user has no serial console, so today L4 can only be reached by an agent with build-host's serial. The only no-serial way to reach L4 is to make it the DEFAULT.
 
+> **Update 2026-11-13:** since 2026-11-13 the `arch-mainline-L4` label boots `6.18.63-xavier3-gpu` (xavier2 = `arch-mainline-L4-prev`, menu 5; xavier1 left the menu, report 30 §9-§11). The policy and the runbook below are unchanged and were re-exercised (1 serial-attached + 3 unattended DEFAULT boots, counter 3); the cold boot without the rescue key passed. The text below keeps the 2026-11-12 state (`-xavier1-gpu`).
+
 Facts (report 26, with sources):
 
 1. The UEFI retry counter is one 2-bit field in the PMC scratch word `0x0C39041C`, decremented at every L4TLauncher start whatever the entry; a fresh state (power cycle, or `nvbootctrl verify` which zeroes the word) allows **three** starts, the **fourth** sets `RootfsStatusSlotA = 0xFF` and every later start boots recovery (ADR 0003).

@@ -79,6 +79,6 @@ Soak tool: `xavier_os/validate/soak/soak.sh launch|status|stop|summarize` (repor
 ## Open decisions
 
 * ufw enable (user); eMMC stale copy cleanup (after 2026-11-26); sudoless docker group (`C03`); `user` password rotation / sshd hardening (declined for now).
-* Upstream plan: hybrid, private first (ADR draft `proposed-0015`, status Accepted-private-first, report 29): nothing is public; the final ADR number is Main's to assign.
+* Upstream plan: hybrid, private first (ADR 0015, `docs/decisions/0015-omarchy-fork-and-upstream.md`, status Accepted-private-first, report 29): nothing is public.
 * GPU-composited desktop, 4K60 margin (cable/port or 4:2:0), PyTorch/cuDNN route, GPU-in-container CUDA, signed repo (Gate B), MAXN (not approved), E1b runtime services without `efi=noruntime`.
 * Calling the OS "stable" waits for the 12 h soak result.

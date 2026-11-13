@@ -4,7 +4,7 @@ Date: 2026-11-12. Author: UpstreamStrategy (research and drafts only). Status: *
 Nothing was sent anywhere: no fork, issue, PR, comment, star, account or repository was created; every network access was a read (web pages,
 `git ls-remote`, shallow clones into `/tmp/up/` and `/tmp/up-armforks/`, HTTP GET of the public package databases, one public USPTO status page).
 Companion drafts: `docs/upstream/{discussion-draft,patch-split-plan,fork-readme-draft,rebase-per-release-checklist}.md`;
-ADR draft `docs/decisions/proposed-0015-omarchy-fork-and-upstream.md`.
+ADR `docs/decisions/0015-omarchy-fork-and-upstream.md` (renamed from `proposed-0015-...` on 2026-11-13).
 Statements not observed are marked [INFERENCE]. Dates are 2026 unless written out. `omacom/omarchy` is the current home of what older text calls
 `basecamp/omarchy` (the user's task text); `git ls-remote https://github.com/basecamp/omarchy.git` answers with the same `HEAD`
 (`ac6cb9c7`), i.e. a redirect.
