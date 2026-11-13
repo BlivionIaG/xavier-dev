@@ -153,6 +153,15 @@ run_val "$p" "$m" --only BOOT-04 >/dev/null; assert "blocker FAIL exits 1 (got $
 rm -rf "$m"; cp -a "$g" "$m"; cp "$g.override.json" "$m.override.json"; mutate SEC-05 "$p" "$m"
 run_val "$p" "$m" --only SEC-05 >/dev/null; assert "WARN exits 0 (got $RUN_RC)" "$RUN_RC"
 run_val "$p" "$m" --only SEC-05 --strict >/dev/null; assert "WARN with --strict exits 1 (got $RUN_RC)" $((RUN_RC == 1 ? 0 : 1))
+# ufw ACTIVE without an ssh allow rule (what Omarchy's firewall.sh alone leaves behind): SEC-06 must flag it (WARN under the catalogue's warn severity), never PASS
+rm -rf "$m"; cp -a "$g" "$m"; cp "$g.override.json" "$m.override.json"; P=$p D=$m
+fx_cmd "ufw status" "Status: active
+
+To                         Action      From
+53317/udp                  ALLOW IN    Anywhere
+53317/tcp                  ALLOW IN    Anywhere"
+run_val "$p" "$m" --only SEC-06 >/dev/null; s=$(st_of "$RUN_OUT" SEC-06)
+assert "SEC-06 flags an active ufw without a 22/tcp allow rule (status ${s:-none})" $([[ $s == WARN || $s == FAIL ]] && echo 0 || echo 1)
 # --skip
 run_val "$p" "$g" --skip SEC; sk=$RUN_OUT; echo "$sk" | grep -q ' SEC-01 '; assert "--skip SEC removes the group" $((1 - $?))
 # a check that crashes must be ERROR (exit 2), not silently pass: inject a failing check through a temp checks dir copy

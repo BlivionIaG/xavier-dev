@@ -122,7 +122,7 @@ SEC-02	SEC	all	warn	file	kernel.dmesg_restrict set	/proc/sys/kernel/dmesg_restri
 SEC-03	SEC	all	warn	file	unprivileged BPF disabled	/proc/sys/kernel/unprivileged_bpf_disabled	>= 1 (2 wanted)
 SEC-04	SEC	all	warn	file	user namespaces policy recorded	/proc/sys/user/max_user_namespaces	> 0 (browser sandbox, podman); 0 is a WARN
 SEC-05	SEC	all	warn	cmd	ssh authentication hardening	sshd -T	passwordauthentication no and permitrootlogin not yes; "yes" is the accepted known risk (user declined hardening 2026-11-11): WARN, never FAIL
-SEC-06	SEC	all	warn	cmd	a firewall is active	ufw status, nft list ruleset	ufw active or a non-empty nftables ruleset
+SEC-06	SEC	all	warn	cmd	a firewall is active and ssh is not locked out	ufw status, nft list ruleset	ufw active WITH an allow rule for 22/tcp (default deny incoming; an active ufw without it is flagged: Omarchy's firewall.sh allows no ssh) or a non-empty nftables ruleset; inactive and empty = WARN
 SEC-07	SEC	all	warn	file	world-writable device nodes	find /dev -perm -0002 against allowlists/world-writable-dev.allow	only the standard pseudo devices; accepted-risk entries (GPU nodes, report 12 6.1) are listed as WARN
 SEC-08	SEC	all	warn	cmd	group membership of user	id -nG user	video present (DRM/GPU access); docker absent (root equivalent)
 SEC-09	SEC	all	warn	file	CVE-watch hooks present	/usr/bin/arch-audit, xavier-security-update.timer, /etc/pacman.d/hooks/*cve*	at least one hook exists (report 12 6.5/6.6; not yet implemented: expect WARN)

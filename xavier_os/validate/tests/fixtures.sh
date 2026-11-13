@@ -445,7 +445,13 @@ g_sec() {
   fx_cmd "sshd -T" "port 22
 permitrootlogin no
 passwordauthentication no"
-  fx_cmd "ufw status" "Status: active"
+  fx_cmd "ufw status" "Status: active
+
+To                         Action      From
+22/tcp                     ALLOW IN    Anywhere                   # xavier-ssh
+53317/udp                  ALLOW IN    Anywhere
+53317/tcp                  ALLOW IN    Anywhere
+22/tcp (v6)                ALLOW IN    Anywhere (v6)              # xavier-ssh"
   fx_cmd "id -nG user" "user wheel video"
   fx_w /usr/bin/arch-audit x
   fx_wn /dev/null ""; fx_chmod 666 /dev/null; fx_wn /dev/dri/renderD128 ""; fx_chmod 666 /dev/dri/renderD128

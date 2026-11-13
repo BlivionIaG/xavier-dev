@@ -8,7 +8,7 @@
 # Why: report 10 (package set, repo order, software-rendering profile), report 18 (what ran on the board). Everything this
 #   script changes on the board is listed in the header of this file and recorded in /var/lib/xavier-omarchy/ (see "State").
 # Usage: sudo bash install_omarchy_desktop.sh [--dry-run] [--pkg-dir DIR] [--user NAME] [--autostart off|l2]
-#                                             [--sync yes|no] [--no-user-layer] [--allow-any-root] [--min-free-gib N]
+#                                             [--sync yes|no] [--no-user-layer] [--allow-any-root] [--min-free-gib N] [--firewall auto|no]
 #   --dry-run        read-only: preflight + a real dependency resolution against a COPY of the pacman database; changes nothing
 #   --pkg-dir DIR    directory with omarchy-desktop-*.pkg.tar.* and omarchy-jetson-platform-*.pkg.tar.* (built by
 #                    xavier_os/packages/omarchy-desktop/test/run-validation.sh on build-host); an optional SHA256SUMS there is checked.
@@ -35,8 +35,15 @@
 #                                             config, Jetson toggles); an empty ~/.bashrc is replaced by Omarchy's
 #                                             and a marked block at the end of ~/.config/hypr/monitors.lua (--monitor-mode)
 #   /var/lib/xavier-omarchy/, /var/log/xavier-omarchy-install.log     state and log
-# NOT done (on purpose): no NetworkManager/ufw/docker/cups/avahi/oomd/power-profiles-daemon enabling (networkd owns eth0 and the
-#   DHCP lease by MAC; ufw could lock ssh out), none of upstream's install/config/* system scripts (sshd, firewall, docker, snapper),
+#   /etc/ufw/*, ufw.service enabled, /etc/systemd/system/ufw.service.d/10-xavier-kernel.conf   (the firewall step, --firewall auto, only when the
+#                                             running kernel loads ufw's real rules in a netns): `ufw allow 22/tcp comment xavier-ssh` FIRST, then Omarchy's
+#                                             /usr/share/omarchy/install/config/firewall.sh unchanged (default deny incoming, LocalSend, allow-docker-dns,
+#                                             ufw-docker's DOCKER-USER block, ENABLED=yes, systemctl enable ufw). Nothing is started now: ufw comes up at the
+#                                             next boot; enable_ufw.sh (workstation) is the live, guarded, verified way. remove_omarchy_desktop.sh leaves the
+#                                             firewall in place on purpose (removing the desktop must not open the board): enable_ufw.sh rollback undoes it.
+# NOT done (on purpose): no NetworkManager/docker/cups/avahi/oomd/power-profiles-daemon enabling (networkd owns eth0 and the
+#   DHCP lease by MAC), no ufw on a kernel that cannot load its rules (the stock 5.10 `primary` entry: --firewall auto skips it with a warning), none of
+#   upstream's other install/config/* system scripts (sshd, docker, snapper; firewall.sh only through the firewall step above),
 #   nothing under /boot (extlinux.conf, Image, initrd, /boot/omarchy are hashed before and after; a change aborts with an error),
 #   no nvpmodel, no jetson_clocks, no UEFI variable, no partition.
 # State: /var/lib/xavier-omarchy/{pre-pacman-Q.txt,pre-pkglist.txt,pacman.conf.pre-omarchy,files.manifest,installed.env,
@@ -55,6 +62,8 @@ USER_LAYER=1
 MONITOR_MODE=1920x1080@60
 ALLOW_ANY_ROOT=0
 MIN_FREE_GIB=14
+FIREWALL=auto                                           # auto = Omarchy's ufw rules + ssh first, only on a kernel that loads them; no = leave ufw alone
+UFW_PRESET='disable ufw.service'                        # becomes 'enable ufw.service' once the firewall step configured ufw
 LOCAL_REPO=/var/lib/xavier-repo
 STATE_DIR=/var/lib/xavier-omarchy
 LOG=/var/log/xavier-omarchy-install.log
@@ -87,12 +96,14 @@ while (($#)); do
     --no-user-layer) USER_LAYER=0; shift ;;
     --allow-any-root) ALLOW_ANY_ROOT=1; shift ;;
     --min-free-gib) MIN_FREE_GIB=${2:?--min-free-gib needs a number}; shift 2 ;;
+    --firewall) FIREWALL=${2:?--firewall needs auto|no}; shift 2 ;;
     -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "$PROG: unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
 done
 [[ $AUTOSTART == off || $AUTOSTART == l2 ]] || { echo "$PROG: --autostart must be off or l2" >&2; exit 2; }
 [[ $SYNC == yes || $SYNC == no ]] || { echo "$PROG: --sync must be yes or no" >&2; exit 2; }
+[[ $FIREWALL == auto || $FIREWALL == no ]] || { echo "$PROG: --firewall must be auto or no" >&2; exit 2; }
 
 say() { printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "$PROG" "$*"; }
 warn() { say "WARNING: $*" >&2; }
@@ -329,17 +340,64 @@ packages() {
   install_missing "${EXTRA_PACKAGES[@]}"
 }
 
+# ---- 5b. firewall ------------------------------------------------------------------------------------------------------------
+# Omarchy's install/config/firewall.sh (default deny incoming, LocalSend 53317, allow-docker-dns, ufw-docker, ENABLED=yes + `systemctl enable ufw`)
+# allows NO ssh: applied alone it locks this headless board out (report 34). So `ufw allow 22/tcp` (comment xavier-ssh; IPv4 + IPv6 with IPV6=yes; not
+# `limit`: rate limiting breaks tooling that opens many sessions) runs FIRST, and firewall.sh runs only when the RUNNING kernel loads ufw's real rules
+# (a throw-away netns + `ufw-init --datadir` on a COPY of /etc/ufw: the test of report 30 section 10). The stock 5.10 `primary` kernel is what that
+# protects. Nothing starts now: ufw comes up at the next boot. ufw.service gets ConditionKernelVersion=*xavier* so a boot on the stock kernel skips it
+# instead of half-loading rules. enable_ufw.sh on the workstation is the live way (lockout guard, verification, rollback).
+ufw_loads_here() { # 0 = the running kernel accepts ufw's whole IPv4 + IPv6 rule set
+  local ns=xufwcap$$ t rc=0 v4 v6
+  t=$(mktemp -d); mkdir -p "$t/etc/default"
+  cp -a /etc/ufw "$t/etc/"; cp /etc/default/ufw "$t/etc/default/"
+  sed -i 's/^ENABLED=.*/ENABLED=yes/' "$t/etc/ufw/ufw.conf"
+  if ! ip netns add "$ns" 2>/dev/null; then rm -rf "$t"; return 1; fi
+  ip netns exec "$ns" /usr/lib/ufw/ufw-init --datadir "$t" force-reload >"$t/out" 2>&1 || rc=$?
+  v4=$(ip netns exec "$ns" iptables-save 2>/dev/null | grep -c '^-A' || true)
+  v6=$(ip netns exec "$ns" ip6tables-save 2>/dev/null | grep -c '^-A' || true)
+  ip netns del "$ns" 2>/dev/null || true
+  if ((rc != 0)); then say "ufw-init in a netns failed (rc $rc): $(tail -n2 "$t/out" | tr '\n' ' ')"; fi
+  rm -rf "$t"
+  ((rc == 0 && v4 > 40 && v6 > 40))
+}
+firewall() {
+  say "== firewall (Omarchy's ufw rules; ssh allowed first)"
+  local fw=/usr/share/omarchy/install/config/firewall.sh
+  if [[ $FIREWALL == no ]]; then say "skip: --firewall no"; return 0; fi
+  if ! command -v ufw >/dev/null || ! command -v ufw-docker >/dev/null || [[ ! -r $fw ]]; then
+    if ((DRY)); then say "DRY-RUN: ufw, ufw-docker and $fw come with the packages; the kernel test and the rules would run after the install"; return 0; fi
+    warn "ufw, ufw-docker or $fw missing: firewall not configured"; return 0
+  fi
+  if ! ufw_loads_here; then
+    warn "kernel $(uname -r) does not load ufw's rules (xtables modules missing): firewall NOT configured on this kernel (never on the stock 5.10 primary entry); re-run on an xavier mainline kernel or use enable_ufw.sh"
+    return 0
+  fi
+  say "kernel $(uname -r) loads ufw's real IPv4 + IPv6 rules in a netns"
+  [[ $(sed -n 's/^IPV6=//p' /etc/default/ufw) == yes ]] || warn "/etc/default/ufw IPV6 is not yes: IPv6 stays unfiltered"
+  act ufw allow 22/tcp comment 'xavier-ssh'
+  act bash "$fw"
+  write_managed /etc/systemd/system/ufw.service.d/10-xavier-kernel.conf 644 <<EOF
+# $MARK (report 34). ufw loads its rules from the xtables modules of the mainline xavier kernels; on the stock 5.10 kernel the unit is skipped
+# (no failed unit, no half-loaded rule set) instead of failing at boot.
+[Unit]
+ConditionKernelVersion=*xavier*
+EOF
+  UFW_PRESET='enable ufw.service'
+  CHANGED=1
+}
+
 # ---- 6. board overlay ---------------------------------------------------------------------------------------------------------
 overlay() {
   say "== board overlay (presets, SDDM, services)"
   write_managed /etc/systemd/system-preset/00-xavier-omarchy.preset 644 <<EOF
 # $MARK (report 18). 00- sorts before omarchy-desktop's 80-omarchy-desktop.preset, so a later \`systemctl preset-all\` does not turn
 # these on here: NetworkManager and the systemd-networkd config own eth0 and the DHCP lease by MAC (a second manager would break
-# ssh), ufw can lock ssh out and needs netfilter modules the stock kernel may lack, linux-modules-cleanup deletes the other
+# ssh), ufw is enabled only by the firewall step (ssh allowed first, kernel proven), linux-modules-cleanup deletes the other
 # kernel's /usr/lib/modules tree, power-profiles-daemon has no ACPI profile on a Jetson, docker/cups/avahi/oomd are not wanted
 # on a desktop that is only a display for now.
 disable NetworkManager.service
-disable ufw.service
+$UFW_PRESET
 disable linux-modules-cleanup.service
 disable power-profiles-daemon.service
 disable docker.socket
@@ -438,7 +496,7 @@ EOF
 # (the "Chromium Additional Terms of Service" dialog on first start), no browser policy directory. These are idempotent, so they
 # run every time; "wrote" is logged only when the digest of the files they own changed. Deliberately NOT run: increase-lockout-limit
 # (sed on system-auth/sddm-autologin: a bad edit there breaks autologin or ssh), docker (no-op), locale/language (the image already
-# has en_US.UTF-8), snapper (ext4 root, no btrfs), enable-services and firewall (NetworkManager/ufw/docker/cups would take over eth0).
+# has en_US.UTF-8), snapper (ext4 root, no btrfs) and enable-services (NetworkManager/cups/avahi would take over eth0); firewall.sh runs in firewall().
 UPSTREAM_CONFIG=(theme-system browser-policy lockscreen-pam ssh-command-path ssh-keepalive)
 upstream_config_state() { # digest of every file the vetted scripts own
   local f
@@ -577,7 +635,7 @@ say "/boot digest before: $BOOT_BEFORE"
 if ((DRY)); then
   snapshot; repo_config; local_repo
   plan_resolve
-  overlay; user_layer
+  firewall; overlay; user_layer
   say "== dry-run complete: nothing was changed"
   exit 0
 fi
@@ -586,6 +644,7 @@ repo_config
 local_repo
 sync_and_keyring
 packages
+firewall
 overlay
 upstream_config
 user_layer

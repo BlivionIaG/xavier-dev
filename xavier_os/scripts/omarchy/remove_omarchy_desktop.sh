@@ -3,6 +3,8 @@
 # Purpose: put the machine back to the state the install script snapshotted in /var/lib/xavier-omarchy/ (first run): remove every package
 #   the install added, the pacman.conf [omarchy] block, our two packages from the local [xavier-os] repo, the Omarchy keys, the board
 #   overlay (preset, SDDM drop-in/autologin, mask), the four /etc files the omarchy-desktop scriptlet replaced, and (opt-in) the user layer.
+# Left in place on purpose: the firewall the install's firewall step configured (/etc/ufw rules, ufw.service, its kernel drop-in): removing the desktop
+#   must not open the board. `xavier_os/scripts/omarchy/enable_ufw.sh rollback` undoes it (report 34).
 # Why: "a reversible install" (Main, 2026-11-12): a rebuild from scratch is remove + install. What it cannot undo is listed below.
 # Usage: sudo bash remove_omarchy_desktop.sh [--dry-run] [--user NAME] [--purge-user-layer] [--allow-any-root]
 #   --dry-run            print every action, change nothing

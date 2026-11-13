@@ -7,7 +7,7 @@ One page. Details and every verified row: [`FEATURES.md`](./FEATURES.md) (single
 
 **GPU compositing (report 33): GPU-composited Hyprland runs in the opt-in SDDM session "Omarchy (GPU compositing, experimental)" with direct scanout (4K60 Hyprland 8-13 % of one core vs 553 % on llvmpipe). On 2026-11-13 the user checked the TV: the picture looks normal and the cursor is visible; a Logitech keyboard and mouse worked in it. The 4K60 picture was not watched. The board is currently kept in this session by a one-shot SDDM override (`phase2.sh rollback` returns to the software session); the packaged default is still software-rendered. GL clients still use llvmpipe.**
 
-Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 43, BROKEN 6, NOT-TESTED 37, NOT-PLANNED 16, total 162.
+Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 44, BROKEN 5, NOT-TESTED 37, NOT-PLANNED 16, total 162.
 
 ## Boot menu (extlinux, TIMEOUT 3.0 s; the digit is read from the serial console only)
 
@@ -32,7 +32,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAV
 | CUDA | toolkit 12.2.140 (nvcc sm_72); L4 driver 12060 (R36.5.2 libcuda) / runtime 12020; cuBLAS 12.2.5.6; no cuDNN/TensorRT | `cuda.md` |
 | nvgpu stack | NVIDIA R36.5.2 userland + out-of-tree host1x/nvmap/nvgpu/tegra-drm, loaded at boot by `xavier-gpu-load.service` (GPU cap 318.75..675.75 MHz, EMC 1331.2 MHz) | FEATURES K01, P02, P03 |
 | Docker | 29.9.3 (containerd 2.4.2, runc 1.5.2, compose 5.7.0), **iptables backend**; the `xavier-dockerd` nftables wrapper only for kernels without `xt_MASQUERADE` | FEATURES C01 |
-| Firewall | ufw rules (IPv4 95 + IPv6 131) load in a netns; **ufw is not enabled** | FEATURES C06, X03 |
+| Firewall | **ufw ACTIVE since 2026-11-13T16:02:41Z** (`enable_ufw.sh apply`, report 34): default deny incoming, `22/tcp` allowed first (IPv4 + IPv6), Omarchy's LocalSend + docker-dns rules, ufw-docker block (RFC1918 sources trusted, public blocked); enabled for boot, **reboot persistence not yet exercised** | FEATURES C06, X03 |
 | Display | LG TV SSCR2, EDID read, **1080p60 default**; 4K60 applies but is marginal (SCDC errors, `termadj` A/B inconclusive); 4K30 clean | FEATURES D01, D03 |
 | llama.cpp (CUDA 12.2) | Qwen3-8B Q4_K_M pp512 150.35 / tg128 8.81 on xavier3 | report 30 §10 |
 
@@ -45,7 +45,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAV
 ## Known issues
 
 * Desktop renders on the CPU (no GPU compositing, `D06`); 4K60 marginal; no cuDNN/TensorRT (PyTorch/ONNX GPU blocked); no GPU in containers (`C04`).
-* No host firewall (ufw not enabled); ssh password auth on and the `user` password sits in `AGENTS.md` (accepted risk, SECURITY NOTE there).
+* Host firewall: ufw is active (2026-11-13); published container ports stay reachable from the LAN (ufw-docker default trusts RFC1918), the stock `primary` kernel has none; ssh password auth on and the `user` password sits in `AGENTS.md` (accepted risk, SECURITY NOTE there).
 * After a soft `poweroff` the board is in soft-off: replugging the barrel plug does not power it on, press POWER (never FORCE RECOVERY).
 * Stale Ubuntu copy still on the eMMC (not before 2026-11-26); repo not signed (Gate B open).
 
@@ -54,7 +54,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAV
 1. **USB keyboard/mouse**: verified 2026-11-13 with a Logitech wireless receiver in the GPU session (keyboard and mouse events, cursor moves, `I01`); still to try: typing the lock-screen password, SDDM, a wired keyboard, the default software session (`MAN-05`).
 2. **Audio**: confirmed audible on the TV by the user 2026-11-13 ("audio works"; default sink HDMI3, volume 0.71, chosen by hand). Still open: making the HDMI sink the default automatically, and the analog output and microphone (`A03`).
 3. **TV hotplug**: unplug/replug the HDMI cable and a USB device (`MAN-03`); also judge the picture (`MAN-02`).
-4. **ufw decision**: enable the host firewall or keep it off (Docker published ports bypass it).
+4. ~~ufw decision~~: **done 2026-11-13** (report 34). Left: prove the persistence on the next reboot (`ssh xavier 'systemctl is-enabled ufw; sudo ufw status | head -12'`, `enable_ufw.sh status`; if ssh is down use the build-host console and `sudo ufw --force disable`).
 5. **Rescue key**: plugging the USB key back in is optional (cold boot works without it; the `BOOT-12` check wants it present).
 6. Go for the eMMC stale-copy cleanup after 2026-11-26; go before any extra reboot drill.
 
@@ -80,7 +80,7 @@ Soak tool: `xavier_os/validate/soak/soak.sh launch|status|stop|summarize` (repor
 
 ## Open decisions
 
-* ufw enable (user); eMMC stale copy cleanup (after 2026-11-26); sudoless docker group (`C03`); `user` password rotation / sshd hardening (declined for now).
+* ufw: whether LAN hosts should also need `ufw-docker allow` for published ports (`ufw-docker install --docker-subnets`; the Omarchy default trusts RFC1918); eMMC stale copy cleanup (after 2026-11-26); sudoless docker group (`C03`); `user` password rotation / sshd hardening (declined for now).
 * Upstream plan: hybrid, private first (ADR 0015, `docs/decisions/0015-omarchy-fork-and-upstream.md`, status Accepted-private-first, report 29): nothing is public.
 * GPU-composited desktop, 4K60 margin (cable/port or 4:2:0), PyTorch/cuDNN route, GPU-in-container CUDA, signed repo (Gate B), MAXN (not approved), E1b runtime services without `efi=noruntime`.
 * Calling the OS "stable" waits for the 12 h soak result.

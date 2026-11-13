@@ -45,11 +45,15 @@ chk_SEC_06() {
   local o rc
   XV_ERR=0 xrun o ufw status
   rc=$?
-  if [[ $rc -eq 0 && $o == "Status: active"* ]]; then ok "ufw active"; return 0; fi
+  if [[ $rc -eq 0 && $o == "Status: active"* ]]; then
+    # Omarchy's firewall.sh allows no ssh; enable_ufw.sh adds `ufw allow 22/tcp` (comment xavier-ssh) first. An active ufw without it locks ssh out.
+    if printf '%s\n' "$o" | grep -qE '^22(/tcp)?[[:space:]]+ALLOW'; then ok "ufw active, 22/tcp allowed (default deny incoming)"; else bad "ufw is ACTIVE without an allow rule for 22/tcp: ssh is (or will be) locked out; run enable_ufw.sh rollback or 'ufw allow 22/tcp'"; fi
+    return 0
+  fi
   XV_ERR=0 xrun o nft list ruleset
   rc=$?
   if [[ $rc -eq 0 ]] && printf '%s\n' "$o" | grep -q 'chain'; then ok "nftables ruleset present"; return 0; fi
-  warn "no firewall active (no ufw, empty nftables): LAN-exposed services are reachable; Omarchy's ufw default-deny is not enabled yet"
+  warn "no firewall active (ufw inactive, empty nftables): LAN-exposed services are reachable; enable it with xavier_os/scripts/omarchy/enable_ufw.sh apply (ssh stays allowed)"
 }
 
 chk_SEC_07() {
