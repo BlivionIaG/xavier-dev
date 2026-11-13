@@ -34,7 +34,9 @@
 #   stage_mainline_e4.sh docker on|off          enable/disable docker.socket (socket activation; the config overlay's xavier-dockerd picks the firewall backend, report 27)
 #   stage_mainline_e4.sh print loader|unit|conf|backend|rule|dockerd|dropin   show one payload (no root needed)
 # Options: --dir DIR  --pkgdir DIR  --compat V  --root DIR (an already mounted rootfs tree; fixtures)  --replace  --force  --dry-run  -h
-# Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP KDIR_REL (another build), E4_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
+#          --build xavier1|xavier2   which kernel build stage/unstage/status act on (default xavier1 = 6.18.63-xavier1-gpu, label L4; xavier2 = 6.18.63-xavier2-gpu, label L5:
+#                                    own /boot/omarchy dir, own modules dir, own tarballs; the other build is never touched). Same as env E4_BUILD.
+# Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP KDIR_REL (override a pin of the chosen build), E4_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
 #
 # The sha256 below are the artifacts of 2026-11-12: boot/modules from build-host ~/xavier-build/mainline/out/6.18.63-gpu/SHA256SUMS.kernel (E3, unchanged),
 # the display OOT set from ~/xavier-build/DisplayCuda/work/out/6.18.63-gpu/SHA256SUMS.oot (patch series incl. 0200 nvhost-ctrl, 0300/0301 tegra-drm).
@@ -44,17 +46,36 @@
 set -euo pipefail
 
 PROG=stage_mainline_e4.sh
-KREL=${KREL:-6.18.63-xavier1-gpu}
-SHA_BOOT=${SHA_BOOT:-a61151e89f1da5cdb4d605329148d61a06fc1b7f98a45e9be55e31741804ac86}
-SHA_MODS=${SHA_MODS:-c9b94d6ae410fa86c98f983518b384b9bb0585e2a13c63bdcf76587de9d0ea3e}
-SHA_OOT=${SHA_OOT:-48dd6e34e39a55f02bb2eaad14af8ba08d8ad4c6c099e02fef4818fb76dda509}       # ...-oot-modules-display-<krel>.tar.zst (14 OOT modules)
-SHA_IMAGE=${SHA_IMAGE:-7c7ab4aa018523e45f04ba3cf2f8960d70f268954135b0729312cc6e1f0b3166}   # Image-6.18.63-xavier1-gpu inside the boot tarball
-SHA_DTB=${SHA_DTB:-5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}       # padded tegra194-p2972-0000.dtb
-SHA_DEP=${SHA_DEP:-0523b7874c96185e5170f6483678ebfb5d235de24548ba0921410bbbb9c236b8}       # merged modules.dep (the display OOT tarball's)
-TAR_BOOT=xavier-mainline-gpu-boot-$KREL.tar.zst
-TAR_MODS=xavier-mainline-gpu-modules-$KREL.tar.zst
-TAR_OOT=xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst
-KDIR_REL=${KDIR_REL:-boot/omarchy/mainline-6.18.63-gpu}
+BUILD=${E4_BUILD:-xavier1}
+# Per-build pins. xavier1 = the E3/E4 kernel (label L4, DEFAULT); xavier2 = the stabilization kernel (report 28, label L5). Chosen by --build (or env E4_BUILD) AFTER the
+# argument parse; every pin can still be overridden from the environment. The two builds use different KREL, module directories and /boot directories, so staging one
+# never touches the other (that is the rollback: L4 keeps /boot/omarchy/mainline-6.18.63-gpu and /usr/lib/modules/6.18.63-xavier1-gpu).
+pick_build() {
+  case $BUILD in
+    xavier1)
+      : "${KREL:=6.18.63-xavier1-gpu}"
+      : "${SHA_BOOT:=a61151e89f1da5cdb4d605329148d61a06fc1b7f98a45e9be55e31741804ac86}"
+      : "${SHA_MODS:=c9b94d6ae410fa86c98f983518b384b9bb0585e2a13c63bdcf76587de9d0ea3e}"
+      : "${SHA_OOT:=48dd6e34e39a55f02bb2eaad14af8ba08d8ad4c6c099e02fef4818fb76dda509}"       # ...-oot-modules-display-<krel>.tar.zst (14 OOT modules)
+      : "${SHA_IMAGE:=7c7ab4aa018523e45f04ba3cf2f8960d70f268954135b0729312cc6e1f0b3166}"     # Image-6.18.63-xavier1-gpu inside the boot tarball
+      : "${SHA_DTB:=5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}"       # padded tegra194-p2972-0000.dtb
+      : "${SHA_DEP:=0523b7874c96185e5170f6483678ebfb5d235de24548ba0921410bbbb9c236b8}"       # merged modules.dep (the display OOT tarball's)
+      : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-gpu}" ;;
+    xavier2)
+      : "${KREL:=6.18.63-xavier2-gpu}"
+      : "${SHA_BOOT:=68a9a166c8471a96772620840cb1b24c59ba2db6c1997fa128dbc4c5d99769af}"
+      : "${SHA_MODS:=d139a96381416b158ced6edfaecc50db2dd0892b6baeb80a80ac2d448c33ead3}"
+      : "${SHA_OOT:=7d2b9ed7dabeae3fb98c59b90f0dcd4c063b7424ed80afe026add010d785cd4c}"       # ...-oot-modules-display-<krel>.tar.zst (14 OOT modules, patches 0401-0406 in tegra-drm)
+      : "${SHA_IMAGE:=ed95fc59637fc3eb119d877092265dd2819fa175a45365a1b1fa9f2be8b8da8e}"     # Image-6.18.63-xavier2-gpu inside the boot tarball
+      : "${SHA_DTB:=5d730ef7045e235554778c29a3a60f4e7d4e01d909699e1dccd7140700d405b8}"       # padded tegra194-p2972-0000.dtb: byte-identical to xavier1's (no DT patch changed)
+      : "${SHA_DEP:=100de33cf64dc5dc1bd780df92fe2f28f6353bfe2183a17242ca8579f7dd06a0}"       # merged modules.dep (the display OOT tarball's, 964 lines)
+      : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier2-gpu}" ;;
+    *) die "--build $BUILD: expected xavier1 (L4) or xavier2 (L5)" ;;
+  esac
+  TAR_BOOT=xavier-mainline-gpu-boot-$KREL.tar.zst
+  TAR_MODS=xavier-mainline-gpu-modules-$KREL.tar.zst
+  TAR_OOT=xavier-mainline-gpu-oot-modules-display-$KREL.tar.zst
+}
 DIR=/tmp/e4 PKGDIR= COMPAT=none ROOT= REPLACE=0 FORCE=0 DRY=0 PRINT_ARG= ARG2=
 
 # R36 userland packages built by xavier_os/packages/l4t-r36 (pacman -U needs the exact files). name-version-release-arch.pkg.tar.zst
@@ -73,23 +94,25 @@ say() { echo "$PROG: $*"; }
 act() { if ((DRY)); then say "[dry-run] $*"; else "$@"; fi; }
 
 cmd=${1:-}
-[[ -n $cmd ]] || { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $cmd ]] || { sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
 while (($#)); do
   case $1 in
     --dir) (($# >= 2)) || die "--dir needs a directory"; DIR=${2%/}; shift 2 ;;
     --pkgdir) (($# >= 2)) || die "--pkgdir needs a directory"; PKGDIR=${2%/}; shift 2 ;;
     --compat) (($# >= 2)) || die "--compat needs 12.6|12.9|both|none"; COMPAT=$2; shift 2 ;;
+    --build) (($# >= 2)) || die "--build needs xavier1|xavier2"; BUILD=$2; shift 2 ;;
     --root) (($# >= 2)) || die "--root needs a mounted rootfs directory"; ROOT=${2%/}; shift 2 ;;
     --replace) REPLACE=1; shift ;;
     --force) FORCE=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h | --help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     loader | unit | conf | backend | rule | dockerd | dropin | on | off) if [[ $cmd == print ]]; then PRINT_ARG=$1; else ARG2=$1; fi; shift ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 case $COMPAT in none | 12.6 | 12.9 | both) ;; *) die "--compat $COMPAT: expected none, 12.6, 12.9 or both" ;; esac
+pick_build
 [[ -n $PKGDIR ]] || PKGDIR=$DIR/pkgs
 ((EUID == 0)) || ((DRY)) || [[ $cmd == status || $cmd == print ]] || die "run as root (sudo)"
 

@@ -19,8 +19,10 @@ SUDO=sudo; ((EUID != 0)) || SUDO=
 SKIP_LOOP=${SKIP_LOOP:-0}
 ART3=${E3_ART:-$HOME/xavier-build/mainline/out/6.18.63-gpu}
 ART4=${E4_ART:-$HOME/xavier-build/DisplayCuda/work/out/6.18.63-gpu}
+ART5=${E5_ART:-$HOME/xavier-build/DockerKernel/work/out/6.18.63-gpu}     # the xavier2 (stabilization, L5) boot/modules/display tarballs; the L5 stage tests are skipped when absent
 ART3OOT=${E3_OOT_ART:-$HOME/xavier-build/NvhostCtrl/out}
 KREL=6.18.63-xavier1-gpu
+KREL2=6.18.63-xavier2-gpu
 T=$(mktemp -d "${TMPDIR:-/tmp}/e4fixture.XXXXXX")
 LOOP=
 PASS=0 FAIL=0
@@ -239,6 +241,22 @@ EOF
   check "L4 --extra-args appends one change" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'panic=30' >/dev/null && grep -q 'tegra_drm panic=30' '$X'"
   $SUDO env EXTLINUX="$X" bash "$LABEL" remove --target mainline-l4 >/dev/null
   check "L4 --kdir/--krel defaults on --extlinux (no file checks)" bash -c "bash '$LABEL' render --target mainline-l4 --partuuid '$P' --extlinux '$X' | grep -q 'LINUX /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu'"
+  # ---- L5 (report 28): TEST entry for the xavier2 kernel, added after L4, L4 untouched, removing it is the whole rollback
+  check "L5 test: add L4 (with the board's extra arg), then L5 last" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l4 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' >/dev/null && $SUDO env EXTLINUX='$X' bash '$LABEL' status --extlinux '$X' >/dev/null"
+  l4only=$(cat "$X")
+  check "add mainline-l5" "${L[@]}" add --target mainline-l5 --partuuid "$P" --no-device-check --extlinux "$X" --extra-args 'video=HDMI-A-1:e'
+  [[ $(cat "$X") == "$l4only"* ]] && ok "  L4 block and everything before it byte-identical after adding L5" || bad "  adding L5 changed the file before its own block"
+  check "L5 is the LAST menu entry (digit 2 after primary=0, L4=1); DEFAULT/TIMEOUT unchanged" bash -c "bash '$LABEL' status --extlinux '$X' | grep -Fx -e '  1 = arch-mainline-L4' -e '  2 = arch-mainline-L5' | wc -l | grep -qx 2 && grep -qx 'DEFAULT primary' '$X' && grep -qx 'TIMEOUT 30' '$X'"
+  b4=$(awk '/BEGIN xavier-arch-mainline-L4/{f=1} f{print} /END xavier-arch-mainline-L4/{exit}' "$X")
+  b5=$(awk '/BEGIN xavier-arch-mainline-L5/{f=1} f{print} /END xavier-arch-mainline-L5/{exit}' "$X")
+  check "L5 label: MENU, LINUX, FDT point into the xavier2 directory only" bash -c "
+    [[ '$b5' == *'MENU LABEL Arch Linux ARM (NVMe, mainline 6.18.63-xavier2-gpu, L5 test)'* && '$b5' == *'LINUX /boot/omarchy/mainline-6.18.63-xavier2-gpu/Image-6.18.63-xavier2-gpu'* && '$b5' == *'FDT /boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb'* && '$b5' != *mainline-6.18.63-gpu* && '$b5' != *xavier1* ]]"
+  check "L5 APPEND is byte-identical to L4's (same cmdline, only the kernel differs)" bash -c "[[ \$(printf '%s\n' '$b5' | grep APPEND) == \$(printf '%s\n' '$b4' | grep APPEND) ]]"
+  check "L5 cmdline holds back the GPU stack and tegra_drm, has cma=512M and no initrd" bash -c "l=\$(printf '%s\n' '$b5' | grep APPEND); [[ \$l == *modprobe.blacklist=*nvgpu*tegra_drm* && \$l == *cma=512M* && \$l == *video=HDMI-A-1:e* && '$b5' != *INITRD* ]]"
+  check "add L5 again: no change" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' add --target mainline-l5 --partuuid '$P' --no-device-check --extlinux '$X' --extra-args 'video=HDMI-A-1:e' | grep -q 'no change'"
+  check "remove L5: the file is exactly the L4-only state (rollback)" bash -c "$SUDO env EXTLINUX='$X' bash '$LABEL' remove --target mainline-l5 >/dev/null && [[ \$(cat '$X') == '$l4only' ]]"
+  $SUDO env EXTLINUX="$X" bash "$LABEL" remove --target mainline-l4 >/dev/null
+  check "L4 and L5 removed: stock file restored" bash -c "[[ \$(sha256sum <'$X') == '$stock' ]]"
   check_fail "unknown target mainline-l9 refused" bash "$LABEL" render --target mainline-l9 --partuuid "$P" --extlinux "$X"
 }
 
@@ -441,6 +459,44 @@ loop_tests() {
   st stage --dir "$T/art" >/dev/null && st config >/dev/null && ok "  stage then config" || bad "  stage/config failed"
   st unconfig >/dev/null && st unstage >/dev/null && ok "  unconfig then unstage" || bad "  unconfig/unstage failed"
   snap 7; cmp -s "$T/snap.0" "$T/snap.7" && ok "  fixture identical to the original after the full round trip" || { bad "  fixture differs after the full round trip"; diff "$T/snap.0" "$T/snap.7" | head; }
+
+  # ---- L5 / xavier2 (report 28): the second kernel is staged NEXT to xavier1; unstaging it is the rollback and never touches xavier1
+  if [[ -f $ART5/xavier-mainline-gpu-boot-$KREL2.tar.zst && -f $ART5/xavier-mainline-gpu-modules-$KREL2.tar.zst && -f $ART5/xavier-mainline-gpu-oot-modules-display-$KREL2.tar.zst ]]; then
+    mkdir -p "$T/art2"; for f in boot modules oot-modules-display; do cp "$ART5/xavier-mainline-gpu-$f-$KREL2.tar.zst" "$T/art2/"; done
+    D1=boot/omarchy/mainline-6.18.63-gpu D2=boot/omarchy/mainline-6.18.63-xavier2-gpu
+    check_fail "xavier2: --build bogus refused" st stage --build bogus --dir "$T/art2"
+    check_fail "xavier2: the xavier1 tarballs are not accepted as xavier2 (names/pins differ)" st stage --build xavier2 --dir "$T/art"
+    check "xavier2: stage --dry-run" st stage --build xavier2 --dir "$T/art2" --dry-run
+    check "xavier1 first (the running L4 kernel's files)" st stage --dir "$T/art"
+    snap 8
+    check "xavier2: stage next to xavier1" st stage --build xavier2 --dir "$T/art2"
+    snap 9
+    [[ -z $(comm -23 <(sort "$T/snap.8") <(sort "$T/snap.9")) ]] && ok "  nothing of xavier1 changed or vanished (files, modes, sizes, mtimes, links)" || { bad "  staging xavier2 changed xavier1"; comm -23 <(sort "$T/snap.8") <(sort "$T/snap.9") | head -5; }
+    $SUDO mount -o ro "$LOOP" "$T/mnt"
+    check "  xavier2 Image and padded DTB in their own directory, xavier1's still in its own" bash -c "test -f '$T/mnt/$D2/Image-$KREL2' && test -f '$T/mnt/$D2/tegra194-p2972-0000.dtb' && test -f '$T/mnt/$D1/Image-$KREL' && test ! -e '$T/mnt/$D2/Image-$KREL'"
+    check "  both module trees exist with their own modules.dep" bash -c "test -f '$T/mnt/usr/lib/modules/$KREL/modules.dep' && test -f '$T/mnt/usr/lib/modules/$KREL2/modules.dep' && ! cmp -s '$T/mnt/usr/lib/modules/$KREL/modules.dep' '$T/mnt/usr/lib/modules/$KREL2/modules.dep'"
+    check "  xavier2: OOT set merged (tegra-drm, tegra_wmark, nvgpu, nvmap, host1x, host1x-nvhost; hdmi_tmds_termadj parameter in tegra-drm)" bash -c "cd '$T/mnt/usr/lib/modules/$KREL2/updates' && test -f drivers/gpu/drm/tegra/tegra-drm.ko && test -f drivers/devfreq/tegra_wmark.ko && test -f nvgpu.ko && test -f drivers/video/tegra/nvmap/nvmap.ko && test -f drivers/gpu/host1x/host1x.ko && test -f drivers/gpu/host1x-nvhost/host1x-nvhost.ko && grep -q hdmi_tmds_termadj drivers/gpu/drm/tegra/tegra-drm.ko"
+    check "  xavier2: the new kernel set is there (xt_MASQUERADE, xt_comment, ipt_REJECT, tcp_bbr, nft_compat, tegra_cec)" bash -c "cd '$T/mnt/usr/lib/modules/$KREL2' && for n in xt_MASQUERADE xt_comment ipt_REJECT tcp_bbr nft_compat xt_nat xt_multiport tegra_cec; do find kernel -name \"\$n.ko*\" | grep -q . || { echo missing \$n; exit 1; }; done"
+    check "  xavier1 has none of them (it is the old kernel, unchanged)" bash -c "cd '$T/mnt/usr/lib/modules/$KREL' && ! find kernel -name 'xt_MASQUERADE.ko*' | grep -q ."
+    check "  every xavier2 module is signed" bash -c "cd '$T/mnt/usr/lib/modules/$KREL2' && n=0; bad=0; while IFS= read -r f; do n=\$((n+1)); case \$f in *.zst) zstd -dc <\"\$f\" ;; *.xz) xz -dc <\"\$f\" ;; *) cat \"\$f\" ;; esac | tail -c 28 | grep -q 'Module signature appended' || bad=\$((bad+1)); done < <(find . -name '*.ko*' | head -400); [ \$n -gt 100 ] && [ \$bad -eq 0 ]"
+    if command -v modinfo >/dev/null 2>&1; then
+      check "  modinfo -b: xavier2 tegra_drm vermagic is 6.18.63-xavier2-gpu" bash -c "modinfo -b '$T/mnt' -k $KREL2 -F vermagic tegra_drm | grep -q '^6.18.63-xavier2-gpu '"
+    fi
+    check "  the xavier1 module dir is not a symlink target of xavier2 (separate real directories)" bash -c "test -d '$T/mnt/usr/lib/modules/$KREL2' && test ! -L '$T/mnt/usr/lib/modules/$KREL2' && test ! -L '$T/mnt/usr/lib/modules/$KREL'"
+    $SUDO umount "$T/mnt"
+    check "xavier2: stage again" st stage --build xavier2 --dir "$T/art2"
+    ! grep -q -E 'wrote |extract |\[dry-run\]' "$T/last.out" && ok "  second run wrote nothing" || { bad "  second run wrote something"; cat "$T/last.out"; }
+    check "xavier2: status runs" st status --build xavier2 --dir "$T/art2"
+    grep -q 'sha256 OK' "$T/last.out" && ok "  status reports the xavier2 pins as OK" || bad "  status does not report sha256 OK"
+    check "xavier2: unstage --dry-run" st unstage --build xavier2 --dry-run
+    check "xavier2: unstage (the rollback)" st unstage --build xavier2
+    snap 10; cmp -s "$T/snap.8" "$T/snap.10" && ok "  fixture identical to the xavier1-only state after unstaging xavier2 (xavier1 untouched)" || { bad "  fixture differs after unstaging xavier2"; diff "$T/snap.8" "$T/snap.10" | head; }
+    check "xavier2: unstage again, nothing left, no error" st unstage --build xavier2
+    check "xavier1: unstage" st unstage
+    snap 11; cmp -s "$T/snap.0" "$T/snap.11" && ok "  fixture identical to the original after unstaging both" || { bad "  fixture differs after unstaging both"; diff "$T/snap.0" "$T/snap.11" | head; }
+  else
+    echo "skip L5/xavier2 stage tests: no xavier2 tarballs in $ART5 (E5_ART)"
+  fi
   check "e2fsck -fn on the fixture is clean" $SUDO e2fsck -fn "$LOOP"
 }
 

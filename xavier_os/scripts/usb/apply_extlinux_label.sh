@@ -34,6 +34,11 @@
 #                stage_mainline_e4.sh: HDMI desktop AND CUDA on one boot. cmdline = L3 plus tegra_drm in the blacklist (the loader orders host1x/
 #                nvgpu/tegra-drm itself) and cma=512M (scanout buffers are contiguous dma_alloc_wc() without a display IOMMU, nvgpu/nvmap use the
 #                same pool). Menu digit 4 when L3 is not in the file (digits follow the label order: read it from `status`); stage one of L3/L4.
+#   mainline-l5  label arch-mainline-L5, markers xavier-arch-mainline-L5 (report 28): the stabilization kernel 6.18.63-xavier2-gpu as a TEST entry next to L4: identical
+#                cmdline to L4 (same GPU/display blacklist, cma=512M), its own dir (default --kdir /boot/omarchy/mainline-6.18.63-xavier2-gpu, --krel 6.18.63-xavier2-gpu), staged by
+#                `stage_mainline_e4.sh stage --build xavier2`. The L4 files (/boot/omarchy/mainline-6.18.63-gpu, modules 6.18.63-xavier1-gpu) are never touched: removing the
+#                L5 block is the whole rollback. Add it LAST (it never becomes DEFAULT here; set_default_label.sh owns DEFAULT). Pass the L4 label's extra args
+#                (`--extra-args 'video=HDMI-A-1:e'`) so L5 boots like L4.
 #   example: apply_extlinux_label.sh add --target mainline-l1 --partuuid a0000000-0000-4000-8000-000000000011
 #
 # Options: --extlinux FILE   operate on FILE instead of /boot/extlinux/extlinux.conf (fixture tests, no root needed)
@@ -134,7 +139,19 @@ set_target() {
       BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l4; undo with: apply_extlinux_label.sh --target mainline-l4 remove)"
       END_PREFIX='# END xavier-arch-mainline-L4'
       ;;
-    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3|mainline-l4)" ;;
+    mainline-l5)
+      ((KDIR_SET)) || KDIR=/boot/omarchy/mainline-6.18.63-xavier2-gpu
+      ((KREL_SET)) || KREL=6.18.63-xavier2-gpu
+      [[ $KDIR == /* && $KDIR != *[[:space:]]* ]] || die "--kdir must be an absolute path without blanks: '$KDIR'"
+      [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
+      LABEL_NAME=arch-mainline-L5
+      MENU_LABEL="Arch Linux ARM (NVMe, mainline $KREL, L5 test)"
+      MAINLINE_APPEND=$MAINLINE_APPEND_L4
+      BEGIN_PREFIX='# BEGIN xavier-arch-mainline-L5'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l5; undo with: apply_extlinux_label.sh --target mainline-l5 remove)"
+      END_PREFIX='# END xavier-arch-mainline-L5'
+      ;;
+    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3|mainline-l4|mainline-l5)" ;;
   esac
 }
 
@@ -272,7 +289,7 @@ render_block_mainline() {
 render_block() {
   case $TARGET in
     usb) render_block_usb ;;
-    mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4) render_block_mainline ;;
+    mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5) render_block_mainline ;;
   esac
 }
 
@@ -339,7 +356,7 @@ verify_add() {
     [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL $LABEL_NAME APPEND carries the canary"; fail=1; }
     case $TARGET in
       usb) [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL $LABEL_NAME APPEND lacks \${cbootargs}"; fail=1; } ;;
-      mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4)
+      mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5)
         [[ ${lab_linux[found]} == "$KDIR/Image-$KREL" ]] || { echo "FAIL $LABEL_NAME LINUX is '${lab_linux[found]}'"; fail=1; }
         [[ ${lab_fdt[found]} == "$KDIR/tegra194-p2972-0000.dtb" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
         [[ -z ${lab_initrd[found]} ]] || { echo "FAIL $LABEL_NAME has an INITRD"; fail=1; }
@@ -350,7 +367,7 @@ verify_add() {
         if [[ $TARGET == mainline-l3 && ${lab_append[found]} != *modprobe.blacklist=*nvgpu* ]]; then
           echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack (modprobe.blacklist=...nvgpu...)"; fail=1
         fi
-        if [[ $TARGET == mainline-l4 && ( ${lab_append[found]} != *modprobe.blacklist=*nvgpu* || ${lab_append[found]} != *modprobe.blacklist=*tegra_drm* ) ]]; then
+        if [[ ( $TARGET == mainline-l4 || $TARGET == mainline-l5 ) && ( ${lab_append[found]} != *modprobe.blacklist=*nvgpu* || ${lab_append[found]} != *modprobe.blacklist=*tegra_drm* ) ]]; then
           echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack and tegra_drm (modprobe.blacklist=...nvgpu...tegra_drm...)"; fail=1
         fi
         ;;
