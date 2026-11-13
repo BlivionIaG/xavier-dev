@@ -1,6 +1,8 @@
 # ADR 0012 - Reproducible OS pipeline: pinned inputs, one Makefile, an Ansible layer beside the old one, rebuild-and-compare
 
-- Status: **Accepted** (2026-11-12). Implemented and exercised on build-host; what was not exercised is listed in report 20 section 9.
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
+- Status: **Accepted** (2026-11-12). Implemented and exercised on the build host; what was not exercised is listed in report 20 section 9.
 - Date: 2026-11-12. Author: ReproPipeline. User goal (2026-11-12): "validate all the base things we need also, make it so the install setup is reproducible".
 - Parents: ADR 0004 (CUDA 12.2 via compat), ADR 0005 (Omarchy-style OS on the L4T kernel), ADR 0006 (Arch from USB), ADR 0007 (ext4 features for UEFI), ADR 0008/0009 (mainline track and boot ladder), ADR 0011 (Ubuntu retired, NVMe is Arch).
   AGENTS.md: "Ansible is canonical for deployments", idempotent scripts, atomic commits, no secrets.
@@ -70,7 +72,7 @@ will it be the same thing?". Measured facts at the start of this work (2026-11-1
   `pacman -Syu`.
 - Two Ansible trees exist until the old one is retired. The new one is deliberately small: it converges what the image bakes in (identity, user, network, CUDA environment), the boot labels, Omarchy and the
   validator, and leaves packages to the rootfs build.
-- The Makefile needs `make` on the builder; build-host did not have it and `sudo dnf install make` (2 MiB) was the only package installed on that host for this work.
+- The Makefile needs `make` on the builder; the build host did not have it and `sudo dnf install make` (2 MiB) was the only package installed on that host for this work.
 
 ## Update 2026-11-13
 

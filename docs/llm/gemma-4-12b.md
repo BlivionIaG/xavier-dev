@@ -1,5 +1,7 @@
 # Gemma 4 12B (QAT Q4_0 GGUF) — model card
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 > Default model for the Jetson AGX Xavier reproducible LLM stack.
 > Pinned in `ansible/inventory/group_vars/all.yml` as
 > `llm_default_hf_repo` / `llm_default_gguf` / `llm_default_mmproj`.
@@ -83,7 +85,7 @@ tok/s with ~3–5 s/frame encode.
 
 ```bash
 # 1. Switch to MAXN (30W) — at 15W the encode latency is too painful
-ssh user@192.0.2.10 'sudo nvpmodel -m 0 && sudo jetson_clocks'
+ssh <USER>@<BOARD_IP> 'sudo nvpmodel -m 0 && sudo jetson_clocks'
 
 # 2. Pre-resize images to 448x448 BEFORE passing to --image
 python3 -c "from PIL import Image; \
@@ -101,14 +103,14 @@ python3 -c "from PIL import Image; \
 
 ```bash
 ./scripts/llm/run_llama_cpp.sh --server --port 8080
-# Then: curl http://192.0.2.10:8080/v1/chat/completions \
+# Then: curl http://<BOARD_IP>:8080/v1/chat/completions \
 #   -H 'Content-Type: application/json' \
 #   -d '{"messages":[{"role":"user","content":"hi"}]}'
 ```
 
 The `llama-server` binary in the container speaks the OpenAI-compatible
 `/v1/chat/completions` and `/v1/completions` endpoints, so any OpenAI client
-works by pointing at `http://192.0.2.10:8080/v1`. `--cont-batching`
+works by pointing at `http://<BOARD_IP>:8080/v1`. `--cont-batching`
 and `--cache-prompt` are enabled by default for prompt-prefix caching.
 
 ## License

@@ -1,5 +1,7 @@
 # Flash Playbook — Jetson AGX Xavier → JetPack 5.1.7
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 > **Goal:** land at JetPack 5.1.7 / L4T r35.6.5 / Ubuntu 20.04 / kernel 5.10
 > on a Jetson AGX Xavier. Companion to [`AGENTS.md`](../../AGENTS.md) and
 > [`docs/decisions/0001-jetpack-5.1.7-and-llama.cpp.md`](../decisions/0001-jetpack-5.1.7-and-llama.cpp.md).
@@ -65,7 +67,7 @@ f9b10e679d32b6e4747da49d1fc72775fc84aa7d7eeebc05b8ae8a2787fbaf38  tegra_linux_sa
 
 ./scripts/flash/extract_bsp.sh
 # Sets up ~/l4t/Linux_for_Tegra/ with the user-space binaries baked in
-# and the default 'user' user. Sets APP partition to 64 GiB.
+# and the default '<USER>' user. Sets APP partition to 64 GiB.
 ```
 
 ---
@@ -88,14 +90,14 @@ f9b10e679d32b6e4747da49d1fc72775fc84aa7d7eeebc05b8ae8a2787fbaf38  tegra_linux_sa
 | **2.6** | Secure the M.2 screw (typically a small Phillips screw, often pre-included with the SSD). |
 | **2.7** | Re-attach the bottom plate. |
 | **2.8** | Plug USB-C **back into the host** (the same cable that will later carry the flash). |
-| **2.9** | Press the power button. The board boots into the existing JP4.3 rootfs on eMMC. Wait for SSH to come back: `ssh user@192.0.2.10`. |
+| **2.9** | Press the power button. The board boots into the existing JP4.3 rootfs on eMMC. Wait for SSH to come back: `ssh <USER>@<BOARD_IP>`. |
 
 **Verify NVMe visible:**
 
 ```bash
-ssh user@192.0.2.10 'lsblk -o NAME,SIZE,TYPE,MOUNT,FSTYPE'
+ssh <USER>@<BOARD_IP> 'lsblk -o NAME,SIZE,TYPE,MOUNT,FSTYPE'
 # Expect a /dev/nvme0n1 entry, not present before this step.
-ssh user@192.0.2.10 'nvme list'
+ssh <USER>@<BOARD_IP> 'nvme list'
 # Should show your drive (model, serial, firmware).
 ```
 
@@ -108,7 +110,7 @@ If no NVMe is visible, re-seat the M.2 SSD and re-check.
 If the SSD is brand-new, you can skip this. If it had data on it:
 
 ```bash
-ssh user@192.0.2.10 'sudo blkdiscard /dev/nvme0n1'
+ssh <USER>@<BOARD_IP> 'sudo blkdiscard /dev/nvme0n1'
 ```
 
 ---
@@ -225,7 +227,7 @@ power → release) before the next run; otherwise: `BootRom is not running` /
 **Never `dd`/`scp` an image over SSH into a booted board's rootfs** — a partial
 write corrupted the NVMe ext4 on 2026-08-09. Always use `l4t_initrd_flash.sh`.
 
-**Flash host prerequisites that were actually needed** (Fedora 44 x86_64, "build-host"):
+**Flash host prerequisites that were actually needed** (Fedora 44 x86_64, "the build host"):
 `sudo dnf install sshpass abootimg dtc lz4 gdisk nfs-utils bc zstd lsof` (plus
 the packages from section 1). The BSP lives at `~/l4t65/Linux_for_Tegra`
 (`scripts/flash/extract_bsp.sh`); `flash_xavier.sh` runs the whole flash.
@@ -301,7 +303,7 @@ L4TLauncher: Attempting Kernel Boot
 
 i.e. L4TLauncher could not read the file and booted the `kernel` partition (stock cmdline `root=/dev/nvme0n1p1`). Cause: NVIDIA's UEFI `Ext4Dxe` cannot mount an ext4
 with `metadata_csum_seed` (incompat `0x2000`, UEFI log `[ext4] Unsupported features 2000`;
-<https://forums.developer.nvidia.com/t/bsp-35-6-2-l4tlauncher-does-not-find-extlinux-conf/344359>). `mke2fs` >= 1.47 (Fedora 44 on the flash host "build-host") enables it by
+<https://forums.developer.nvidia.com/t/bsp-35-6-2-l4tlauncher-does-not-find-extlinux-conf/344359>). `mke2fs` >= 1.47 (Fedora 44 on the flash host "the build host") enables it by
 default, together with `orphan_file` (a compat flag UEFI ignores). Full record: `docs/decisions/0007-ext4-csum-seed-uefi.md`.
 
 **Check (flash host, before flashing, and board, after every flash or any `mke2fs`/`tune2fs`/`resize2fs` on `APP`):**

@@ -1,5 +1,7 @@
 # ADR 0003 — Recover from UEFI `RootfsStatusSlotA = 0xFF` by offline-patching `uefi_variables`
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 - Status: accepted (applied 2026-11-10)
 - Snapshots: `docs/research/state-snapshots/post-flash-attempt3-failed-20260809-235000Z.txt` (before),
   `docs/research/state-snapshots/post-recovery-r3565-20261110.txt` (after)

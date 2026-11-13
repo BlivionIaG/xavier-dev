@@ -1,8 +1,10 @@
 # ADR 0001 — JetPack 5.1.7 + Ubuntu 20.04 + llama.cpp (CUDA backend) on bare metal
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 - **Status:** Accepted (pending board mid-upgrade — see note below)
 - **Date:** 2026-08-03
-- **Authors:** user + Sisyphus
+- **Authors:** <USER> + Sisyphus
 - **Supersedes:** none
 - **Superseded by:** none
 
@@ -43,7 +45,7 @@ See:
 
 - `scripts/flash/preflight_host.sh --strict` — checks qemu, bzip2, USB, disk
 - `scripts/flash/get_bsp.sh` — fetches/accepts L4T R35.6.5 tarballs (manual download from developer.nvidia.com required; CDN redirects to 403 for unauthenticated clients)
-- `scripts/flash/extract_bsp.sh` — extracts, runs `apply_binaries.sh`, creates `user` user, sizes APP partition to 64 GiB
+- `scripts/flash/extract_bsp.sh` — extracts, runs `apply_binaries.sh`, creates `<USER>` user, sizes APP partition to 64 GiB
 - `scripts/flash/flash_xavier.sh --nvme|--emmc` — wrapper around `l4t_initrd_flash.sh` with recovery-mode check
 - `scripts/flash/verify_post_flash.sh` — checks kernel=5.10, L4T=35.6.5, rootfs on NVMe, writes state-snapshot
 
@@ -68,7 +70,7 @@ fast storage + headroom. Bootloader (kernel + initrd) stays on eMMC.
 
 ## Context
 
-The board at `user@192.0.2.10` is a Jetson AGX Xavier (Volta, sm_72, 32 GB
+The board at `<USER>@<BOARD_IP>` is a Jetson AGX Xavier (Volta, sm_72, 32 GB
 shared LPDDR4). It currently runs JetPack 4.3 / L4T 32.3.1 / Ubuntu 18.04.6
 (`/etc/nvjetpack` ≈ L4T 32.4) in `MODE_15W`. The goal is to make it a competitive
 LLM inference node. See `state-snapshots/initial.txt` for the current state.

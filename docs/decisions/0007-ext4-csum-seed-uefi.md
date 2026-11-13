@@ -1,12 +1,14 @@
 # ADR 0007 - ext4 `metadata_csum_seed` makes NVIDIA's UEFI ignore extlinux: clear it offline, keep it off
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 - Status: Accepted (applied on the board 2026-11-11)
 - Date: 2026-11-11. Author: DocsAdr, recording the board work of Main. Related: ADR 0003 (RootfsStatus 0xFF, the *other* reason extlinux
   edits never ran), ADR 0005 (Omarchy-style OS), ADR 0006 (Phase C, where this was found), report 05 (boot chain), report 07
   (`docs/research/omarchy-port/07-phase-c-prep.md`, "Outcome 2026-11-11").
 - Snapshots: before `docs/research/state-snapshots/pre-phase-c-20261111.txt`, after `docs/research/state-snapshots/post-phase-c-20261111.txt`.
   The fix itself ran from a one-shot shutdown environment and left no snapshot of its own; the script prints `XAVIER-FSFIX:` lines to `ttyTCU0`, watched on the
-  serial console (the Phase C capture is build-host `~/xavier-build/serial/phase-c-20261111T153104Z.log`, not committed; whether it spans the fix run is not recorded here).
+  serial console (the Phase C capture is the build host `~/xavier-build/serial/phase-c-20261111T153104Z.log`, not committed; whether it spans the fix run is not recorded here).
 - Tool: `scripts/hacks/stage_fsfix_initramfs.sh` (offline fix), `scripts/flash/make_mke2fs_conf.sh` + `scripts/flash/check_ext4_uefi_features.sh` (prevention).
 
 ## Context
@@ -15,7 +17,7 @@ Phase C (ADR 0006) needs L4TLauncher to read `/boot/extlinux/extlinux.conf` on `
 was silently ignored, and the explanation "`RootfsStatusSlotA=0xFF` forces recovery boot" (ADR 0003, master plan section 2 item 5) was only
 half of the story: the flag was reset on 2026-11-10 and edits were *still* ignored.
 
-Observed on the serial console (ttyUSB3 on build-host, 115200 8N1) at the first Phase C cold boot with the canary token on the stock label:
+Observed on the serial console (ttyUSB3 on the build host, 115200 8N1) at the first Phase C cold boot with the canary token on the stock label:
 
 ```
 L4TLauncher: Attempting Direct Boot
@@ -28,7 +30,7 @@ L4TLauncher: Attempting Kernel Boot
 `root=/dev/nvme0n1p1` and nobody noticed. Cause, from NVIDIA's forum
 (<https://forums.developer.nvidia.com/t/bsp-35-6-2-l4tlauncher-does-not-find-extlinux-conf/344359>): UEFI's `Ext4Dxe` cannot mount an ext4 with
 `metadata_csum_seed` (incompat `0x2000`; UEFI debug log `[ext4] Unsupported features 2000`), so the file is "Not Found".
-mke2fs 1.47.x on the flash host build-host (Fedora 44) enables `metadata_csum_seed` and `orphan_file` by default
+mke2fs 1.47.x on the flash host the build host (Fedora 44) enables `metadata_csum_seed` and `orphan_file` by default
 (`flash.sh:573` of BSP r35.6.5 formats the image with `mkfs -t ext4` on the host). Which stage wrote the feature onto the board's partitions was not
 isolated on the board [INFERENCE]; the BSP's flash-initrd `mkfs.ext4` is e2fsprogs 1.45.5 (strings of `libext2fs.so.2` in `bootloader/l4t_initrd.img`)
 and has no code for either feature, so the host-formatted image is the suspect. Both `/dev/nvme0n1p1` (`APP`, live root) and `/dev/mmcblk0p1` (eMMC leftover `APP` copy)

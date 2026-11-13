@@ -1,5 +1,7 @@
 # ADR-0002: Upgrade Xavier to modern CUDA/PyTorch via three-phase plan
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 - **Status:** Accepted
 - **Date:** 2026-08-05
 - **Errata (2026-11-11):** the claims below that r35.6.5's `nvidia.ko` "hardcodes" CUDA 11.4 and that NVIDIA
@@ -7,7 +9,7 @@
   instead of `cuda-compat`. Phase 1 (re-flash to r35.6.1) is probably unnecessary; test `cuda-compat-12-2` on r35.6.5
   first. NVIDIA's documented ceiling for JetPack 5 is 12.2. OE4T does cover AGX Xavier (R35.x, CUDA 11.4 stack).
   See `docs/research/cuda-ceiling-and-volta-port.md`.
-- **Deciders:** user (hardware owner), Sisyphus (agent)
+- **Deciders:** <USER> (hardware owner), Sisyphus (agent)
 
 ## Context
 

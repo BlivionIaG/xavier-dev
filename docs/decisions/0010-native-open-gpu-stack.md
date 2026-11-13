@@ -1,5 +1,7 @@
 # ADR 0010 - Native open GPU stack as the end state (M2-M5): NVK over nvgpu, then nouveau GV11B, then an open libcuda subset
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 - Status: Accepted as direction (user directive, 2026-11-11). Nothing in M2-M5 has run on hardware yet; each milestone proceeds under the decision gates below and a per-milestone approval for board steps.
 - Date: 2026-11-11. Author: DocsAdr2, recording direction update 2 of `docs/projects/omarchy-xavier.md` and the workstreams that followed it. Parents: ADR 0008 (mainline kernel plus OOT nvgpu), ADR 0009 (boot ladder).
 - Evidence: `docs/research/omarchy-port/11-open-gpu-stack.md` (feasibility, milestones, decision points), `xavier_os/gpu-open/nouveau-gv11b/{PLAN.md,STATUS.md}` (M3), `xavier_os/gpu-open/nvk-nvgpu/{DESIGN.md,STATUS.md,test/BOARD-TEST-PLAN.md}` (M2), `docs/research/omarchy-port/13-board-probe-x1.md` (ioctl surface of the R35 userland), `docs/research/omarchy-port/12-security-posture.md` (security ranking).

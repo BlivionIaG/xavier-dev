@@ -1,5 +1,7 @@
 # ADR 0005: Omarchy-style OS: Arch Linux ARM userland on NVIDIA's L4T 5.10 kernel and boot chain
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 Status: Accepted (2026-11-11). Proposed the same day; accepted after Phase A (CUDA 12.2 in an Arch chroot,
 `docs/research/omarchy-port/06-phase-a-results.md`) and Phase C (Arch booted from a USB key on the stock 5.10.216-tegra
 kernel through an added extlinux label, `docs/decisions/0006-arch-usb-boot-phase-c.md`) passed on the real board: the core
@@ -49,7 +51,7 @@ synthesis in `00-master-plan.md`) found:
   `NF_TABLES` lands. Kernel, `libnvrm_*` and `nvgpu` stay lockstep at R35.6.x.
 - NVIDIA binaries cannot be redistributed: packages are built at install time from NVIDIA's feed; the repo is private.
 - Effort 28-50 person-days (31-58 with a CIP kernel merge), about 8-15 weeks for one person.
-- Serial console on build-host (`ttyUSB3`) is a hard prerequisite for every boot step.
+- Serial console on the build host (`ttyUSB3`) is a hard prerequisite for every boot step.
 - Rejected alternatives: NixOS jetpack-nixos (not Omarchy-shaped, kept as hedge), Armbian/Fedora/Debian
   (mainline, loses GPU), Yocto/OE4T (appliance, reference only), Limine/UKI first stage (overwrites
   `BOOTAA64.efi`, bypasses L4TLauncher validation), NVIDIA rootfs A/B (full reflash).

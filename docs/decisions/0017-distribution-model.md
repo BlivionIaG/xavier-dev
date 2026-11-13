@@ -1,5 +1,7 @@
 # ADR 0017 - Distribution model: recipes + fetcher + a locally built image; every user builds their own kernel with their own module-signing key; a prebuilt bundle is gated
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 - Status: **Proposed** (2026-11-13). Nothing here is published, pushed, uploaded or sent; accepting it does not change that (going public needs a new explicit user instruction, ADR 0015 D-4).
 - Date: 2026-11-13. Author: ShipDesign. User directive (2026-11-13): "prepare all we can to prepare something we can ship and share to others so they can easily install and setup on their own xavier."
 - Parents: ADR 0003 (UEFI RootfsStatus lockout), ADR 0006 (Arch from a USB key), ADR 0007 (ext4 feature gate for UEFI), ADR 0008/0009 (mainline 6.18 LTS + out-of-tree NVIDIA GPU stack, boot ladder), ADR 0011 (NVMe root replaced in place), ADR 0012 (pinned inputs, one Makefile), ADR 0013 (DEFAULT boot entry policy, recovery runbook), ADR 0015 (Omarchy: patch queue, private first, "NVIDIA-derived material stays private"), ADR 0016 (GPU-composited session, Proposed).

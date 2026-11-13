@@ -1,5 +1,7 @@
 # ADR 0006 - Phase C: boot Arch Linux ARM from a USB key on the stock L4T kernel via one added extlinux label
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 - Status: Accepted (2026-11-11; the first serial-attached attempt succeeded, see Outcome). Gate C (x10 loop, formal rollback drill) is still open.
 - Date: 2026-11-11. Author: UsbPrep. Parent: ADR 0005, `docs/research/omarchy-port/00-master-plan.md` Phase C.
 - Related: ADR 0003 (RootfsStatus 0xFF), report 05 (boot chain), report 07 (`docs/research/omarchy-port/07-phase-c-prep.md`, procedure + evidence).
@@ -47,15 +49,15 @@ board (2026-11-11, `ssh xavier`) found:
    `prepare_usb.sh`), created with `-O ^orphan_file,^metadata_csum_seed` and a feature whitelist check (only features Linux 5.10 mounts).
    Content: the assembled Gate-B tree (`rsync -aHAX --numeric-ids`) plus the stock `/lib/modules/5.10.216-tegra` pulled read-only from
    the board (so udev/modprobe find `nvgpu`/`nvmap`; modules are signed by the stock key, `MODULE_SIG_FORCE` is off).
-4. **Machine configuration:** hostname `xavier-board`, user `user` (uid 1000, sudo NOPASSWD, key
-   `~/.ssh/<BOARD_KEY>.pub`), root locked, sshd key-only, systemd-networkd DHCP on `eth0` with `ClientIdentifier=mac`,
+4. **Machine configuration:** hostname `<BOARD_HOST>`, user `<USER>` (uid 1000, sudo NOPASSWD, key
+   `<your public key>`), root locked, sshd key-only, systemd-networkd DHCP on `eth0` with `ClientIdentifier=mac`,
    `serial-getty@ttyTCU0`, `nv-update-verifier.service` (= `nvbootctrl verify`) enabled, fstab by UUID, a fixed machine-id and a masked
-   `systemd-firstboot` (no interactive prompt), persistent ssh host keys. `user` also gets a random console password,
-   kept only on build-host (`~/xavier-build/usb/serial-password`) and as a SHA-512 hash on the key, because a locked account gives no
+   `systemd-firstboot` (no interactive prompt), persistent ssh host keys. `<USER>` also gets a random console password,
+   kept only on the build host (`~/xavier-build/usb/serial-password`) and as a SHA-512 hash on the key, because a locked account gives no
    serial-console recovery when sshd or networkd fail. No secret is committed.
 5. **Gate C0 first** (master plan, item 5): `canary` adds `xavier_canary=1` to the stock label; a cold power-cycle must show it in `/proc/cmdline`.
    Missing token = extlinux is bypassed = **STOP (G2)**, remove the canary.
-6. **Operator-only board steps**, all with serial capture on build-host (`/dev/ttyUSB3`, 115200 8N1) and **cold power-cycles** between attempts:
+6. **Operator-only board steps**, all with serial capture on the build host (`/dev/ttyUSB3`, 115200 8N1) and **cold power-cycles** between attempts:
    `probe.sh` snapshot, `apt-mark hold`, canary, `add`, boot into `arch-usb` by selecting the entry in the 3 s extlinux menu over serial,
    check `RootfsStatusSlotA` stays `00000000`. Exact commands and abort criteria: report 07.
 
@@ -80,11 +82,11 @@ board (2026-11-11, `ssh xavier`) found:
 
 ## Outcome (2026-11-11)
 
-Evidence: `docs/research/state-snapshots/post-phase-c-20261111.txt`, serial capture build-host `~/xavier-build/serial/phase-c-20261111T153104Z.log` (not committed), report 07
+Evidence: `docs/research/state-snapshots/post-phase-c-20261111.txt`, serial capture the build host `~/xavier-build/serial/phase-c-20261111T153104Z.log` (not committed), report 07
 section "Outcome 2026-11-11", ADR 0007. Result: **Arch Linux ARM booted from the USB key on the stock 5.10.216-tegra kernel through the `arch-usb` extlinux label; Ubuntu stays DEFAULT.**
 
 - Boot path: extlinux menu entry 1 (`Press 0-1 within 3.0 s`, digit sent over the serial console), stock `INITRD /boot/initrd` (needed for `xusb.bin`, the (a) assumption below held),
-  `root=PARTUUID=a0000000-0000-4000-8000-000000000011`. The cmdline in the snapshot is the stock string with only `root=` changed; no `xavier_canary` token.
+  `root=PARTUUID=<KEY_PARTUUID>`. The cmdline in the snapshot is the stock string with only `root=` changed; no `xavier_canary` token.
 - Userspace: `/` = `/dev/sda1 ext4 rw,noatime`; systemd 262.1-1-arch runs on 5.10 (warns "kernel 5.10.216-tegra is older than systemd's required baseline kernel version 5.14"; BPF LSM and
   BPF/cgroup firewalling unsupported; no failed units); `systemd-analyze`: 9.9 s kernel + 20.0 s userspace = 29.9 s. `nvgpu` and `nvmap` loaded; 4 cores online (`MODE_15W_DESKTOP` unchanged).
 - Boot-chain health (assumption (c)): `nv-update-verifier.service` (`nvbootctrl verify`) exited 0; `RootfsStatusSlotA` read `07000000 00000000` = `00000000`; `nvbootctrl` reports both slots `normal`.

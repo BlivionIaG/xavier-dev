@@ -1,11 +1,13 @@
 # Reproducible Setup — From Blank Board to Running LLM
 
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
 > Companion to [`AGENTS.md`](../../AGENTS.md) and
 > [`docs/decisions/0001-jetpack-5.1.7-and-llama.cpp.md`](../decisions/0001-jetpack-5.1.7-and-llama.cpp.md).
 > Every step references a script in `scripts/` and a playbook in `ansible/`
 > so the entire procedure is idempotent and re-runnable.
 
-**Target:** Jetson AGX Xavier 32 GB at `user@192.0.2.10`.
+**Target:** Jetson AGX Xavier 32 GB at `<USER>@<BOARD_IP>`.
 **BSP:** JetPack 5.1.7 / L4T r35.6.5 / Ubuntu 20.04.
 **LLM stack:** llama.cpp via `dustynv/llama_cpp:r35.4.1` container.
 
@@ -26,7 +28,7 @@ exists, smoke test passes (`/dev/nvhost-as-gpu` visible in container,
 
 User choices in effect:
 - `nvpmodel` stays at `MODE_15W` (baseline). Do not run `power.yml`.
-- NOPASSWD sudo is granted for `user` — ansible runs without `--ask-become-pass`.
+- NOPASSWD sudo is granted for `<USER>` — ansible runs without `--ask-become-pass`.
 - `/usr/local/sbin/resize2fs.new` (e2fsprogs 1.47.3, built from source on
   the Jetson) is kept for any future `FEATURE_C12`-class filesystem resize.
 
@@ -39,7 +41,7 @@ flash and resize.
 ## 1. Snapshot the current state
 
 ```bash
-cd /home/user/Projects/infrastructure/xavier
+cd <REPO>
 ./scripts/probe/probe.sh docs/research/state-snapshots/pre-action-$(date +%Y%m%d).txt
 # Or via Ansible:
 source ansible/.venv/bin/activate
@@ -173,7 +175,7 @@ If you want the LLM listening on a port:
 ./scripts/llm/run_llama_cpp.sh --server --port 8080
 
 # From any client on the LAN:
-curl http://192.0.2.10:8080/v1/chat/completions \
+curl http://<BOARD_IP>:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{
     "messages": [
@@ -208,7 +210,7 @@ This makes the progression of board states inspectable.
 
 The flash wrote to NVMe. The eMMC was **not** modified. To revert:
 
-1. `ssh user@192.0.2.10 'sudo nvbootctl -p emmc'` (or simply physically
+1. `ssh <USER>@<BOARD_IP> 'sudo nvbootctl -p emmc'` (or simply physically
    remove the NVMe SSD).
 2. Reboot — falls back to eMMC with the original JetPack 4.3.
 
