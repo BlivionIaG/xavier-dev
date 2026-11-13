@@ -7,7 +7,7 @@ set up a development environment, run the test suite, and submit changes.
 
 ```bash
 # Install from the repo root with dev extras (pytest, ruff, mypy)
-cd /home/user/Projects/infrastructure/xavier
+cd <REPO>
 pip install -e "xavier_lite/[dev]"
 
 # Run the full test suite (109 tests, ~9s on host)

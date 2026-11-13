@@ -49,3 +49,6 @@ ansible/.facts_cache/
 ansible/collections_cache/
 ansible/retry/
 *.retry
+
+# private, identity-bearing copies of docs (never commit; see docs/ship/OPEN-QUESTIONS.md)
+local/

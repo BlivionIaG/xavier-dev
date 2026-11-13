@@ -1,6 +1,8 @@
 # Jetson AGX Xavier — Knowledge Base
 
-Reproducible notes and provisioning for `user@192.0.2.10`, plus the
+> Note: reports and snapshots this document refers to (`docs/research/`, `docs/status/`, `docs/projects/`, `docs/upstream/`, `test/evidence/`, `kernel-mainline/results/`, `AGENTS.md`) are the authors' working records and are **not part of the export**; the facts that matter are stated here.
+
+Reproducible notes and provisioning for `<USER>@<BOARD_IP>`, plus the
 Phase 2 inference server (`xavier_lite/`) built on top of the provisioned
 board.
 
@@ -23,15 +25,15 @@ board.
 
 *History (2026-08-05 flash, superseded by the paragraph above):* **Flashed to JetPack 5.1.7 (L4T R35.6.5) on 2026-08-05.** Vanilla Ubuntu 20.04
 (retired 2026-11-12) + L4T R35.6.5 + kernel 5.10.216-tegra. Rootfs on NVMe (458 GB). NOPASSWD
-sudo for `user`. nvcc 12.2.140 installed (runtime blocked by r525 driver,
+sudo for `<USER>`. nvcc 12.2.140 installed (runtime blocked by r525 driver,
 waiting for r35.6.1 re-flash). llama.cpp v10285 built from source,
 serving Gemma 4 12B QAT Q4_0 at ~6 tok/s decode (1 slot).
 
 | Field | Value |
 |---|---|
 | Board | NVIDIA Jetson AGX Xavier (Volta, sm_72, 32 GB) |
-| Hostname | `xavier-board` |
-| SSH | `user@192.0.2.10` (NOPASSWD sudo) |
+| Hostname | `<BOARD_HOST>` |
+| SSH | `<USER>@<BOARD_IP>` (NOPASSWD sudo) |
 | OS userland | **Arch Linux ARM + Omarchy** (since 2026-11-12; was Ubuntu 20.04.6 LTS, retired) |
 | L4T / JetPack | **R35.6.5 / 5.1.7** (flashed 2026-08-05) |
 | Kernel | **DEFAULT `6.18.63-xavier3-gpu`** (mainline + OOT NVIDIA GPU stack, `arch-mainline-L4`); stock `5.10.216-tegra` via `primary` |
@@ -85,7 +87,7 @@ surface. Only the AWQ kernel build remains — flag-only change
 
 **Run the test suite on host** (no GPU needed):
 ```bash
-cd /home/user/Projects/infrastructure/xavier
+cd <REPO>
 pip install -e "xavier_lite/[dev]"
 pytest xavier_lite/tests/ -W ignore
 # 109 passed in ~9s
