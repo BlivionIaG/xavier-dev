@@ -92,4 +92,5 @@ pkg-omarchy-desktop-0.1.0-5-aarch64	package	8680e27364523005ee9cbb4adbab4dd3b41c
 pkg-egl-gbm-xavier-1.1.4-1-aarch64	package	a746b259606fe22724899ae5c7d58e54b90f72ac33a90b1e862667cc14ed1fbb	16567	egl-gbm-xavier-1.1.4-1-aarch64.pkg.tar.zst	bit	make packages (build_packages.sh, SOURCE_DATE_EPOCH=1794441600)	report 20 section 5	
 pkg-egl-wayland-xavier-1.1.24-1-aarch64	package	6445f4f16d6d9313c3d25f4651d7a833591cab143f9852053cad025030da53b2	48346	egl-wayland-xavier-1.1.24-1-aarch64.pkg.tar.zst	bit	make packages (build_packages.sh, SOURCE_DATE_EPOCH=1794441600)	report 20 section 5	
 pkg-xavier-gpu-session-0.1.0-1-aarch64	package	cf43df427b05e259409e42a3244f423241e01ca4165538aa2f2dddee8ef710e7	15837	xavier-gpu-session-0.1.0-1-aarch64.pkg.tar.zst	bit	make packages (build_packages.sh, SOURCE_DATE_EPOCH=1794441600)	report 20 section 5	
+pkg-xavier-gpu-session-0.1.0-2-aarch64	package	f767038633f7da85020ecd35b10801594ffa99448316e1b150395303fdfcb915	21111	xavier-gpu-session-0.1.0-2-aarch64.pkg.tar.zst	bit	make packages (build_packages.sh, SOURCE_DATE_EPOCH=1794441600)	report 20 section 5	
 # END generated:packages

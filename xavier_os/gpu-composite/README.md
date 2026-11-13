@@ -13,10 +13,10 @@ Opt-in GPU compositing for Hyprland on the Jetson AGX Xavier: Hyprland/aquamarin
 | `patches/aquamarine/0001..0004` | patches against aquamarine **v0.16.0** (what the board runs): `AQ_SCANOUT_COPY`, render-only GBM, render-node allocation, scoped vendor EGL/GBM env |
 | `patches/kernel/0410-…` | proposal only (tegra-drm `DRIVER_SYNCOBJ_TIMELINE`), NOT in the kernel series |
 | `pkgbuilds/aquamarine-xavier-gpu` | candidate package, prefix `/opt/xavier-gpu`, only `libaquamarine.so.15*`; does not replace `/usr/lib/libaquamarine` |
-| `tests/` | `egl_probe`, `dmabuf_probe`, `copy_bench`, `kms_present`, `aq_gpu_test` (compiled on the build host, run in Phase 2), `session_test.sh` (hardware-free, runs anywhere) |
-| `session/` | symlink to `../packages/gpu-session/xavier-gpu-session/` (the `xavier-gpu-session` package sources): `env.sh`, `setup-private-dirs.sh`, `xavier-gpu-session`, `install-session.sh`, `Xwayland-gpu`, `chromium-gpu` (+ its two flag files), `modlimit-shim.c` |
+| `tests/` | `egl_probe`, `dmabuf_probe`, `copy_bench`, `kms_present`, `aq_gpu_test` (compiled on the build host, run in Phase 2), `session_test.sh`, `chromium_wrapper_test.sh` (hardware-free, run anywhere), `fdbroker_test.c` (unit test of the Chromium GPU-sandbox fd-broker shim, built and run by `scripts/fdbroker_unit_test.sh`, report 33 §16) |
+| `session/` | symlink to `../packages/gpu-session/xavier-gpu-session/` (the `xavier-gpu-session` package sources): `env.sh`, `setup-private-dirs.sh`, `xavier-gpu-session`, `install-session.sh`, `Xwayland-gpu`, `chromium-gpu` (+ its two flag files), `modlimit-shim.c`, `fdbroker-shim.c` (keeps Chromium's GPU sandbox on, §16) |
 | `patches/egl-platform/`, `patches/hyprland/` | symlinks to the patches owned by the packages `egl-wayland-xavier`, `egl-gbm-xavier`, `hyprland-xavier-gpu` under `../packages/gpu-session/` (report 33 §15; the Hyprland package is a ready PKGBUILD, not built, not in `PKGS`) |
-| `scripts/` | `build-image.sh`, `build.sh [build\|pkg]`, `container-*.sh` (the build host aarch64 container), `fetch-r36-gl.sh`, `metrics.sh`, `phase2.sh` |
+| `scripts/` | `chromium_sandbox_probe.sh` (bounded board probe, report 33 §16), `strace_gpu_summary.py`, `fdbroker_unit_test.sh`, `build-image.sh`, `build.sh [build\|pkg]`, `container-*.sh` (the build host aarch64 container), `fetch-r36-gl.sh`, `metrics.sh`, `phase2.sh` |
 
 ## Build (the build host, never on the board)
 
