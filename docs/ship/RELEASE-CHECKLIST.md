@@ -8,7 +8,8 @@ For the day the maintainer decides to give one person a copy. Nothing here publi
 
 Open `docs/ship/OPEN-QUESTIONS.md`. Before a copy leaves the maintainer's machines, items 1 and 3 (copyright owner, author line) must be answered and written into `LICENSE`,
 `xavier_os/packages/omarchy/omarchy-jetson-platform/LICENSE` and the two author fields; item 2 (project URL) and item 4 (kernel banner strings) are optional. Read
-`docs/ship/LICENSES.md` once more: the NVIDIA files are fetch-only and are not in the tarball.
+`docs/ship/LICENSES.md` once more: the NVIDIA files are fetch-only and are not in the tarball. Changing the package `LICENSE` also changes the `LICENSE` entry in that package's PKGBUILD
+`sha256sums` and the package hash in `xavier_os/lock/artifacts.lock` (OPEN-QUESTIONS item 6): update both, or `makepkg` fails its checksum check.
 
 ## 2. Build the export
 
