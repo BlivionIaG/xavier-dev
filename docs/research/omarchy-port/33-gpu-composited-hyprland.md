@@ -125,7 +125,7 @@ Built on build-host (`~/xavier-build/GpuComposite/`, Docker `--platform linux/ar
 ## 10. Open items for Main
 
 * Counts in `docs/status/FEATURES.md` changed (D09 now WORKS-WITH-CAVEAT, D10 NOT-TESTED): sync CURRENT.md / AGENTS.md counts (see the table in FEATURES.md).
-* A human must look at the TV in the GPU session (opt-in entry "Omarchy (GPU compositing, experimental)"): scanout pixel correctness (tiling artefacts, cursor) is NOT machine-verified, see §11.6.
+* ~~A human must look at the TV~~ done on 2026-11-13 ~15:37Z for 1080p60, see §12; still open there: 4K60 picture, input, longer soak.
 
 ## 11. PHASE 2 results (board, 2026-11-13 14:37-15:13Z, kernel 6.18.63-xavier3-gpu, evidence in `xavier_os/gpu-composite/evidence/2026-11-13/`)
 
@@ -179,3 +179,14 @@ Install: `pacman -U` of the candidate package (stock `aquamarine 0.16.0-1` recor
 ### 11.7 Re-estimate after measurement
 
 Compositor-only GPU rendering was done in one board session with direct scanout (no copy), against the Phase-1 estimate of 2-3 board-days at ~65 %: the largest costs were two Hyprland/aquamarine integration bugs (the EGL device naming and the sort UB), not the GPU stack. What remains of "D06" is clients: G3 stays 2-4+ weeks at ~25 % (unchanged, not measured).
+
+## 12. TV verdict and live state (2026-11-13 ~15:37Z, docs-only update by GpuComposite from Main's relay; no board access)
+
+Facts in `xavier_os/gpu-composite/evidence/2026-11-13/tv-check.md`.
+
+* **Human check at the TV, GPU session** (`phase2.sh g2-select on` + `systemctl restart sddm`; this time the first restart worked, §11.5): the picture "looks normal", no tiling, stripes or flicker reported; the cursor is "visible" (software or hardware cursor not distinguished). **No mouse or keyboard was plugged in, so cursor movement and any input in the GPU session were NOT tested.** This closes the 1080p60 part of §11.6 "scanout pixels"; it is a visual impression, not a pixel comparison.
+* Board at that time: Hyprland pid 259740 with 8 nvgpu fds; `XAVIER_GPU_SESSION=1 AQ_SCANOUT_COPY=off HYPRLAND_EGL_NO_MODIFIERS=1 AQ_GBM_QUERY_MODIFIER=1`; `grim` 203 824 colours; CmaFree 404 MiB after `drop_caches`; 42 C; kernel log clean; Hyprland idle 1 % of one core.
+* **4K60 in the live GPU session** (`hl.monitor` eval, 45 s `anim_bench`, back to 1080p60): Hyprland 8 % of one core, machine 15 % of all cores, GPU load avg 0.0 % max 3.3 %; CmaFree 404 -> 314 (4K) -> 384 MiB after returning to 1080p60 (about 20 MiB stay held, the known 4K swapchain caveat of `CU21`); kernel log clean. **The user did not watch that minute: 4K60 picture stability is unjudged.**
+* **The board stays in the GPU session at the user's choice.** `/etc/sddm.conf.d/99-xavier-gpu-once.conf` is still in place, so any SDDM start or reboot lands in the GPU session (the crash-loop guard of the wrapper still falls back to software after two early exits, off-board tested only). Rollback: `phase2.sh rollback`, or `phase2.sh g2-select off` + `systemctl restart sddm`. The packaged/default session is unchanged, so D06 stays BROKEN (clients are llvmpipe).
+* Unrelated: the USB rescue key was unmounted and detached by Main.
+* **Still open:** longer soak in the GPU session; a human look at 4K60; keyboard/mouse input and the cursor plane (64x64 AR24 linear) in the GPU session; G3 (GL clients, explicit sync, kernel patch 0410: a module change that needs a separate user GO); the first-`restart sddm` `sddm-helper exited with 1` (retry only, cause not found).

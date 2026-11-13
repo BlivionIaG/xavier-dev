@@ -1,6 +1,6 @@
 # ADR 0016: GPU-composited Hyprland as an opt-in session
 
-Status: **Proposed** (2026-11-13). Phase 2 (report 33 §11) passed G0-G2 on the board: the opt-in GPU session starts, renders through NVIDIA EGL and ran 150 s at 3840x2160@60 with a clean kernel log. It becomes Accepted only after what the machine cannot check: a human looks at the TV in the GPU session (scanout pixels, cursor), and a longer soak.
+Status: **Proposed** (2026-11-13). Phase 2 (report 33 §11-12) passed G0-G2 on the board: the opt-in GPU session starts, renders through NVIDIA EGL, ran 150 s at 3840x2160@60 with a clean kernel log, and the user saw a normal picture at 1080p60 on the TV. It becomes Accepted only after what is still missing (list at the end of this file).
 
 ## Context
 
@@ -30,3 +30,13 @@ Hyprland 0.57.2 / aquamarine 0.16.0 render on the CPU (Mesa llvmpipe, about 95 %
 * **The path is direct scanout, not render-then-copy.** The plane accepts NVIDIA's block-linear (kind 0xfe) modifiers (patch 0402 live), `kms_present direct` held 4K60 with 0 missed vblanks; the CPU copy costs 14 ms (1080p) / 30 ms (4K) per frame and the GPU cannot render into a dumb LINEAR buffer, so copy mode is only a fallback (`AQ_SCANOUT_COPY=off` is the session default; patches `0001`-`0004` stay, the copy code is kept as the fallback).
 * **Hyprland needed no patch, but a workaround for an upstream 0.57.2 bug:** `initDRMFormats()` sorts modifiers with a non-strict-weak comparator and crashes with more than 16 modifiers (NVIDIA exposes 26). The session sets `HYPRLAND_EGL_NO_MODIFIERS=1` and `AQ_GBM_QUERY_MODIFIER=1`. NVIDIA's EGL device reports `card0` for the tegra display (`card1`), so both aquamarine and Hyprland take their GBM-platform fallback on `renderD128`; that makes `GBM_BACKENDS_PATH` session-global (point 3 above is weakened for GBM: EGL vendor dirs stay scoped).
 * Measured: Hyprland CPU 13 % of one core at 4K60 with animation, 553 % under llvmpipe; clients are unchanged (llvmpipe). D09 is WORKS-WITH-CAVEAT, D06 stays BROKEN, D10 NOT-TESTED.
+
+## Still missing for Accepted (2026-11-13 ~15:37Z)
+
+* A longer soak in the GPU session (so far 150 s measured plus the user's viewing).
+* A human judgement of the 4K60 picture (the live 4K60 minute, Hyprland 8 % of one core, was not watched).
+* Keyboard and mouse input and the cursor plane in the GPU session (the cursor was "visible", software vs hardware not distinguished; no input device was plugged in).
+* The first `systemctl restart sddm` after a GPU session sometimes ends with `sddm-helper exited with 1` (two times of about five; a second restart fixes it; one later first restart worked): cause not found, retry only.
+* G3 (GL clients, explicit sync, kernel patch 0410) is not part of this ADR and needs a separate user GO.
+
+Live state: the user chose to stay in the GPU session; the one-shot override `99-xavier-gpu-once.conf` is still in place (rollback `phase2.sh rollback`). This does not change the packaged default, which stays the software session; promotion to the default needs a new ADR revision.
