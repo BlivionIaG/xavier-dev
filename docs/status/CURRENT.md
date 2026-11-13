@@ -3,11 +3,11 @@
 One page. Details and every verified row: [`FEATURES.md`](./FEATURES.md) (single source of truth), [`cuda.md`](./cuda.md), [`REPLAY.md`](./REPLAY.md). Board `xavier-board`, Jetson AGX Xavier 32 GB,
 `ssh xavier` (192.0.2.11). Arch Linux ARM + Omarchy on the NVMe; Ubuntu 20.04 retired (backup on build-host).
 
-**Soak: the first 12 h soak ABORTED at 81 min (2026-11-13T13:37Z; a file copy to a USB stick filled the CMA pool with page cache, not a leak; the tools now read CmaFree after `drop_caches`, report 31 §5c). A clean 12 h soak was relaunched 2026-11-13T15:15Z (run `20261113T151538Z-…-soak-12h2`, results in `/var/tmp/xavier-soak/` on the board).** **No result is claimed**; the soak result, 5 warm reboots and the final validation are pending (report 31 §7). Keep the board free of large file copies while it runs.
+**Soak: NO 12 h soak has completed.** The first run ABORTED at 81 min (2026-11-13T13:37Z; a file copy to a USB stick filled the CMA pool with page cache, not a leak; the tools now read CmaFree after `drop_caches`, report 31 §5c). A clean relaunch at 15:15Z was STOPPED by hand after about 20 minutes so the user could check the GPU session on the TV (run `20261113T151538Z-…-soak-12h2`, partial data only). **No result is claimed**; a full 12 h run, the 5 warm reboots and the final validation are pending (report 31 §7). Keep the board free of large file copies while it runs.
 
-**GPU compositing (report 33): GPU-composited Hyprland runs in the opt-in SDDM session "Omarchy (GPU compositing, experimental)" with direct scanout (4K60 Hyprland 13 % of one core vs 553 % on llvmpipe). Nobody has looked at the TV in that session yet; the default session is still software-rendered.**
+**GPU compositing (report 33): GPU-composited Hyprland runs in the opt-in SDDM session "Omarchy (GPU compositing, experimental)" with direct scanout (4K60 Hyprland 8-13 % of one core vs 553 % on llvmpipe). On 2026-11-13 the user checked the TV: the picture looks normal and the cursor is visible; a Logitech keyboard and mouse worked in it. The 4K60 picture was not watched. The board is currently kept in this session by a one-shot SDDM override (`phase2.sh rollback` returns to the software session); the packaged default is still software-rendered. GL clients still use llvmpipe.**
 
-Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 42, BROKEN 6, NOT-TESTED 38, NOT-PLANNED 16, total 162.
+Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAVEAT 43, BROKEN 6, NOT-TESTED 37, NOT-PLANNED 16, total 162.
 
 ## Boot menu (extlinux, TIMEOUT 3.0 s; the digit is read from the serial console only)
 
@@ -51,7 +51,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 60, WORKS-WITH-CAV
 
 ## What needs the user
 
-1. **USB keyboard/mouse**: plug one in and test typing (`MAN-05`, `I01`); never exercised with a real device.
+1. **USB keyboard/mouse**: verified 2026-11-13 with a Logitech wireless receiver in the GPU session (keyboard and mouse events, cursor moves, `I01`); still to try: typing the lock-screen password, SDDM, a wired keyboard, the default software session (`MAN-05`).
 2. **Audio listening**: run `SND-03` and listen at the TV for a 440 Hz tone (`MAN-01`); only the stream state is proven.
 3. **TV hotplug**: unplug/replug the HDMI cable and a USB device (`MAN-03`); also judge the picture (`MAN-02`).
 4. **ufw decision**: enable the host firewall or keep it off (Docker published ports bypass it).

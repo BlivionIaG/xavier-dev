@@ -12,14 +12,14 @@ Counted with `grep -cE '^\| [A-Z]+[0-9]+ \|.*\| <STATUS> \|' docs/status/FEATURE
 
 | WORKS | WORKS-WITH-CAVEAT | BROKEN | NOT-TESTED | NOT-PLANNED | Total |
 |---|---|---|---|---|---|
-| 60 | 42 | 6 | 38 | 16 | 162 |
+| 60 | 43 | 6 | 37 | 16 | 162 |
 
 BROKEN rows: `D06` (software-only desktop), `X03` (no host firewall: ufw not enabled), `X08` (5.10 security debt), `CU11` (no cuDNN/TensorRT), `CU22` (CUDA on L1/L2, by design), `CU26` (`xavier_lite`). `CU21` (in-session CMA loss) is WORKS-WITH-CAVEAT since the `-xavier3-gpu` promotion (2026-11-13: 0405 + render-allowed `DESTROY_DUMB`); `C06` (ufw rules) is WORKS-WITH-CAVEAT: IPv4 and IPv6 rules both load on `-xavier3-gpu` in a netns, ufw is still not enabled. `B11` (cold boot without the key) is WORKS-WITH-CAVEAT: PASSED 2026-11-13, only the eMMC stale copy remains.
 
 **Top 10 to fix, by impact** (current priorities, 2026-11-13):
 
 1. **Audio audibility** (`A02`): HDMI sink, ELD and a RUNNING 440 Hz stream are proven, nobody has heard it (`MAN-01`).
-2. **USB keyboard/mouse** (`I01`): no physical device ever plugged; `USB-02` WARN "no mouse" (`MAN-05`).
+2. **USB keyboard/mouse in the default software session and at SDDM/lock** (`I01`): a Logitech wireless receiver was verified 2026-11-13 in the GPU-composited session (keyboard 90 events, mouse 1288 events, cursor moved); wired keyboard, SDDM/lock-screen typing and the software session are not exercised.
 3. **ufw enable decision** (`C06`/`X03`): rules load (v4 95 + v6 131 in a netns on `-xavier3-gpu`), ufw is not enabled, so there is no host firewall and Docker published ports bypass it. User decision.
 4. **GPU-composited Hyprland** (`D06`): the desktop renders on the CPU (llvmpipe), the GPU is idle for it (open render stack is a long-term item).
 5. **4K60 margin** (`D03`): 3840x2160@60 applies but the link is marginal (SCDC character errors on channel 1, report 28 §4); the `hdmi_tmds_termadj` A/B was inconclusive (the sink did not ACK i2c 0x54, report 30 §7). 1080p60 stays the default.
@@ -176,7 +176,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 
 | ID | Feature | Status | Where | How tested | Known problems / next step | Evidence |
 |---|---|---|---|---|---|---|
-| I01 | Physical USB keyboard and mouse | NOT-TESTED | both | `USB-02` WARN "no mouse"; board has only gpio-keys; USB HID built in (`USB_HID=y`) but never exercised with a device | Plug a keyboard/mouse and rerun `USB-02` + sweep `I02` | [R25 §2.1][R25], [VAL-L4] |
+| I01 | Physical USB keyboard and mouse | WORKS-WITH-CAVEAT | L4 | 2026-11-13 ~16:00Z, user plugged a Logitech USB Receiver (046D:C52B, Unifying: keyboard + mouse + consumer/system control, `hid-generic`, enumerated on `tegra-xusb` bus 1-4, event5/event6); raw evdev capture while the user typed: keyboard 2160 B = 90 events in 12 s; mouse 30912 B = 1288 events in 20 s; `hyprctl cursorpos` changed 1158,417 -> 980,664 -> 1178,223 in the running GPU-composited session; the user reports both "work" | Tested only in the GPU-composited session (D09) and only with this one wireless receiver (no wired keyboard, no typing into an app was read back, no click-through checked by Main); the software session, the lock screen password entry and SDDM text entry are not exercised with a real keyboard; `libinput` CLI is not installed on the board | [R25 §2.1][R25], this session (report 33 §12) |
 | I02 | Synthetic input (uinput/ydotool) | WORKS | L4 | Whole sweep K/M/S groups | Test tool, not a feature for users | [R25 §2.1][R25] |
 | I03 | Touch, webcam, FIDO2, Bluetooth HID | NOT-PLANNED | both | `X03` NA: no hardware | - | [R25 §9.6][R25] |
 
