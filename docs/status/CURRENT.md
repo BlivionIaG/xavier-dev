@@ -46,7 +46,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 61, WORKS-WITH-CAV
 
 ## Known issues
 
-* Desktop renders on the CPU (no GPU compositing, `D06`); 4K60 marginal; no cuDNN/TensorRT (PyTorch/ONNX GPU blocked); no GPU in containers (`C04`).
+* Packaged default desktop renders on the CPU (`D06`); 4K60 is marginal; no cuDNN/TensorRT. Manual CUDA device passthrough in a container passed, but the NVIDIA container runtime and `--gpus` remain untested (`C04`).
 * Host firewall: ufw is active (2026-11-13); published container ports stay reachable from the LAN (ufw-docker default trusts RFC1918), the stock `primary` kernel has none; ssh password auth on and the `user` password sits in `AGENTS.md` (accepted risk, SECURITY NOTE there).
 * After a soft `poweroff` the board is in soft-off: replugging the barrel plug does not power it on, press POWER (never FORCE RECOVERY).
 * Stale Ubuntu copy still on the eMMC (not before 2026-11-26); repo not signed (Gate B open).

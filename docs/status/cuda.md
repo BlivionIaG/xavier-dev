@@ -118,12 +118,11 @@ Managed memory works for data but not for hints (CUDX-04). VMM is available to l
 * There is no nvpmodel on mainline (the CPU runs 8 cores vs 4 on stock). **MAXN, `jetson_clocks` and clock changes are not approved** and the suite never touches them (CUDX-22 fails if the cap is missing).
 * Thermal: idle 40.5-43 C, under llama-bench max 46.5 C (R25), peak 46-47 C during the whole suite; fan via the kernel `pwm-fan` cooling device (state 1 of 3). Suite ceiling: no test starts at >= 70 C, kill at 75 C.
 
-## 7. Containers: path to GPU access (NOT-TESTED)
+## 7. Containers: manual GPU access works; NVIDIA runtime NOT-TESTED
 
-Nothing is installed: no `nvidia-container-toolkit`, no `/etc/docker/daemon.json`. Docker itself works (8/8, R27). Two routes, neither run:
+On 2026-11-13, a network-isolated `busybox:latest` container on L4 ran `deviceQuery` successfully (one Xavier, driver 12.6, runtime 12.2, sm_72) and a separately compiled 32-element CUDA vector kernel returned the expected values. Both used explicit `--device` mounts for `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/nvgpu/igpu0/{ctrl,as,channel,tsg}`, `/dev/host1x-fence` and `/dev/dri/renderD128`; the host `/usr` and `/usr/lib` were mounted read-only, with the host NVIDIA and CUDA libraries on `LD_LIBRARY_PATH`. This proves manual device passthrough, not a self-contained image or production-ready container isolation.
 
-1. Device pass-through `[INFERENCE]`: `docker run --device /dev/nvmap --device /dev/nvhost-ctrl --device /dev/nvgpu/igpu0/ctrl --device /dev/host1x-fence --device /dev/dri/renderD128 --group-add video -v /usr/local/cuda-12.2:/usr/local/cuda-12.2:ro -v /usr/lib/aarch64-linux-gnu/nvidia:/usr/lib/aarch64-linux-gnu/nvidia:ro -e LD_LIBRARY_PATH=/usr/local/cuda-12.2/lib64:/usr/lib/aarch64-linux-gnu/nvidia ...` (the node list is what the R36 userland opens, R24 §1; more `/dev/nvgpu/igpu0/*` nodes may be needed).
-2. Package NVIDIA's Jetson `nvidia-container-toolkit` (csv-mode) for Arch and add the runtime to `daemon.json` (the Ubuntu-era board used 1.11.0~rc.1 with `default-runtime: nvidia`). The same `daemon.json` should get Omarchy's log limits (R27 §6).
+The NVIDIA Container Toolkit, `--runtime nvidia` and `--gpus` remain untested; no Docker daemon configuration was changed. The broad host-library mounts and exposed device ioctls are security and portability caveats; do not treat this smoke test as a recommended deployment recipe.
 
 Security note: the nodes are `root:video 0660` (`/dev/host1x-fence` is 0666, `renderD128` 0666); joining the `docker` group is root-equivalent (SEC-08).
 
