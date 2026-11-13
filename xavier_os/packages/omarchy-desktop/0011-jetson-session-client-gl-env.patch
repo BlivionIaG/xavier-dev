@@ -1,4 +1,8 @@
-Jetson: render the shell and every client on llvmpipe over wl_shm, the compositor through the KMS device
+From 9883e30cb7ecd179b078f8559530d85016e02912 Mon Sep 17 00:00:00 2001
+From: OmarchyDesktop <omarchydesktop@xavier.local>
+Date: Fri, 13 Nov 2026 09:59:42 +0100
+Subject: [PATCH] Jetson: render the shell and every client on llvmpipe over
+ wl_shm, the compositor through the KMS device
 
 On a Jetson AGX Xavier with the mainline kernel (tegra-drm, device tree
 nvidia,tegra194) Mesa has no driver for the GPU, and two Mesa settings are
@@ -22,21 +26,14 @@ first at hyprland.start; `uwsm app` clients inherit Hyprland's environment and
 the systemd user manager gets it from autostart's dbus-update-activation-
 environment.
 ---
- default/hypr/autostart.lua      |  1 +
  default/hypr/jetson-session.lua | 27 +++++++++++++++++++++++++++
+ default/hypr/omarchy.lua        |  1 +
  2 files changed, 28 insertions(+)
  create mode 100644 default/hypr/jetson-session.lua
 
-diff --git a/default/hypr/autostart.lua b/default/hypr/autostart.lua
---- a/default/hypr/autostart.lua
-+++ b/default/hypr/autostart.lua
-@@ -1,3 +1,4 @@
- require("default.hypr.startup-cursor")
-+require("default.hypr.jetson-session")
- 
- hl.on("hyprland.start", function()
 diff --git a/default/hypr/jetson-session.lua b/default/hypr/jetson-session.lua
 new file mode 100644
+index 00000000..016a172b
 --- /dev/null
 +++ b/default/hypr/jetson-session.lua
 @@ -0,0 +1,27 @@
@@ -67,3 +64,14 @@ new file mode 100644
 +    hl.env("LIBGL_ALWAYS_SOFTWARE", "1")
 +  end)
 +end
+diff --git a/default/hypr/omarchy.lua b/default/hypr/omarchy.lua
+index 5c18efb0..26074311 100644
+--- a/default/hypr/omarchy.lua
++++ b/default/hypr/omarchy.lua
+@@ -6,2 +6,3 @@ local require_optional = require("default.hypr.require_optional")
+ -- Use Omarchy defaults, but don't edit these directly.
++require("default.hypr.jetson-session")
+ require("default.hypr.autostart")
+-- 
+2.55.0
+

@@ -149,7 +149,7 @@ patch queues and pinned-commit overlays survive. Our setup (pinned commit + `for
 ## 2. Our patch series mapped to upstreamability
 
 Base `v4.5.0` (`ac2690cd`). Classification: **G** generic aarch64/software-rendering/networking (upstream-able), **P** platform-specific to a Jetson (upstream via the existing extension points or a
-platform package), **D** downstream-only. Trial application of the series on the `quattro` tip (T1, section 9.1): no reject; 0005 already upstream; 0010 and 0011 apply with one fuzzy hunk each.
+platform package), **D** downstream-only. Trial application of the series on the `quattro` tip (T1, section 9.1): no reject; 0005 already upstream (but **not** in the `v4.5.0` tag: it stays in the downstream series until the pin moves); 0010 and 0011 applied with one fuzzy hunk each, **re-cut on 2026-11-13: no fuzz on either ref, and no offset for 0010-0012 (section 9.6)**.
 
 | # | Patch (lines +/-) | What it changes | Class | Upstream path | Fate expected |
 |---|---|---|---|---|---|
@@ -157,14 +157,14 @@ platform package), **D** downstream-only. Trial application of the series on the
 | 0002 | `omarchy-edition-and-server-packages` (+136 -3) | `omarchy-edition`, `omarchy-edition-server`, `install/omarchy-server.packages` | G-ish (implements upstream `plans/server.md`) | do not send unprompted (PR-7) | drop from the desktop series (not needed by the desktop) |
 | 0003 | `server-edition-update-and-theme-guards` (+35 -9) | guards in `omarchy-update`, `-restart`, `omarchy-theme-set`, `omarchy-snapshot` | same | same | same |
 | 0004 | `omarchy-lite-package-name` (+5 -2) | `omarchy-version` / `omarchy-update-available` know `omarchy-lite` | D | no | lite only |
-| 0005 | `hyprland-software-rendering-upstream` (+724 -7) | animations/blur/shadows off on a software renderer | G | **already upstream, #17035** | delete at next rebase |
+| 0005 | `hyprland-software-rendering-upstream` (+724 -7) | animations/blur/shadows off on a software renderer | G | **already upstream, #17035 (`cfd8106f`, on `quattro`, not in `v4.5.0`)** | keep while the pin is `v4.5.0`; delete at the first pinned tag that contains #17035 |
 | 0006 | `jetson-excluded-packages` (+77 -6) | `install/omarchy-<platform>-excluded.packages`; excludes `nvim`, `vi`, `omarchy-hyprland-titlebars`; adds `neovim`, `wf-recorder` | D (conflicts with "fix it upstream" stance) | no mechanism PR; ask for `vi` on aarch64 stable | **expires at stable promotion** (edge already has `vi`; titlebars 0.4.0 depends `hyprland=0.57.2`); the `nvim` exclusion is **already obsolete** (ALARM `neovim` provides `nvim`, section 9.2) |
 | 0007 | `jetson-software-rendering-defaults` (+57) | install-time `no-animations`, `window-opaque`, `screensaver-off` on a Jetson | P (with a G variant: do it in the #17035 probe) | PR-4, or the generic variant if Core prefers | carry |
 | 0008 | `omarchy-desktop-package-name` (+39 -3) | `omarchy-version`/`update-available` look for `omarchy-desktop` | D | no | disappears if the downstream stops replacing `omarchy` (T3) |
 | 0009 | `jetson-pacman-repository-order` (+145 -11) | `default/pacman/aarch64-jetson/`: ALARM current first, Omarchy last | D (Jetson policy) | no (PR-8) | **expires** when stable carries Hyprland >= 0.57 |
-| 0010 | `jetson-no-nvidia-driver-step` (+19) | `install/hardware/nvidia.sh` branch for a Jetson | P | PR-3 | carry; re-cut the test hunk (fuzz on the tip) |
-| 0011 | `jetson-session-client-gl-env` (+28) | `LIBGL_ALWAYS_SOFTWARE=1` for clients once Hyprland has its own renderer (`default/hypr/jetson-session.lua`) | P | PR-5; root cause belongs to aquamarine/Hyprland | carry |
-| 0012 | `first-run-network-without-networkmanager` (+45 -5) | `nm-online` replaced by a kernel route check when NetworkManager is not active | **G** | **PR-1, first** | merge, then delete |
+| 0010 | `jetson-no-nvidia-driver-step` (+19) | `install/hardware/nvidia.sh` branch for a Jetson | P | PR-3 | carry; test hunk re-cut (2026-11-13), exact on both refs |
+| 0011 | `jetson-session-client-gl-env` (+28) | `LIBGL_ALWAYS_SOFTWARE=1` for clients once Hyprland has its own renderer (`default/hypr/jetson-session.lua`, required from `default/hypr/omarchy.lua`) | P | PR-5; root cause belongs to aquamarine/Hyprland | carry; require re-anchored (2026-11-13) |
+| 0012 | `first-run-network-without-networkmanager` (+94 -6 with the test) | `nm-online` replaced by a kernel route check when NetworkManager is neither enabled nor active | **G** | **PR-1, first** | re-cut 2026-11-13 with the guard and a test; merge, then delete |
 
 Not patches, not upstreamable (**D**): `omarchy-desktop` PKGBUILD (replaces `omarchy`+`omarchy-settings`, `provides` both, `conflicts` the upstream pair, a curated `/etc` list that leaves out
 Limine/mkinitcpio/plymouth), `omarchy-remote-vnc` (+unit; Omarchy 4.5 ships **Gliff**, "a remote desktop over SSH"), `80-omarchy-desktop.preset`, `sddm-autologin.conf.example`, the managed 1080p monitor block in
@@ -174,8 +174,8 @@ is **P**: its natural home is a platform repository modelled on `omarchy-mac-pkg
 
 ### 2.1 Zero-x86-risk argument per PR
 
-Every Jetson branch is gated by `omarchy-hw-aarch64-jetson`, which is true only when the device tree names `nvidia,tegra194`. The generic PR-1 must change behaviour only where NetworkManager is neither enabled nor active;
-**our shipped patch 0012 gates on `is-active` alone, which is false while NetworkManager is still `activating`, so it must be re-cut with an `is-enabled` guard before it is sent** (found while drafting `docs/upstream/pr-1-first-run-network-draft.md`; [INFERENCE] from systemd semantics, not reproduced).
+Every Jetson branch is gated by `omarchy-hw-aarch64-jetson`, which is true only when the device tree names `nvidia,tegra194`. The generic PR-1 must change behaviour only where NetworkManager is neither enabled nor active.
+**The first 0012 gated on `is-active` alone, which is false while NetworkManager is still `activating`; the re-cut (2026-11-13) uses the `is-enabled` guard, and the test demonstrates the difference** (section 9.6: the first 0012 fails the new "enabled but still starting" case, the re-cut passes).
 The detailed PR list, sizes, risks and test evidence is `docs/upstream/patch-split-plan.md` (six PRs, about 230 changed lines plus ~170 lines of tests, versus 1458 insertions in the whole series of which 724 are the merged 0005).
 
 ### 2.2 The one structural gap: the stock `omarchy-settings` payload
@@ -309,8 +309,8 @@ Everything below is a local or build-host-container activity whose output is fil
 | Day 0 (done) | **T5** `vercmp` ordering of `<upstream>+xavier.N` | A | `experiments/t5-vercmp.sh`, `results/t5-vercmp.txt`, section 9.4 | **done** |
 | Day 0 (done) | **T2** edge channel without 0006/0009 in the clean ALARM container (1 CPU, niced) | A | `experiments/t2-edge-channel.sh`, `results/t2-edge-channel.log`, section 9.2 | **done** |
 | Day 0 (done) | **T3** stock `omarchy` + `omarchy-settings` + `omarchy-jetson-platform` in the clean ALARM container | A | `experiments/t3-stock-omarchy.sh`, `results/t3-stock-omarchy.log`, section 9.3 | **done** |
-| Day 1-5 | **Re-cut patch 0012** (`is-enabled` guard, section 2.1) and the 0010/0011 fuzz hunks so each applies with zero fuzz on the `quattro` tip; re-run T1 | A | new `0012` and re-cut files under `xavier_os/packages/omarchy-desktop/`, T1 log with no fuzz | open |
-| Day 1-10 | Prepare the PR branches as **local patch files** only (`docs/upstream/patch-split-plan.md`), each with its test and the Verification text; fill `[HUMAN]` markers last | A | `docs/upstream/` drafts, local `git format-patch` output, unsent | open |
+| Day 1-5 (done 2026-11-13) | **Re-cut patch 0012** (`is-enabled` guard, section 2.1) and the 0010/0011 fuzz hunks so each applies with zero fuzz on the `quattro` tip; re-run T1 | A | new `0010`, `0011`, `0012` under `xavier_os/packages/omarchy-desktop/` (`pkgrel` 5), `results/t1-results-recut.tsv`, `results/t6-first-run-network.log`, section 9.6 | **done** |
+| Day 1-10 (done 2026-11-13) | Prepare the PR branches as **local patch files** only (`docs/upstream/patch-split-plan.md`), each with its test and the Verification text; fill `[HUMAN]` markers last | A | `docs/upstream/prs/` (six `git format-patch` files plus `README.md`), `results/t7-pr-tests.log`, unsent | **done** (`[HUMAN]` fills open) |
 | Day 5-15 | Decide from T2/T3 whether to drop 0006/0009 on the edge channel now, and whether the downstream can stop replacing the stock pair (section 9) | M + U | ADR note; PKGBUILD change only after a board-validated boot (H) | open |
 | Day 10-20 | If the user later chooses to go public: create the repository on the user's own account, run the NVIDIA/secrets scan, mail `foundation@omarchy.org` about naming, then post the Discussion | **U (human)** | Discussion URL | **gated: not before the user says so** |
 | Day 20-30 | Rebase the private queue on the next tag or rc if one exists (checklist), adopt `<upstream>+xavier.N` (T5 says it orders correctly), record hours | A + H | one approved board boot, validation baseline 109/0 held | open |
@@ -337,7 +337,7 @@ Still open for later (not needed in the first 30 days): the account/org name for
 * Why #876 was closed, exact `omarchy-iso#251` / `omarchy-pkgs#240` dates, whether the `gb10`, `n1x-gb10`, `arm64-generic` branches are fully merged (GitHub API rate-limited; ArmForks).
 * Omarchy's Discord content and any private statements about forks; DHH's stance on "PRs without discussion" beyond the podcast summary (secondary source).
 * Legal reading of the trademark for derivative names: none published; the section 1.7 posture is a convention, not advice.
-* The PR-1 test file layout against `test/shell.d/first-run-test.sh` (not read in detail). Resolved by the experiments of section 9: `vercmp` ordering (T5), edge-channel viability (T2), the stock payload (T3). Still unresolved: whether the stock payload's Limine/mkinitcpio files are harmful on the board itself (not testable without a boot; ADR 0013).
+* The PR-1 test file layout was resolved on 2026-11-13: the existing `test/shell.d/first-run-test.sh` is extended (section 9.6). Resolved by the experiments of section 9: `vercmp` ordering (T5), edge-channel viability (T2), the stock payload (T3). Still unresolved: whether the stock payload's Limine/mkinitcpio files are harmful on the board itself (not testable without a boot; ADR 0013).
 * The NVIDIA patch path and OE4T chat channels were not found; the Hyprland vouch-request form was not followed.
 
 ## 9. Experiment results (2026-11-12, build-host containers, no board, nothing sent)
@@ -398,8 +398,40 @@ Conclusion: **the downstream cannot become "stock pair + `omarchy-jetson-platfor
 1. **Patch 0006:** drop the `nvim` exclusion now (ALARM `neovim` provides it; keep `neovim` in the Jetson list only if we want it named explicitly: harmless), keep `vi` and `omarchy-hyprland-titlebars` until stable carries them for aarch64 and for Hyprland 0.57, or switch the Jetson to edge.
 2. **Patch 0009:** needed only while the Jetson follows stable (Hyprland 0.56.2); on edge the stock order works. Whether to follow edge is a policy decision for the user (it is Omarchy's unstable channel); the cheap, safe path is to keep 0006/0009 on stable until Omarchy promotes Hyprland 0.57 and to prepare the edge variant of the queue as an unsent branch to validate with one approved boot.
 3. **Patch 0008 and `omarchy-desktop`:** stay (T3).
-4. **Re-cut before any send:** 0012 (`is-enabled` guard, section 2.1), and 0010/0011 (fuzzy hunks on the tip).
+4. **Re-cut before any send:** done on 2026-11-13 (section 9.6): 0012 with the `is-enabled` guard and a test, 0010/0011 with no fuzz.
 5. **Versioning:** adopt `<upstream>+xavier.<N>` with the next package change (T5 clears it).
+
+### 9.6 Re-cut of 0010, 0011, 0012, the package rebuild and the per-PR patch files (2026-11-13; build-host containers, no board, nothing sent)
+
+What changed (all of it private; `xavier_os/packages/omarchy-desktop/` now `pkgrel=5`, PKGBUILD checksums updated):
+
+* **0010** (`install/hardware/nvidia.sh` branch for a Jetson): the test hunk is now a one-line-context append at the end of `test/shell.d/nvidia-install-packages-test.sh`. The `quattro` tip had changed the expected strings of that test, which is why the old hunk needed fuzz.
+* **0011** (`LIBGL_ALWAYS_SOFTWARE=1` for clients): the one-line `require("default.hypr.jetson-session")` moved from `default/hypr/autostart.lua` (whose first lines changed upstream: `startup-cursor` was dropped) to `default/hypr/omarchy.lua`, directly before `require("default.hypr.autostart")`. `jetson-session.lua` itself is unchanged and its handler still registers before autostart's `hyprland.start` handler. One side effect to know: our container test `test/container/t3-hyprland-config.sh` stubs only `default.hypr.autostart`, so its "Omarchy defaults" stage now also loads `jetson-session.lua` under `--verify-config` (it should only run `omarchy-hw-platform`; [INFERENCE] not re-run for this re-cut, an aarch64 container test).
+* **0012** (first-run network): NetworkManager counts as absent only when it is neither enabled nor active (`systemctl is-enabled --quiet NetworkManager.service || systemctl is-active --quiet NetworkManager.service` means "present"). The first 0012 asked `is-active` alone. The test extends `test/shell.d/first-run-test.sh` (upstream `AGENTS.md`: extend the area's test file) instead of adding a file: the `systemctl` mock learns NetworkManager's state (`active`, `starting` = enabled but not active, `absent`), `nm-online` and `ip` mocks log their calls, a no-op `sleep`, five cases, each run under `timeout 20`.
+* **0005 stays.** Its upstream commit `cfd8106f` (#17035) is on `quattro` but **not** in the `v4.5.0` tag, the three rc tags or `backport/v4-5-0-quattro-fixes` (`git merge-base --is-ancestor`, 2026-11-13), and the PKGBUILD pins `v4.5.0` (`ac2690cd`), so the 4.5.0 package needs it. It is dropped at the first pinned tag that contains #17035 (checklist section 2). Patch numbers are not renumbered.
+
+| Check | Result |
+|---|---|
+| T1 again, GNU `patch -Np1`, series in order, `results/t1-results-recut.tsv` (now also counts offset hunks) | `v4.5.0`: 12/12 APPLIES, 0 fuzz, 0 offset. `quattro` tip: 11 APPLIES + 1 ABSORBED (0005, 9 hunks "previously applied"), 0 failed hunks, **0 fuzz**; 0010, 0011, 0012 have 0 offset, 0001/0003/0006 have 5 harmless shifted hunks. Before the re-cut 0010 and 0011 needed fuzz and `git apply` refused them. |
+| T6 (`experiments/t6-first-run-network.sh`, `results/t6-first-run-network.log`): the extended `first-run-test.sh` against three `wifi.sh` | **re-cut: whole file passes (exit 0); the first 0012: fails "first run keeps asking NetworkManager while it is enabled but still starting"** (this is the x86 early-toast race of section 2.1, now demonstrated by a test); base `wifi.sh`: fails "first run finishes without NetworkManager" (the 20 s `timeout` kills the endless `nm-online` loop) |
+| Package rebuild twice, `lock/repro-check.sh packages` with `PKGS=omarchy-desktop`, `CPUS=1 JOBS=1`, niced, `LIVE_UPGRADE=1` (as the earlier desktop run), `results/repro-omarchy-desktop-0.1.0-5.txt` | `omarchy-desktop-0.1.0-5-aarch64.pkg.tar.zst` (83,485,399 bytes) sha256 `8680e27364523005ee9cbb4adbab4dd3b41c8369af0317532ba138d997f51eee` in both runs: **IDENTICAL**; `Applying 0001..0012` in the build log with no "fuzz", "offset", "Hunk" or "FAILED"; `.PKGINFO` `builddate = 1794441600` (the pinned epoch). 0.1.0-4 was `a0811b8d...`. Not deployed, no board access. |
+
+#### The per-PR patch files (`docs/upstream/prs/`, six `git format-patch` files, nothing sent)
+
+Six commits on the `quattro` tip `ac6cb9c7`, one per PR of `docs/upstream/patch-split-plan.md`: PR-1 (0012), PR-2 (0001 without the dispatcher), PR-3 (0010), PR-4 (0007), PR-5 (0011), PR-6 (the dispatcher registration, its doc row and its test, split out of 0001). Commit messages are in Omarchy's style (imperative subject without prefix or period, prose body at 72 columns, why first) with the `Co-authored-by: Claude Sonnet 5.5` trailer. `prs/README.md` has the index, the gates and the PR bodies; the author is the placeholder `HUMAN-FILL-NAME` (reset it when sending).
+`experiments/t7-pr-tests.sh` (`results/t7-pr-tests.log`) imports the tip as a tree, `git am`s the six files, runs each PR's focused tests at its commit as an unprivileged user (upstream's tests skip as root), then with the PR's code paths reversed and its tests kept:
+
+| PR | Focused tests with the change | With the code reversed |
+|---|---|---|
+| 1 first-run network | `first-run-test.sh` 6 ok, exit 0 | fails: "first run finishes without NetworkManager" |
+| 2 detector | `hw-platform-test.sh` 13 ok (1 skipped: namespace probe), `image-target-platform-test.sh` 41 ok (2 skipped), `platform-packages-test.sh` 11 ok, `pacman-templates-test.sh` 11 ok | all four fail ("omarchy-hw-aarch64-jetson explains the refusal"; "reads platform=aarch64-jetson from a manifest"; "aarch64-jetson shares the aarch64 templates"; `platform-packages-test.sh` exits 1) |
+| 3 nvidia step | `nvidia-install-packages-test.sh` 5 ok | fails: "a Jetson installs no NVIDIA driver package" |
+| 4 light session | `jetson-software-rendering-test.sh` 2 ok | fails, but only because the script is missing (exit 127, command not found): it proves the test needs the change, not an assertion |
+| 5 client GL env | none (needs Hyprland on tegra-drm) | n/a |
+| 6 dispatcher | `aarch64-jetson-dispatch-test.sh` 2 ok, `lifecycle-dispatch-test.sh` 14 ok (2 skipped) | the new test fails ("setup-boot on a Jetson without omarchy-jetson-platform exits 3"); `lifecycle-dispatch-test.sh` still passes: it is the generic matrix, kept as the "x86 and the other platforms unchanged" check, not a regression test for this change |
+
+Skips are all upstream's own "no unprivileged user namespace" probes (root override, root environment, live manifest) in the container; none is a Jetson assertion. Final tree (all six applied): every listed test passes.
+Not shown: the upstream CI VM run (x86 QEMU, `./test/all`), any run on the board, and the rest of upstream's `test/shell.d/` outside the areas above.
 
 ## Sources (all read 2026-11-12 unless noted)
 

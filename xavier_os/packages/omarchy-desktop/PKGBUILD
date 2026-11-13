@@ -15,7 +15,7 @@
 # Versioning: pkgver is OUR version, not upstream's.
 pkgname=omarchy-desktop
 pkgver=0.1.0
-pkgrel=4
+pkgrel=5
 _upstream=4.5.0
 _commit=ac2690cd7be4f47e4a255f5e2e78d904d436b068
 pkgdesc='Omarchy desktop (Hyprland, Quickshell, SDDM) for Jetson AGX Xavier: CPU-rendering defaults, no Limine/plymouth/mkinitcpio payload'
@@ -141,9 +141,9 @@ sha256sums=('9e50de71792bff128070905a48258171e5a482c540f515e96ced30a50f88ddc6'
             'dca546abb16a23d67c9dd9d668a8d0026728224c5a9df18be9647adc90351da5'
             '74b2cc02fc82a6b314289c8c4895d8b4bf32621ef4c1de683ae9e51b1e7858ce'
             '0d5f8bbb058ea54a44410223fffadca635fa3494b3b734d65f40c6a263a563eb'
-            'f86637f97532a82f04b6103439c425c8101ab0a27f6c88f3b0a1502b60a56cd5'
-            'e5dff72c78763fe364a076ada71c2096fc7432316eff1b6ffc4f851f557a4176'
-            '6cf61bbce13e47a47ddecb5e2ce93cafa2adecdc4b7af554f9b344d55d6006fa'
+            'ac69ac5204aedeb1a11c0c517895fb51403394d49c4ce2912b7f163fb8519500'
+            'f00c2cfc98a3272ef6026cb67de987f8f410e35058b7da0fcd04f312346fbc63'
+            '4b0af1ceb08cb9303c349b52e02a0fad1066fcf6cd1774718fb81e1d8b878856'
             'd7d6d10234a8556bd9cbdf4e118a2e502bf68f6ec74a667a58167b10bd2cecbc'
             'e89867f3cdcb0aa1dd5651000976029d43375852ee197cc5b39be61ec3e56f8b'
             '74b917498ffe133f601eb9758e5646af073828761f3020a5e3669c24be701316'
