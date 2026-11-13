@@ -6,13 +6,13 @@ Default boot entry `arch-mainline-L4` = mainline **6.18.63-xavier3-gpu** + out-o
 Upstream plan: hybrid, private first (ADR 0015, Accepted-private-first; report 29). **The 12 h soak is IN PROGRESS (started 2026-11-13T12:16Z, result pending: no soak result is claimed anywhere in this file).**
 User directive: stabilise 6.18 LTS first (no 7.x). **CUDA is a required feature** (details per library: [`cuda.md`](./cuda.md)).
 
-## Counts (rows by status, 160 rows, 2026-11-13)
+## Counts (rows by status, 162 rows, 2026-11-13)
 
 Counted with `grep -cE '^\| [A-Z]+[0-9]+ \|.*\| <STATUS> \|' docs/status/FEATURES.md` on the 19 numbered tables below (re-run it after any status change; no hand arithmetic).
 
 | WORKS | WORKS-WITH-CAVEAT | BROKEN | NOT-TESTED | NOT-PLANNED | Total |
 |---|---|---|---|---|---|
-| 60 | 41 | 6 | 37 | 16 | 160 |
+| 60 | 41 | 6 | 39 | 16 | 162 |
 
 BROKEN rows: `D06` (software-only desktop), `X03` (no host firewall: ufw not enabled), `X08` (5.10 security debt), `CU11` (no cuDNN/TensorRT), `CU22` (CUDA on L1/L2, by design), `CU26` (`xavier_lite`). `CU21` (in-session CMA loss) is WORKS-WITH-CAVEAT since the `-xavier3-gpu` promotion (2026-11-13: 0405 + render-allowed `DESTROY_DUMB`); `C06` (ufw rules) is WORKS-WITH-CAVEAT: IPv4 and IPv6 rules both load on `-xavier3-gpu` in a netns, ufw is still not enabled. `B11` (cold boot without the key) is WORKS-WITH-CAVEAT: PASSED 2026-11-13, only the eMMC stale copy remains.
 
@@ -137,9 +137,11 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | D03 | 4K (3840x2160@60/@30) | WORKS-WITH-CAVEAT | L4 | Applied temporarily: active mode, idle CPU 3 %, 44 168 colours. `-xavier2-gpu` 2026-11-13: 1080p->4K30->1080p twice and 3840x2160@60 reached 4 times (`hyprctl monitors` shows the mode); `hdmi_tmds_termadj` -1/0/6/12 all accepted, A/B inconclusive (sink does not ACK i2c 0x54 on that boot); `-xavier3-gpu`: 4K30 and 4K60 round trips return CmaFree | **4K60 is marginal** (SCDC: channel 1 ~67 errors/s, report 28 §4); 4K30 is clean; interactive load at 4K not measured; CPU rendering at 4K was 96 % of all cores under animation (report 10/18); 1080p60 stays default; the CMA retention of every 4K round trip is fixed on `-xavier3-gpu` (CU21) | [R25 §11.3][R25], [R28 §4][R28], [R30 §7][R30] |
 | D04 | Hotplug after boot | WORKS-WITH-CAVEAT | L4 | `echo detect \| sudo tee .../status` then `hyprctl reload` re-read EDID (256 B, 51 modes) | A real replug was never done; ELD may stay invalid without a modeset | [R25 §11][R25] |
 | D05 | DisplayPort, 4K120, HDMI CEC | NOT-TESTED | L4 | DP-1/DP-2 disconnected; 4K120 modes listed only | - | [R15 §14.5][R15] |
-| D06 | GPU-accelerated desktop (GV11B render via Mesa/EGL, Chromium GPU compositing) | BROKEN | L4 | Renderer is CPU llvmpipe (LLVM 23.1.4); `renderD128` is the tegra display node, not the GPU; Xwayland glamor disabled | Needs an open render stack (R11 M2/M3, > 12 months) or nvidia-drm path (E3b/X4, not started) | [R11 §4][R11], [R25 §5][R25] |
+| D06 | GPU-accelerated desktop (GV11B render via Mesa/EGL, Chromium GPU compositing) | BROKEN | L4 | Renderer is CPU llvmpipe (LLVM 23.1.4); `renderD128` is the tegra display node, not the GPU; Xwayland glamor disabled. Report 33 PHASE 1 (2026-11-13, off-board, nothing run on the board): source trace of aquamarine 0.16 / Hyprland 0.57.2 shows an opt-in route through NVIDIA R36.5.2 EGL with a render-then-copy scanout path (patches in `xavier_os/gpu-composite/`, `D09`) | Still the CPU on the board; the open Mesa stack stays a > 12 month item (R11 M2/M3); the NVIDIA-EGL route is unproven until `D09` passes, GL clients stay software (`D10`) | [R11 §4][R11], [R25 §5][R25], [R33][R33] |
 | D07 | HW video decode/encode (NVDEC/NVENC/NVJPG/VIC) | NOT-TESTED | L4 | `X05` NA; engines bind (`skip_engines=0`), actmon `-19` warnings benign, no firmware requests seen | wf-recorder uses CPU h264 | [R24 §6.1][R24] |
 | D08 | SDDM greeter / autologin into Omarchy | WORKS | L4 | `OMA-11` `B03` PASS (greeter 40 s, Hyprland up 33 s); no SDDM/DRM race (critical chain checked) | Greeter Hyprland logs a harmless `hyprland-update-screen` SIGSEGV | [R25 §3 F4, §9.1][R25] |
+| D09 | GPU-composited Hyprland, opt-in session (aquamarine-xavier-gpu patches 0001-0004, NVIDIA R36.5.2 EGL, scanout copy) | NOT-TESTED | L4 | PHASE 1 only: patch series applies to pristine aquamarine 0.16.0; session wrapper guards tested hardware-free (8 checks); G0 probes compiled on build-host, never run; the 12 h soak held the board | The default session stays the llvmpipe one; Phase 2 ladder G0-G2 needs Main's BOARD GO; Hyprland's own EGL device match against NVIDIA is the open risk | [R33][R33], [ADR16][ADR16] |
+| D10 | GL clients on the GPU / explicit sync (`wp_linux_drm_syncobj`) | NOT-TESTED | L4 | Report 33 trace: `DRM_CAP_SYNCOBJ_TIMELINE` is 0 so Hyprland hides the protocol; kernel patch 0410 is a proposal not in the series; R36.5.2 has no egl-wayland | 2-4+ weeks at ~25 % odds is a re-estimate, not a measurement; clients stay on llvmpipe | [R33][R33] |
 
 ## 7. Desktop (Omarchy 4.5.0 base, package `omarchy-desktop` 0.1.0-5 deployed 2026-11-13 (-4 kept for rollback), Hyprland 0.57.2)
 
@@ -341,3 +343,5 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 [ADR12]: ../decisions/0012-reproducible-os-pipeline.md
 [ADR13]: ../decisions/0013-default-boot-entry-policy.md
 [R28]: ../research/omarchy-port/28-display-max-spec.md
+[R33]: ../research/omarchy-port/33-gpu-composited-hyprland.md
+[ADR16]: ../decisions/0016-gpu-composited-desktop.md
