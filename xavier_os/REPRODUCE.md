@@ -65,6 +65,97 @@ What is pinned and how strongly: `lock/inputs.lock` (every download with sha256,
 `hashed | rev | observed | rolling`), `lock/packages-base.lock` (the 241 packages of the reference rootfs with file name and sha256), `lock/artifacts.lock`
 (outputs and their determinism class). Each file has a "Gaps" section listing what cannot be pinned.
 
+### Optional CUDA 12.6 toolkit
+
+Use a private workspace with the ALARM builder image and pinned snapshot prepared above. Obtain the selected recipes' pinned source archives from `lock/inputs.lock` under the relevant vendor terms, and put them in `$XB/dl`. The build checks each source SHA-256. Do not publish the source cache or built packages.
+
+```bash
+# From xavier_os/ on the Linux builder; override the snapshot path as needed.
+export XB="$HOME/xavier-build/private-cuda126"
+export ALARM_SNAPSHOT="$HOME/xavier-build/rootfs/alarm-snapshot"
+export SOURCE_DATE_EPOCH="$(cat lock/SOURCE_DATE_EPOCH)"
+NOREPO=1 scripts/build_packages.sh build \
+  cuda/cuda-host-headers-2-35 cuda/cuda-toolkit-12-6 cuda/cuda-toolkit-12-6-extra \
+  cuda/cudnn-9-cuda-12-6 cuda/nsight-compute-12-6 cuda/nsight-systems-12-6
+```
+
+Artifacts are in `$XB/repo`. GCC 12 is also required on the board; if `pacman -Q gcc12` shows it is absent, build `cuda/gcc12` with the same script and install it separately. On the workstation, capture a board snapshot before and after installing. Transfer the chosen packages privately, then pass **board-local paths** to `XAVIER_HOST=xavier bash scripts/post-install/install_cuda126.sh HEADERS TOOLKIT [OPTIONAL_PACKAGE ...]`. The installer does not change the default CUDA symlink or driver. To use this toolkit, run `xavier-cuda-12.6-env COMMAND` on the board.
+
+Two builds from 45 SHA-256-verified sources produced byte-identical headers, toolkit, extra libraries and cuDNN packages, using the same builder image and snapshot. Those exact four artifacts passed [install, GPU smoke tests and removal on Xavier](../docs/research/omarchy-port/30-evidence/cuda126-rebuilt-gpu-20261120.txt) in a disposable root without replacing live CUDA. Both Nsight packages independently [rebuilt byte-for-byte](../docs/research/omarchy-port/30-evidence/cuda126-nsight-repro-20261121.txt) from their two pinned DEBs with that builder and snapshot. [`lock/artifacts.lock`](lock/artifacts.lock) records the hashes. These comparisons did not rebuild PyTorch or the builder image itself.
+
+For install/removal and GPU smoke coverage, see [CUDA status](../docs/status/cuda.md#cuda-126-opt-in); the disposable-root validator uses a copy of the live pacman database, so pass any installed dependent packages it supports. A fresh, network-disabled ALARM builder container also passed install, `sm_72` compilation and package removal; it had no GPU or R36 driver.
+
+For 8-bit three-channel NPP copies, applications can include [`npp_copy_checked.h`](validate/cuda-portability/npp_copy_checked.h) and opt in to `xavier::checked_copy_8u_c3`. It rejects null pointers, nonpositive ROI dimensions and byte strides shorter than the ROI before calling NVIDIA's original `nppiCopy_8u_C3R_Ctx`. Valid calls remain asynchronous on the supplied stream. Callers must ensure valid, nonoverlapping allocations and that ROI offsets fit; the helper does not infer allocation bounds. No toolkit files or NVIDIA symbols are replaced.
+
+To replay imaging checks, copy `validate/cuda-portability/` to a private directory on the R36 board with the toolkit and extra CUDA 12.6 package installed. From that directory, with before/after snapshots, run:
+
+```bash
+export CUDX_CUDA_HOME=/usr/local/cuda-12.6 CUDX_ENV_CMD=xavier-cuda-12.6-env
+flock -xn /var/tmp/xavier-cuda126-stage/.pytorch-source-build.lock bash ./run.sh --imaging-only
+```
+
+The runner still exercises raw NPP calls. Check the `npp.checked_copy.*` results separately from the raw stride contract and the `nppiResize` mapping hypothesis.
+
+For a resize that requires specified pixel placement, use `nppiResizeSqrPixel` and its documented transform. The plain `nppiResize` diagnostic compares paired U8/FP32 data and x/y coordinate ramps; it reports observed offsets, not a guaranteed mapping.
+
+With the private CUDA 12.6 PyTorch wheel installed under `~/.local/venvs/xavier-torch-cuda126` and cuDNN 9.10.2 present, `XAVIER_HOST=xavier bash scripts/llm/validate_pytorch_cudnn.sh` verifies grouped convolution training without rebuilding or reinstalling anything. It checks FP32 contiguous and FP16 channels-last against a CPU reference, requires native cuDNN forward and both backward traces and runs an explicit cuDNN-disabled control. Take before/after board snapshots.
+
+For a separate TensorRT comparison baseline, review the NVIDIA licence terms and run `XAVIER_HOST=xavier bash scripts/llm/xavier_tensorrt/validate_trt85.sh --accept-nvidia-eula`. It downloads eight pinned JetPack 5 packages to private board staging, uses the original CUDA 11.4 runtime and the already installed R36 driver, verifies GPU engine serialization and inference, and removes the staging tree. The L4 board's existing DLA compiler and `libcudla` also appear in its link closure, but the test does not use DLA. This is not a CUDA 12.6 TensorRT installation.
+
+For experimental NCCL 2.30.7 on this board, `XAVIER_HOST=xavier NCCL_BUILD_MODE=canonical-object bash scripts/llm/build_nccl230_cuda126.sh` builds the real `common.cu.o` at a stable path in a private mount namespace. Two clean runs matched byte-for-byte.
+
+To replay the full library build without keeping SSH connected, launch this command twice, waiting for the first run to finish before launching the second:
+
+```bash
+XAVIER_HOST=xavier NCCL_BUILD_MODE=canonical NCCL_DETACH=1 bash scripts/llm/build_nccl230_cuda126.sh
+```
+
+Take before/after board snapshots. Each launch prints a separate private board directory containing `build.log` and, on shell exit, `build.exit`. Check `build.exit` for `0` and the log for the single-rank and NVML fault checks; submission alone is not a pass. If a service is killed before it can write `build.exit`, inspect the printed unit with `journalctl -u`. Compare SHA-256 for **both** `src/build/lib/libnccl.so.2.30.7` and `src/build/lib/libnccl_static.a` across the two runs. The launcher builds as the SSH user under a transient system service; no installed CUDA or NCCL files are replaced. A foreground canonical run interrupted with no existing log or status files can be resumed by supplying its exact `NCCL_RESUME_DIR` with `NCCL_BUILD_MODE=canonical-resume NCCL_DETACH=1`; do this only with the original flags, patch and toolchain.
+
+Plain nvcc 12.6 output is not byte-reproducible for FP8 and integer min/max device kernels: the second hash and the trailing six digits of `__nv_module_id` change on every invocation. For a byte comparison, run `python3 scripts/llm/xavier_nccl/normalize_module_id.py <build-root>` on both trees, then relink each tree with `bash <build-root>/canonical_make.sh <build-root> resume` as the SSH user while holding the shared build/GPU lock, and only then compare hashes. After this step both `libnccl.so.2.30.7` and `libnccl_static.a` matched byte-for-byte and passed the single-rank, graph-replay and NVML error-path checks; without it, 23 of 303 objects differ, all in that identifier. Evidence: `docs/research/omarchy-port/30-evidence/cuda126-nccl-normalized-repro-20261121.txt`. The normalized libraries are not byte-identical to an unmodified natural build, and this is single-rank evidence only.
+
+### Optional CUDA 12.6 PyTorch build inputs (offline)
+
+The sm_72 PyTorch source build takes two pinned, optional offline inputs. The launcher validates both fully before any board contact and refuses a mismatch instead of falling back to the network.
+
+1. Build wheelhouse: the 30 build-environment wheels are pinned by filename, URL and SHA-256 in `scripts/llm/pytorch-cuda126-build-wheelhouse.tsv`.
+
+```bash
+python3 scripts/llm/verify_pytorch_build_inputs.py fetch DIR          # downloads and checks every SHA-256
+python3 scripts/llm/verify_pytorch_build_inputs.py check-wheelhouse DIR
+XAVIER_PYTORCH_WHEELHOUSE=DIR XAVIER_HOST=xavier bash scripts/llm/build_pytorch_cuda126.sh
+```
+
+The closure was verified on the board with uv 0.13.8: a fresh venv installed the 30 wheels with `--no-index`, `uv pip check` reported every package compatible, and the installed set equalled the pin exactly.
+
+2. Source archive: a private tar of PyTorch `5c4886908584029761b579af026dcfb627c84070` with its 65 recursive submodules, pinned in the launcher by SHA-256 `c166473d26dd2baa21aff93633bc3747d8c446f82e704e79c6d8f5042c668a4b`.
+
+```bash
+XAVIER_PYTORCH_SOURCE_ARCHIVE=/abs/source-git.tar XAVIER_HOST=xavier bash scripts/llm/build_pytorch_cuda126.sh
+```
+
+The archive restored through `prepare_pytorch_cuda126_sources.sh` with exit 0 and both reviewed Kineto and NCCL patches, without GitHub access. With both offline inputs the launcher ran the source and build phases without network access on 2026-11-21, but that run was interrupted before the wheel phase (the board's Ethernet link dropped and a power cycle ended the build), so no wheel from the offline path has been validated yet. Keep the archive and wheelhouse outside the repository; they are private inputs, not release artifacts.
+
+### Optional CUDA 12.6 GPU debugger
+
+Build on a Linux builder with the ALARM builder image and pinned ALARM snapshot. Use a separate private workspace, not the default package repo. Obtain the [pinned NVIDIA Jetson debugger DEB](https://repo.download.nvidia.com/jetson/common/pool/main/n/nvidia-l4t-cudadebuggingsupport/nvidia-l4t-cudadebuggingsupport_12.6-34622040.0_arm64.deb), review its bundled EULA, and keep both the DEB and resulting package private.
+
+```bash
+# From xavier_os/ on the builder. Copy the DEB to $XB/dl/ before running the check.
+export XB="$HOME/xavier-build/private-cuda126-debugger"
+export ALARM_SNAPSHOT="$HOME/xavier-build/rootfs/alarm-snapshot"
+lock/fetch.sh --check --dest "$XB/dl" --id '^nvidia-l4t-cudadebuggingsupport_12\.6-34622040\.0_arm64\.deb$'
+NOREPO=1 SOURCE_DATE_EPOCH="$(cat lock/SOURCE_DATE_EPOCH)" scripts/build_packages.sh build cuda/cuda-debugger-12-6
+```
+
+Two builds using the same builder image and snapshot produced byte-identical `cuda-debugger-12-6-12.6.34622040.0-1-aarch64.pkg.tar.zst`; see `lock/artifacts.lock` for the digest. Verify the package hash, transfer it privately, and on an R36 Xavier with `cuda-toolkit-12-6` installed, run `sudo pacman -U /path/to/cuda-debugger-12-6-12.6.34622040.0-1-aarch64.pkg.tar.zst`. Capture before/after board snapshots. Use `xavier-cuda-12.6-gdb ./program` on the board, or run the guarded breakpoint test from the checkout root:
+
+```bash
+XAVIER_HOST=xavier bash scripts/llm/validate_cuda126_debugger.sh --installed
+```
+
+Removal is `sudo pacman -R cuda-debugger-12-6`; this package does not own or remove the toolkit. The backend stays off the global library path. See [build and installed evidence](../docs/status/cuda126-validation-queue.md#7-reusable-cuda-feature-coverage-and-129-comparison).
+
 ### Kernels (step 7)
 
 ```bash
