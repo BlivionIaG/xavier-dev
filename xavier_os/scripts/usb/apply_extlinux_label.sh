@@ -84,7 +84,7 @@ MAINLINE_APPEND_L3='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115
 # mainline-l4 (E4, report 24): L3 + tegra_drm held back too (the loader loads it after nvgpu, with a skip_engines fallback) + cma=512M.
 MAINLINE_APPEND_L4='rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv,tegra_drm'
 MAINLINE_APPEND=$MAINLINE_APPEND_L1
-TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS= KDIR_SET=0 KREL_SET=0
+TARGET=usb KDIR=/boot/omarchy/mainline-6.18.63 KREL=6.18.63-xavier1 EXTRA_ARGS= KDIR_SET=0 KREL_SET=0 FDT_NAME=tegra194-p2972-0000.dtb
 LABEL_NAME= MENU_LABEL= BEGIN_PREFIX= BEGIN= END_PREFIX=
 
 die() { echo "$PROG: $*" >&2; exit 1; }
@@ -143,6 +143,22 @@ set_target() {
       BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l4; undo with: apply_extlinux_label.sh --target mainline-l4 remove)"
       END_PREFIX='# END xavier-arch-mainline-L4'
       ;;
+    mainline-l4-dla)
+      # Same kernel Image and cmdline as L4, but the experimental DLA device tree (the only difference is the two
+      # nvdla nodes; container-build.sh dla-dtb refuses a DTB that differs otherwise). Never DEFAULT.
+      ((KDIR_SET)) || KDIR=/boot/omarchy/mainline-6.18.63-xavier3-gpu
+      ((KREL_SET)) || KREL=6.18.63-xavier3-gpu
+      [[ $KDIR == /* && $KDIR != *[[:space:]]* ]] || die "--kdir must be an absolute path without blanks: '$KDIR'"
+      [[ $KREL =~ ^[0-9A-Za-z._+-]+$ ]] || die "--krel has odd characters: '$KREL'"
+      LABEL_NAME=arch-mainline-L4-dla
+      MENU_LABEL="Arch Linux ARM (NVMe, mainline $KREL, E4 + DLA test)"
+      MAINLINE_APPEND=$MAINLINE_APPEND_L4
+      FDT_NAME=tegra194-p2972-0000-dla.dtb
+      # not a prefix extension of the L4 markers (block matching is by prefix)
+      BEGIN_PREFIX='# BEGIN xavier-arch-mainline-dla-L4'
+      BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l4-dla; undo with: apply_extlinux_label.sh --target mainline-l4-dla remove)"
+      END_PREFIX='# END xavier-arch-mainline-dla-L4'
+      ;;
     mainline-l5)
       ((KDIR_SET)) || KDIR=/boot/omarchy/mainline-6.18.63-xavier2-gpu
       ((KREL_SET)) || KREL=6.18.63-xavier2-gpu
@@ -168,7 +184,7 @@ set_target() {
       BEGIN="$BEGIN_PREFIX (managed by apply_extlinux_label.sh --target mainline-l4-prev; undo with: apply_extlinux_label.sh --target mainline-l4-prev remove)"
       END_PREFIX='# END xavier-arch-mainline-prev-L4'
       ;;
-    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3|mainline-l4|mainline-l5|mainline-l4-prev)" ;;
+    *) die "unknown --target '$TARGET' (usb|mainline-l1|mainline-l2|mainline-l3|mainline-l4|mainline-l4-dla|mainline-l5|mainline-l4-prev)" ;;
   esac
 }
 
@@ -298,7 +314,7 @@ render_block_mainline() {
   printf 'LABEL %s\n' "$LABEL_NAME"
   printf '      MENU LABEL %s\n' "$MENU_LABEL"
   printf '      LINUX %s/Image-%s\n' "$KDIR" "$KREL"
-  printf '      FDT %s/tegra194-p2972-0000.dtb\n' "$KDIR"
+  printf '      FDT %s/%s\n' "$KDIR" "$FDT_NAME"
   printf '      APPEND root=PARTUUID=%s %s%s\n' "$PARTUUID" "$MAINLINE_APPEND" "${EXTRA_ARGS:+ $EXTRA_ARGS}"
   printf '%s\n' "$END_PREFIX"
 }
@@ -306,7 +322,7 @@ render_block_mainline() {
 render_block() {
   case $TARGET in
     usb) render_block_usb ;;
-    mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5 | mainline-l4-prev) render_block_mainline ;;
+    mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l4-dla | mainline-l5 | mainline-l4-prev) render_block_mainline ;;
   esac
 }
 
@@ -316,7 +332,7 @@ be32() { local h; h=$(od -An -tx1 -j"$2" -N4 "$1" | tr -d ' \n'); echo $((16#$h)
 # The files L4TLauncher will load must exist on this filesystem, be an arm64 Image and a DTB with 64 KiB of free
 # space (a DTB without free capacity is rejected by the EFI stub when UEFI applies overlays; report 09 section 2.1).
 check_mainline_files() {
-  local img=$KDIR/Image-$KREL dtb=$KDIR/tegra194-p2972-0000.dtb tot used size
+  local img=$KDIR/Image-$KREL dtb=$KDIR/$FDT_NAME tot used size
   [[ -f $img && -f $dtb ]] || die "missing $img or $dtb: stage them first (L4TLauncher loads them from this filesystem)"
   [[ $(od -An -tx1 -N2 "$img" | tr -d ' \n') == 4d5a ]] || die "$img: no 'MZ' at offset 0 (not an EFI-stub arm64 Image)"
   [[ $(od -An -tx1 -j56 -N4 "$img" | tr -d ' \n') == 41524d64 ]] || die "$img: no 'ARM\\x64' magic at offset 56"
@@ -331,13 +347,14 @@ require_root() { ((CUSTOM || DRY || EUID == 0)) || die "run as root (sudo), or u
 
 # commit FILE_CONTENT_PATH: diff / backup / atomic replace / verify
 commit() { # $1 temp file holding the new content, $2 verifier function name
-  local new=$1 verifier=$2 ts bak tmp
+  local new=$1 verifier=$2 ts bak tmp k=0
   if cmp -s "$EXTLINUX" "$new"; then say "no change: $EXTLINUX already up to date"; return 0; fi
   if ((DRY)); then say "dry run, would change $EXTLINUX:"; diff -u "$EXTLINUX" "$new" || true; return 0; fi
   require_root
   ts=$(date -u +%Y%m%dT%H%M%SZ)
   [[ -e $EXTLINUX.xavier-orig ]] || cp -p -- "$EXTLINUX" "$EXTLINUX.xavier-orig"
   bak=$EXTLINUX.xavier-prev-$ts
+  while [[ -e $bak || -L $bak ]]; do k=$((k + 1)); bak=$EXTLINUX.xavier-prev-$ts.$k; done
   cp -p -- "$EXTLINUX" "$bak"
   tmp=$(mktemp "$EXTLINUX.tmp.XXXXXX")
   cat "$new" >"$tmp"
@@ -373,9 +390,9 @@ verify_add() {
     [[ ${lab_append[found]} != *"$CANARY"* ]] || { echo "FAIL $LABEL_NAME APPEND carries the canary"; fail=1; }
     case $TARGET in
       usb) [[ ${lab_append[found]} == *'${cbootargs}'* ]] || { echo "FAIL $LABEL_NAME APPEND lacks \${cbootargs}"; fail=1; } ;;
-      mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5 | mainline-l4-prev)
+      mainline-l1 | mainline-l2 | mainline-l3 | mainline-l4 | mainline-l4-dla | mainline-l5 | mainline-l4-prev)
         [[ ${lab_linux[found]} == "$KDIR/Image-$KREL" ]] || { echo "FAIL $LABEL_NAME LINUX is '${lab_linux[found]}'"; fail=1; }
-        [[ ${lab_fdt[found]} == "$KDIR/tegra194-p2972-0000.dtb" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
+        [[ ${lab_fdt[found]} == "$KDIR/$FDT_NAME" ]] || { echo "FAIL $LABEL_NAME FDT is '${lab_fdt[found]}'"; fail=1; }
         [[ -z ${lab_initrd[found]} ]] || { echo "FAIL $LABEL_NAME has an INITRD"; fail=1; }
         [[ ${lab_append[found]} == *"console=ttyTCU0,115200n8"* ]] || { echo "FAIL $LABEL_NAME APPEND lacks the serial console"; fail=1; }
         if [[ $TARGET == mainline-l2 && $EXTRA_ARGS != *tegra_drm* && ${lab_append[found]} == *tegra_drm* ]]; then
@@ -384,7 +401,7 @@ verify_add() {
         if [[ $TARGET == mainline-l3 && ${lab_append[found]} != *modprobe.blacklist=*nvgpu* ]]; then
           echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack (modprobe.blacklist=...nvgpu...)"; fail=1
         fi
-        if [[ ( $TARGET == mainline-l4 || $TARGET == mainline-l5 || $TARGET == mainline-l4-prev ) && ( ${lab_append[found]} != *modprobe.blacklist=*nvgpu* || ${lab_append[found]} != *modprobe.blacklist=*tegra_drm* ) ]]; then
+        if [[ ( $TARGET == mainline-l4 || $TARGET == mainline-l4-dla || $TARGET == mainline-l5 || $TARGET == mainline-l4-prev ) && ( ${lab_append[found]} != *modprobe.blacklist=*nvgpu* || ${lab_append[found]} != *modprobe.blacklist=*tegra_drm* ) ]]; then
           echo "FAIL $LABEL_NAME APPEND does not hold back the GPU stack and tegra_drm (modprobe.blacklist=...nvgpu...tegra_drm...)"; fail=1
         fi
         ;;
