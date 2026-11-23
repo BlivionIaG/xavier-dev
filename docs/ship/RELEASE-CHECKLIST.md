@@ -6,10 +6,10 @@ For the day the maintainer decides to give one person a copy. Nothing here publi
 
 ## 1. Decisions that must be answered first
 
-Open `docs/ship/OPEN-QUESTIONS.md`. Before a copy leaves the maintainer's machines, items 1 and 3 (copyright owner, author line) must be answered and written into `LICENSE`,
-`xavier_os/packages/omarchy/omarchy-jetson-platform/LICENSE` and the two author fields; item 2 (project URL) and item 4 (kernel banner strings) are optional. Read
-`docs/ship/LICENSES.md` once more: the NVIDIA files are fetch-only and are not in the tarball. Changing the package `LICENSE` also changes the `LICENSE` entry in that package's PKGBUILD
-`sha256sums` and the package hash in `xavier_os/lock/artifacts.lock` (OPEN-QUESTIONS item 6): update both, or `makepkg` fails its checksum check.
+`docs/ship/OPEN-QUESTIONS.md` items 1 and 3 are answered: the owner and author are BlivionIaG. The project URL and kernel banner
+strings remain separate decisions. Read `docs/ship/LICENSES.md` again: NVIDIA files are fetch-only and excluded from the export.
+The updated platform-package LICENSE checksum is pinned in its PKGBUILD. Two identical `0.1.0-3` builds are recorded in
+`xavier_os/lock/artifacts.lock` separately from the historical `0.1.0-2` row; the new package is not deployed.
 
 ## 2. Build the export
 
@@ -23,9 +23,19 @@ xavier_os/ship/xavier-os export --out /tmp/xos-release
 - Run it twice (different `--out`): the two `.tar.gz.sha256` files must be identical.
 - Check the tarball: `tar tzf xos-release/xavier-os-*.tar.gz | grep -E '(^|/)\.git(/|$)|docs/research|docs/status|\.pem$|\.key$'` prints nothing, and `AGENTS.md` inside
   is the public one (`cmp` with `xavier_os/ship/export/AGENTS-public.md`).
+- Confirm no private PyTorch wheels, serialized TensorRT engines or CUDA binary images (`.whl`, `.engine`, `.plan`, `.cubin`, `.fatbin`) are present. The wheel may bundle NVIDIA cuFile; neither a private source export nor an open-source PyTorch licence permits shipping that wheel under the current fetch-only policy.
 - Look at the excluded-paths list next to the tarball once: it is for you only, never send it.
 - `xavier_os/ship/scrub/scrub_check.sh <unpacked tree>` on a fresh unpack must say `PASS`.
 - Run the offline tests once on the same commit: `make -C xavier_os ship-test validate-test`.
+
+**Verified 2026-11-23 on commit `551960f`** (engineering gates only; the owner decisions in §1 and §6 are still open):
+export finished `scrub: pending -> passed`, 711 files staged, 998 excluded; two runs to different `--out`
+produced the same tarball sha256 `9952b1e3…5f1e0`; the tarball contains no `.git`, `docs/research`,
+`docs/status`, `.pem`, `.key`, `.whl`, `.engine`, `.cubin` or `.fatbin` entries; its `AGENTS.md` is byte-identical
+to `xavier_os/ship/export/AGENTS-public.md`; `scrub_check.sh` on a fresh unpack scanned 696 files and reported
+`PASS - no findings`. The tarball is 1.6 MB and lives only in `/tmp`; nothing was uploaded.
+`make -C xavier_os ship-test validate-test` on the same commit: **1785 assertions passed, 0 failed**
+(262 s; fixture profiles mainline-l1…l4, primary and functional tiers).
 
 ## 3. Send it
 
@@ -62,7 +72,7 @@ Public release is a separate owner decision; this checklist does not authorize p
 - **Repository and history:** never make the current private repository public or push its history as-is. The history contains private board information and a credential. Prefer a fresh repository created from a reviewed export, without `.git`; otherwise a separately approved history rewrite and review of every ref, tag, release asset and CI log is required. Rotate any still-valid exposed credential; history rewriting cannot revoke copies.
 - **Privacy and security:** repeat the scrub on the exact release commit and unpacked artifact, including exact-value checks for known sensitive material without printing it. Review exclusions, symlinks, binaries, images and logs manually; automated scanning is not proof of absence. Keep signing keys, board baselines, backups and private evidence out of release and CI artifacts.
 - **Licences and provenance:** audit each included file and patch, retain required upstream copyright and licence notices, record sources and versions, and resolve every UNKNOWN in `LICENSES.md`. Apache-2.0 is not generally compatible with GPL-2.0-only for a combined derivative: verify licensing per file and contribution, not merely by keeping patches in separate files. Obtain legal advice where needed. Keep NVIDIA components fetch-only under the current project policy; do not publish prebuilt images, firmware, repackaged libraries or kernel artifacts until their redistribution terms and complete corresponding-source obligations have been reviewed.
-- **Name and attribution:** choose a project name and URL, check NVIDIA and Omarchy trademarks and non-affiliation wording, and resolve the copyright owner and author placeholders. Do not imply upstream endorsement.
+- **Name and attribution:** choose a project name and URL, and check NVIDIA and Omarchy trademarks and non-affiliation wording. The copyright owner and author are recorded; do not imply upstream endorsement.
 - **Supply chain:** pin and independently rebuild dependencies and packages, including the GPU-session build dependencies currently obtained from a live builder. Publish an inventory of shipped components and source pins, hashes and reproducibility limitations. Decide release-signing key custody, rotation and revocation; do not publish private keys.
 - **Security and support:** review installer privilege boundaries, recovery paths, firewall defaults and the Chromium GPU sandbox helper and its driver/ioctl exposure. Document supported hardware, experimental features, known failures and recovery prerequisites. Provide a private vulnerability-reporting channel, maintenance and update policy, and a way to report issues without exposing serial logs or credentials publicly.
-- **Release evidence:** complete the stability and recovery gates, verify on at least one independent supported board, run installation and rollback from a clean environment, and test the exact exported artifact. Document untested SKUs and capabilities instead of implying broad support. Keep the final release commit, test results, checksums, approvals and distribution plan together.
+- **Release evidence:** complete the stability and recovery gates, run installation and rollback from a clean environment, and test the exact exported artifact. The owner has no second Xavier available: label results **single-board only**, leave independent-board installation unverified, and do not imply support for untested SKUs or capabilities. Keep the final release commit, test results, checksums, approvals and distribution plan together.
