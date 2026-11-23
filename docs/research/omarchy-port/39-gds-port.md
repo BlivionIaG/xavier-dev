@@ -512,3 +512,24 @@ so the run grouping is built from the page table itself (`page_to_phys()` steps)
   registration is not supported by this path yet (`--buf host` and `--buf managed` are the usable ones).
 - Write path (`NVFS_IOCTL_WRITE`), async/fences, teardown-across-processes and throughput (M3/M4) are untested.
 - NVIDIA `libcufile` still refuses Xavier (`Model Not Supported`); this is a separate, first-party stack.
+
+### 10.3 M2: the cuFile-shaped library (`libxcufile.so`) passes the same gate
+
+`xavier_os/gds/xcufile/` now builds `libxcufile.so.0` with the synchronous subset a cuFile consumer calls:
+`cuFileDriverOpen/Close`, `cuFileHandleRegister/Deregister` (`CU_FILE_HANDLE_TYPE_OPAQUE_FD`),
+`cuFileBufRegister/Deregister`, `cuFileRead/Write`. No CUDA headers are needed by the library itself; the caller keeps
+owning its CUDA buffers.
+
+On L5, driven through the public API (`tools/xcufile_apitest.c`): a 1 MiB read into `buffer + 4096` and a 4 MiB read at
+offset 0 are both byte-identical, dmesg clean. An unaligned file offset is refused with `CU_FILE_INVALID_VALUE` before
+any ioctl - the nvfs data path is `O_DIRECT`-only.
+
+Two behaviours the API hides, both grounded in `nvfs-core.c`:
+
+- **4 KiB alignment** of file offset, size and buffer is required (`O_DIRECT`); violations are refused, never bounced.
+- **nvfs refuses an IO that starts inside a 64 KiB GPU page with a size beyond that page** (`nvfs-core.c:1811`,
+  `invalid size, gpu_page_offset ...`). The library splits such a request once - page tail, then the 64 KiB-aligned rest -
+  so the caller sees an ordinary `cuFileRead`.
+
+Registration is host-pinned / managed memory (`cuMemAllocHost`, `cuMemAllocManaged`, `cudaHostAlloc`): nvfs pins the
+user VA with `nvidia_p2p_get_pages`. `cudaMalloc` device memory is not supported by this path (see §10.2).
