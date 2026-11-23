@@ -533,3 +533,43 @@ Two behaviours the API hides, both grounded in `nvfs-core.c`:
 
 Registration is host-pinned / managed memory (`cuMemAllocHost`, `cuMemAllocManaged`, `cudaHostAlloc`): nvfs pins the
 user VA with `nvidia_p2p_get_pages`. `cudaMalloc` device memory is not supported by this path (see §10.2).
+
+### 10.4 M3: writes and teardown
+
+`cuFileWrite` goes through `NVFS_IOCTL_WRITE` with the same mapping, so it inherits every fix above; the handle is
+reopened `O_RDWR | O_DIRECT` when the caller's fd is writable. On L5
+(`tools/xcufile_writetest write FILE SIZE`, deterministic pattern):
+
+| size | write -> `pread` verify | write -> `cuFileRead` verify | nvfs kprobes | dmesg |
+|---|---|---|---|---|
+| 64 KiB | 0 bytes differ | 0 | - | clean |
+| 4 MiB | 0 bytes differ | 0 | `iter` 4, `get_dma` 32 | clean |
+
+Teardown: 700 × (`cuFileBufRegister` + 1 MiB `cuFileRead` + `cuFileBufDeregister`), measured with `sync; drop_caches`
+before and after each batch:
+
+| batch | Slab | SReclaimable | CmaFree | VmallocUsed | bad cycles |
+|---|---|---|---|---|---|
+| 100 | +768 kB (noise, not reproducible) | 0 | 0 | - | 0 |
+| 300 | -64 kB | -64 kB | 0 | +64 kB | 0 |
+| 300 | +64 kB | 0 | 0 | +64 kB | 0 |
+
+No per-cycle growth (a 4 KiB leak over 300 cycles would be +1.2 MB); `VmallocUsed` moves in single 64 KiB allocator
+steps, CmaFree is bit-identical. `munmap` of the shadow VMA is what releases the mgroup and the pinned pages.
+
+### 10.5 M4: throughput - at device rate, gate met from 4 MiB chunks
+
+512 MiB from `/home/user/gds-bench.bin` on `MODE_15W_DESKTOP`, three runs each (`bench` mode of the write test; the
+baseline rows are the same boot):
+
+| path | chunk | rate |
+|---|---|---|
+| `dd iflag=direct` (device reference) | 4 MiB / 16 MiB | 1.5-1.8 / 1.8 GB/s |
+| `xcufile` (`cuFileRead` into a pinned buffer, zero copy) | 1 MiB | 1.17 GiB/s |
+| `xcufile` | 4 MiB | 1.64-1.64 GiB/s |
+| `xcufile` | 16 MiB | 1.67-1.73 GiB/s |
+| copy-free POSIX baseline (report 39 §9) | 64 MiB | 1.51 GiB/s |
+
+The gate ("within 10 % of the 1.51 GiB/s copy-free baseline") is met at 4 MiB (+8 %) and 16 MiB (+11..15 %), i.e. the
+GDS path reads at the raw device rate - 1.64 GiB/s = 1.76 GB/s against `dd`'s 1.8 GB/s. 1 MiB chunks lose ~22 % to
+per-IO overhead (one syscall + one DMA mapping + one nvfs request per call), so the documented default is 4 MiB.

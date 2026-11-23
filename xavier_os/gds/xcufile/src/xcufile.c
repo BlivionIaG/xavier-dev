@@ -143,7 +143,10 @@ CUfileError_t cuFileHandleRegister(CUfileHandle_t *fh, CUfileDescr_t *descr)
 		return err(EINVAL, "cuFileHandleRegister needs an OPAQUE_FD descriptor");
 	char path[64];
 	snprintf(path, sizeof path, "/proc/self/fd/%d", descr->handle.fd);
-	int fd = open(path, O_RDONLY | O_DIRECT);
+	/* A cuFile handle is one fd for reads and writes: reopen with the access the caller had. */
+	int oflags = fcntl(descr->handle.fd, F_GETFL);
+	int acc = (oflags >= 0 && (oflags & O_ACCMODE) != O_RDONLY) ? O_RDWR : O_RDONLY;
+	int fd = open(path, acc | O_DIRECT);
 	if (fd < 0)
 		return err(errno, "reopen the file descriptor O_DIRECT");
 	struct stat st;

@@ -30,6 +30,12 @@ $(BUILD)/xcufile_apitest: tools/xcufile_apitest.c $(LIB) include/xcufile.h | $(B
 	$(CC) $(CPPFLAGS) -I$(CUDA_INC) $(CFLAGS) -o $@ tools/xcufile_apitest.c \
 		-L$(BUILD) -lxcufile -L/usr/lib/aarch64-linux-gnu -lcuda -Wl,-rpath,'$$ORIGIN'
 
+writetest: $(BUILD)/xcufile_writetest
+
+$(BUILD)/xcufile_writetest: tools/xcufile_writetest.c $(LIB) include/xcufile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) -I$(CUDA_INC) $(CFLAGS) -o $@ tools/xcufile_writetest.c \
+		-L$(BUILD) -lxcufile -L/usr/lib/aarch64-linux-gnu -lcuda -Wl,-rpath,'$$ORIGIN'
+
 smoke: $(BUILD)/xgds_smoke
 
 $(BUILD)/xgds_smoke: tools/xgds_smoke.c nvfs_abi.h | $(BUILD)
