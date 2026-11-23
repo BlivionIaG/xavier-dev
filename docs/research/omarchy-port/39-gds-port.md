@@ -427,3 +427,9 @@ Consequences recorded elsewhere in this commit: `FEATURES.md` `CU29` = BROKEN (b
 with no page-size promotion, `arch-mainline-L4` (4 KiB) stays DEFAULT, `arch-mainline-L5` keeps the 64 KiB kernel as
 the experimental entry (`6.18.63-xavier4k-gpu`), and the 64 KiB variant stays reproducible (`VARIANT=gds64k`,
 `0407` + `0408`, nvfs rebuilt per kernel).
+
+Board state after the run (2026-11-23T22:11 board time): a plain reboot landed on the DEFAULT
+`arch-mainline-L4` = **6.18.63-xavier3-gpu**, `getconf PAGESIZE` 4096, `nvbootctrl verify` exit 0 and
+`RETRY_COUNT_A=3`, 0 failed units, `arch-mainline-L4`'s `LINUX` line still the xavier3-gpu Image; L5 keeps the
+64 KiB kernel (`6.18.63-xavier4k-gpu`, modules `/usr/lib/modules/6.18.63-xavier4k-gpu`, label rewritten in place).
+Snapshot: `docs/research/state-snapshots/post-64k-l5-cycle-20261123.txt`.
