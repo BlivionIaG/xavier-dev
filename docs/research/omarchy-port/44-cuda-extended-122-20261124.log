@@ -1,0 +1,33 @@
+== xavier cuda-extended 0.1.0 profile=mainline-l4 (auto) host=xavier-board kernel=6.18.63-xavier3-gpu 2026-11-23T23:48:32Z
+PASS  CUDX-01  nvcc release 12.2, V12.2.140 built 18 programs; t_props.8f0cf49153ec embeds sm_72 SASS
+PASS  CUDX-02  sm_72 8 SMs driver=12060 runtime=12020
+PASS  CUDX-03  4 streams (1 high priority), 1 verified passes, stream-wait event, event timing > 0
+WARN  CUDX-04  data paths PASS (CPU<->GPU managed round trips, zero-copy); 3 prefetch/advise hint call(s) returned an error (see INFO lines)
+PASS  CUDX-05  stream-capture graph (5 nodes) replayed x200, explicit kernel-node graph x10, data verified
+PASS  CUDX-06  tile reduce + grid.sync() cooperative launch (64 blocks = 8 SMs x 8 resident)
+PASS  CUDX-07  NVRTC 12.2: sm_72 CUBIN and compute_72 PTX (driver JIT) both compiled, loaded via the driver API, launched and verified (driver 12060)
+PASS  CUDX-08  fp16 WMMA tensor-core GEMM 256^3 max_abs_diff=0
+PASS  CUDX-09  cuFFT 11008: C2C 1024x8 vs CPU DFT max_abs_diff=8.72878e-05, 1-D round trip 1.43051e-06, 2-D R2C/C2R 256x256 round trip 8.34465e-07
+PASS  CUDX-10  cuRAND 10303: XORWOW/MRG32K3A/PHILOX uniform+normal on 16777216 samples within 5 sigma, device API OK
+PASS  CUDX-11  cuSPARSE 12102: CSR SpMV (n=100000 nnz=299998) max_abs_diff=3.57628e-07 and SpMM x4 1.43051e-06 vs CPU
+PASS  CUDX-12  cuSOLVER 11.5.2: dense LU, Cholesky, SVD and sparse QR within tolerance
+PASS  CUDX-13  cuBLAS 120205: GemmEx fp16 tensor-op (diff 0), Hgemm (0), SgemmStridedBatched, cuBLASLt fp16 matmul all within tolerance
+PASS  CUDX-14  compute-sanitizer memcheck: 0 errors on t_streams, 2 error(s) on the planted OOB write of t_oob
+PASS  CUDX-15  cuda-gdb, nvdisasm, cuobjdump run; t_wmma SASS has 80 HMMA (Volta tensor-core) instructions
+PASS  CUDX-16  cuDNN absent (expected absent); TensorRT absent (expected absent)
+PASS  CUDX-17  tegrastats works: 11-23-2026 23:51:35 RAM 8500/31120MB (lfb 5056x4MB) SWAP 0/31120MB (cached 0MB) CPU [4%@1267,9%@1267,4%@192,5%@192,1%@115,6%@115,8%@115,5%@115] GR3D_FREQ 0% AUX@41C CPU@41.5C GPU@41.5C GPU 0mW/0mW CPU
+PASS  CUDX-18  2 concurrent processes x 15 s: both PASS, verified passes 253 and 253
+PASS  CUDX-19  allocated, filled and verified 16.00 GiB in 512 MiB chunks (peak RAM use 67.4 %), freed
+SKIP  CUDX-20  no --bench MODEL.gguf given (llama-bench takes ~3 min, so it is opt-in)
+SKIP  CUDX-21  the display stays in DPMS off (TV off or idle-blanked): a screencopy probe is impossible; wake the TV and rerun
+SKIP  CUDX-26  cuDNN absent for selected toolkit
+PASS  CUDX-27  GPU allocation shared by POSIX fd and asynchronous GPU writes synchronized by an interprocess event
+PASS  CUDX-28  2-D copy, memset, texture, GraphExecUpdate, 4 threads, device reset all verified
+SKIP  CUDX-29  cuDNN absent for selected toolkit
+PASS  CUDX-30  driver API: primary context x2, 2-D pitch copy, memsetD32, mem-op ordering, pool, cross-thread push, cuGetProcAddress
+PASS  CUDX-22  GPU clock capped: devfreq 318750000..675750000 Hz, highest sampled 675750000 Hz <= 675750000
+PASS  CUDX-23  peak temperature 48 C < 70 C over the run (RAM peak 67 %)
+PASS  CUDX-24  no oops/BUG/nvgpu fault/OOM line in the kernel log during the run (57 new lines)
+PASS  CUDX-25  CmaFree returned to within 16 MiB after every one of 28 tests (worst drop 0 MiB, start 434 MiB)
+PASS  CUDX-31  cuBLASLt 512x384x256 via a heuristic algorithm matches the double-precision reference (max |diff| 9.44802e-07)
+== summary: 26 pass, 0 fail, 1 warn, 4 skip, 0 error  (profile mainline-l4)
