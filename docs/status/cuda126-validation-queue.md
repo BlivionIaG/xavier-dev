@@ -47,6 +47,14 @@ The vendor cuDSS failure has been traced: the [version-matched 0.5 sample](../re
 - [ ] Benchmark factorization and solve separately across matrix classes and sizes, memory use, both orderings and end-to-end workloads; compare to available native baselines. Improve ordering and kernels against measured bottlenecks, without claiming cuDSS-level performance.
 - [ ] Design and implement additional factorization classes, pivoting, error semantics and consumer-required cuDSS API/ABI only after identifying exact requirements and completing source/provenance/licence review. Validate against real consumer calls, not only unit tests. Until then, report experimental SPD Cholesky and unpivoted symmetric-indefinite LDLᵀ only.
 
+The API/ABI question is now scoped: the cuDSS 0.5 header declares **31 functions**, 4 opaque handle types,
+11 enums and 70 constants ([inventory](../research/omarchy-port/40-cudss-api-inventory-20261123.txt)), and
+[ADR 0023](../decisions/0023-cudss-compatible-shim.md) proposes an independent cuDSS-compatible library
+(own header, not NVIDIA's) backed by this solver plus `cusolverRf` for general LU, validated by compiling
+NVIDIA's own 0.5 sample against it. Phase 1 is single-process, single-GPU, CSR + dense, f32/f64, all phases and
+refactorization; distributed factorization, hybrid memory modes, mixed precision and vendor-level performance
+are explicitly out of scope.
+
 ## 2. Docker GPU integration
 
 **Observed:** In a private Docker daemon, CUDA 12.6 `sm_72` workloads passed with `--runtime nvidia`, `--runtime nvidia --gpus all`, and `--runtime nvidia --gpus device=0`; five negative controls passed. **Overall validation failed:** the host's pre-existing `docker0` disappeared despite `"bridge": "none"`, so the run was not isolated from host networking. [Output](../research/omarchy-port/30-evidence/cuda126-docker-gpu-retry2-20261116.txt). System-daemon installation and production isolation are not established.
@@ -318,6 +326,13 @@ which `saturate_cast`/`__shfl` device helpers do not compile). `t_opencv_cuda.cp
 (conv -> relu -> global average pool -> flatten -> matmul -> add -> softmax) and compares both against the CPU
 backend. The check is `run_opencv_cuda_check.sh` (it builds the test against the installed prefix and reuses
 the model written by `run_ort_cuda_ep.py --model-only`).
+
+### cuBLASLt (2026-11-23)
+
+`CUDX-31` (new) asks cuBLASLt for a heuristic algorithm and runs a 512x384x256 FP32 GEMM through it, comparing
+against a double-precision CPU reference: PASS on both toolkits, max |diff| 9.4e-7 (12.2 returns wave count 4
+with a 192-byte workspace; 12.6 returns 192 waves and no workspace). This is the GEMM path ONNX Runtime,
+TensorRT and PyTorch use, and it now has its own gate instead of riding on `CUDX-13`'s fp16 Lt call.
 
 ## 8. Native Xavier FlashAttention
 

@@ -1,0 +1,43 @@
+cuDSS public API inventory (wheel 0.5.0.16, aarch64, taken from the board 2026-11-23)
+===============================================================================
+
+Source wheels (staged in /var/tmp/xavier-cuda126-stage/cudss):
+  nvidia_cudss_cu12-0.4.0.2-py3-none-manylinux_2_17_aarch64.whl
+    sha256 33568dfccb9db7f5e5e24aa9095de5b42d40dc6ccfc45e53ec0fed2e34d8f508
+  nvidia_cudss_cu12-0.5.0.16-py3-none-manylinux_2_17_aarch64.whl
+    sha256 ab5b6f185de269bb77a5b86a49082cccdafdb988adfa14cfc71293e8c9ba4c75
+
+Contents of the 0.5 wheel that matter:
+  nvidia/cu12/include/cudss.h                        12400 bytes, 282 lines
+  nvidia/cu12/include/cudss_distributed_interface.h  4161 lines (callback struct, no API entry points)
+  nvidia/cu12/include/cudss_threading_interface.h    1039 lines (callback struct)
+  nvidia/cu12/lib/libcudss.so.0                      63,443,353 bytes
+  nvidia/cu12/lib/libcudss_commlayer_nccl.so.0
+  nvidia/cu12/lib/libcudss_commlayer_openmpi.so.0
+  nvidia/cu12/lib/libcudss_mtlayer_gomp.so.0
+
+Public entry points in cudss.h (31, alphabetical):
+  cudssConfigCreate            cudssConfigDestroy         cudssConfigGet
+  cudssConfigSet               cudssCreate                cudssDataCreate
+  cudssDataDestroy             cudssDataGet               cudssDataSet
+  cudssDestroy                 cudssExecute               cudssGetDeviceMemHandler
+  cudssGetProperty             cudssMatrixCreateBatchCsr  cudssMatrixCreateBatchDn
+  cudssMatrixCreateCsr         cudssMatrixCreateDn        cudssMatrixDestroy
+  cudssMatrixGetBatchCsr       cudssMatrixGetBatchDn      cudssMatrixGetCsr
+  cudssMatrixGetDn             cudssMatrixGetFormat       cudssMatrixSetBatchCsrPointers
+  cudssMatrixSetBatchValues    cudssMatrixSetCsrPointers  cudssMatrixSetValues
+  cudssSetCommLayer            cudssSetDeviceMemHandler   cudssSetStream
+  cudssSetThreadingLayer
+
+Opaque handle types (4): cudssHandle_t (context), cudssMatrix_t, cudssData_t, cudssConfig_t.
+
+Enums (11 + one anonymous struct): cudssStatus_t, cudssPhase_t, cudssMatrixType_t,
+cudssMatrixViewType_t, cudssIndexBase_t, cudssLayout_t, cudssAlgType_t, cudssPivotType_t,
+cudssMatrixFormat_t, cudssConfigParam_t, cudssDataParam_t. 70 distinct CUDSS_* constants.
+
+Reading of the surface: the ABI is small. The engineering is the numerics (ordering, symbolic analysis,
+pivoted factorizations, batches, memory modes) and performance; that is what ADR 0023 scopes in phases.
+
+Vendor usability on this board (from report 37): every one of the 58 kernel launches of the version-matched
+0.5 sample returns CUDA_ERROR_NO_KERNEL_IMAGE_FOR_DEVICE; the Jetson packages carry Orin/Thor images; NVIDIA's
+platform list does not include Xavier. No vendor path exists for sm_72.
