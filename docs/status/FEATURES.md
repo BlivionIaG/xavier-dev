@@ -6,13 +6,13 @@ Default boot entry `arch-mainline-L4` = mainline **6.18.63-xavier3-gpu** + out-o
 Upstream plan: hybrid, private first (ADR 0015, Accepted-private-first; report 29). **The 12 h soak is IN PROGRESS (started 2026-11-13T12:16Z, result pending: no soak result is claimed anywhere in this file).**
 User directive: stabilise 6.18 LTS first (no 7.x). **CUDA is a required feature** (details per library: [`cuda.md`](./cuda.md)).
 
-## Counts (rows by status, 162 rows, 2026-11-23)
+## Counts (rows by status, 163 rows, 2026-11-23)
 
 Counted with `grep -cE '^\| [A-Z]+[0-9]+ \|.*\| <STATUS> \|' docs/status/FEATURES.md` on the 19 numbered tables below (re-run it after any status change; no hand arithmetic).
 
 | WORKS | WORKS-WITH-CAVEAT | BROKEN | NOT-TESTED | NOT-PLANNED | Total |
 |---|---|---|---|---|---|
-| 61 | 49 | 4 | 32 | 16 | 162 |
+| 61 | 49 | 4 | 33 | 16 | 163 |
 
 BROKEN rows: `D06` (software-only desktop), `X08` (5.10 security debt), `CU22` (CUDA on L1/L2, by design), `CU26` (`xavier_lite`). `CU11` (cuDNN/TensorRT) went BROKEN -> WORKS-WITH-CAVEAT on 2026-11-23: TensorRT 8.5.2 builds and runs a GPU engine and a DLA-requested conv engine with exact outputs; only TensorRT 10.x remains unusable on Xavier. `CU21` (in-session CMA loss) is WORKS-WITH-CAVEAT since the `-xavier3-gpu` promotion (2026-11-13: 0405 + render-allowed `DESTROY_DUMB`); `X03` (host firewall) went BROKEN -> WORKS-WITH-CAVEAT on 2026-11-13T16:02:41Z when ufw was enabled (report 34); `C06` (ufw) stays WORKS-WITH-CAVEAT until a reboot proves the persistence. `B11` (cold boot without the key) is WORKS-WITH-CAVEAT: PASSED 2026-11-13, only the eMMC stale copy remains.
 
@@ -313,6 +313,7 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | CU26 | `xavier_lite` W4A16 paged-attention server | BROKEN | host | Host-tested; `HAS_KERNELS` is always False | Its README claims are unsupported | [cuda.md §3](./cuda.md) |
 | CU27 | CUDA 12.4+ toolkit / userland (`R36_CUDA_COMPAT` = 12.6 or 12.9) | NOT-TESTED | - | Only `native` measured; 12.6 libcuda reports driver 12060 and runs the 12.2 toolkit | cuBLAS >= 12.4 has no Volta SASS; 13.x cannot target sm_72 | [cuda.md §3](./cuda.md) |
 | CU28 | Stock GPU catalogue ids `GPU-01`..`GPU-08`, `GPU-20`..`GPU-23` | WORKS-WITH-CAVEAT | primary | `GPU-01` `GPU-02` `GPU-03` `GPU-04` `GPU-05` `GPU-07` `GPU-08` PASS on primary (`20261112T185945Z`; `GPU-08` = nvcc V12.2.140; `GPU-05` notes `cuobjdump` missing there); `GPU-06` opt-in, SKIP; `GPU-20` `GPU-21` `GPU-22` `GPU-23` are stale `planned` rows of the retired L3 label | Not selected on L4: `CUDX-*` and `check_l4_boot.sh` cover L4 | [VAL-PRI] |
+| CU29 | GPUDirect Storage (cuFile direct I/O into GPU memory from an NVMe file) | NOT-TESTED | L5 | 2026-11-23: the gds kernel variant (`6.18.63-xavier4-gpu`, NVMe DMA-ops hook) boots as `arch-mainline-L5`; `nvidia-p2p` + `nvidia-fs` 2.31.5 build, sign, load, `/proc/driver/nvidia-fs` = 2.31. cuFile never reaches the data path: nvfs 1.20 rejects a 4 KiB host page table (`nvfs_pin_gpu_pages: 64KB pages failed`) before any NVMe request is mapped (kprobe `nvfs_dma_map_sg_attrs` = 0 hits), and the rejection path Oopses on a NULL `free_callback` | Page size: 64 KiB kernel variant vs an unsupported 4 KiB nvfs patch (report 39 §6.4); no correctness or throughput claim yet; `0407` NULL-guard patch not yet in a built module | [R39 §6](../research/omarchy-port/39-gds-port.md), `39-evidence/gds-l5-crash-dmesg-20261123.log`, `xavier_os/validate/gds/` |
 
 ## Stale or contradicted documents (do not trust over the rows above)
 

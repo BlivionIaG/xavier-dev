@@ -272,13 +272,13 @@ GNU tar branch of `export_make_tar` is [UNTESTED]), non-Linux `build`/`flash-pla
 | Item | State | Owner |
 |---|---|---|
 | `build --kernel prebuilt` (exit 4) | ADR 0017 D2/D6: no kernel binary is distributed until the licence audit and a user decision | the maintainer |
-| Copyright owner, author line, project URL (`docs/ship/OPEN-QUESTIONS.md` 1 to 3) | placeholders in `LICENSE`, the package `LICENSE` of `omarchy-jetson-platform` and the author fields; **must be answered before a copy leaves the maintainer's machines**. Changing that package `LICENSE` changes its PKGBUILD checksum and the package hash: refresh the lock (`make lock-artifacts`, `make repro-check WHAT=packages`) after | the maintainer |
+| Copyright owner, author line, project URL (`docs/ship/OPEN-QUESTIONS.md` 1 to 3) | Owner and author are BlivionIaG; the project URL remains undecided. Platform package `0.1.0-3` was built twice with matching hashes and locked separately from historical `0.1.0-2`; it is not deployed. | the maintainer |
 | A second board | `image`, the on-board migration, flash, kernel staging and `validate` were run by the maintainers on one board and against fixtures and stubs; **nobody else's board has ever been tried** | open |
 | Per-board baselines | `validate --capture-baseline` writes `common.env` and `<profile>.env` under `~/.config/xavier-os/baselines`; tested against the maintainer's board and fixtures, not against another board; without the files the identity checks SKIP | validation |
 | The serial-reader helper | `scripts/usb/e1_serial.sh` is still the maintainers' helper (config keys `XOS_SERIAL_SSH`, `XOS_SERIAL_DEVICE`); a stranger needs his own adapter and any terminal (row 11) | open |
 | Staging a self-built kernel on the board | not part of `install-onboard`; the stage scripts read `SHA256SUMS.kernel` / `.oot` of the build output; exercised on fixtures and on the maintainer's board with his own artifacts only | open |
 | Comments citing excluded reports | many script comments cite research reports by number; harmless, unreadable in an export (row 20) | cosmetic |
-| The package hashes of `lock/artifacts.lock` for `omarchy-jetson-platform` and `xavier-userland-select` | refreshed after the `url=` and `LICENSE` text changes (see the lock commit) | done |
+| The package hashes of `lock/artifacts.lock` | `omarchy-jetson-platform` `0.1.0-3` was rebuilt twice and locked; `0.1.0-2` remains historical. The `xavier-userland-select` hash was refreshed after its `url=` change. | done |
 
 **[UNTESTED]**: every real run of `build` (docker, qemu, sudo), `fetch` against NVIDIA's servers, `flash-plan --yes`, `image --yes`, `install-onboard --yes`, `validate` against a real board, the
 kernel build with a user's key, the GNU-tar branch of `export`, and any use of this tool on a machine or board other than the authors'. What is exercised: the logic of all of it

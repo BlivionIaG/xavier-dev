@@ -1,8 +1,11 @@
-# R39 — GPUDirect Storage: `nvidia-fs` builds and loads on mainline 6.18.63-xavier3-gpu
+# R39 — GPUDirect Storage: the nvfs kernel half builds, boots and loads; the 64 KiB page contract blocks the data path
 
-Date: 2026-11-23. Board: `xavier-board`, kernel **6.18.63-xavier3-gpu** (OOT NVIDIA R36.5 stack + OE4T `nvidia-p2p`).
-Status: **kernel half loads** and the NVMe DMA-ops hook is implemented as a gds-variant kernel patch (§5.2); the board
-build/boot and the cuFile end-to-end read are pending.
+Date: 2026-11-23. Board: `xavier-board`, kernel **6.18.63-xavier3-gpu** (L4) and **6.18.63-xavier4-gpu** (L5 test;
+OOT NVIDIA R36.5 stack + OE4T `nvidia-p2p` + the gds kernel variant).
+Status: **kernel half done and verified on the board** — the gds variant kernel (§5.2) boots as L5, `nvidia_p2p` and
+`nvidia-fs` 2.31.5 load and `/proc/driver/nvidia-fs/version` reads 2.31. cuFile does **not** reach the data path: nvfs
+1.20 (arm64 build) requires a 64 KiB host page and Oopses on its 4 KiB rejection path (§6). Two defects, one page-size
+gate. Nothing is claimed about GDS throughput.
 
 ## 1. Inputs (pinned)
 
@@ -56,6 +59,29 @@ ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- make -j2 -C /lib/modules/6.18.63-xav
 
 Result: `nvidia-fs.ko`, `vermagic 6.18.63-xavier3-gpu`, `depends: nvidia-p2p`, no modpost warnings, signed with the
 board key (`Xavier mainline module signing`), sha256 `32400a6a7d68e4da21484052c42e227079cd711acaed3c9eb6ddaf68edbc91a8`.
+
+### 3.1 Rebuilding for another KREL (the gds variant)
+
+Everything in the recipe is parameterised by the kernel release and the *tree tag* of the build (`$KREL` and
+`container-build.sh`'s `TAG`). For the gds variant (`VARIANT=gds`, `XAVIER_LOCALVERSION=-xavier4`) the tag is
+`6.18.63-gpu-gds` and the release `6.18.63-xavier4-gpu`, so the same container run becomes:
+
+```sh
+# inside xavier-mainline-build:ubuntu24.04, with $WORK (work3) mounted at /work and the source at /w/src
+KREL=6.18.63-xavier4-gpu; TAG=6.18.63-gpu-gds
+mkdir -p /lib/modules/$KREL
+ln -sfn /work/tree/build-$TAG /lib/modules/$KREL/build
+ln -sfn /work/tree/linux-$TAG /lib/modules/$KREL/source
+cd /w/src && ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- ./configure $KREL
+ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- make -j3 -C /lib/modules/$KREL/build M=/w/src \
+  NVIDIA_SRC_DIR=/work/tree/oot-$TAG/nvidia-oot/include/linux \
+  CONFIG_NVFS_STATS= KCPPFLAGS="-DGDS_VERSION=1.20.0" \
+  KBUILD_EXTRA_SYMBOLS=/work/tree/oot-$TAG/nvidia-oot/Module.symvers \
+  KBUILD_MODPOST_WARN=1 modules
+```
+
+`oot-$TAG/nvidia-oot/Module.symvers` only exists after that variant's `oot` step, and the module must be rebuilt for
+every kernel release: `MODULE_SIG_FORCE=y` plus vermagic makes an `-xavier3` `nvidia-fs.ko` unusable on `-xavier4`.
 
 ## 4. Board evidence (2026-11-23, DLA-label boot, GPU stack up)
 
@@ -166,3 +192,69 @@ nvidia_p2p_get_pages` etc.; installing the signed `nvidia-p2p.ko` under `updates
    `cuFileRead` into GPU memory + byte compare, and a negative test showing it fails without the hook.
 3. Validation matrix: only the NVMe path is relevant on Xavier (no RDMA/SAN); the other `module_entry` providers
    (nvme-rdma, lustre, beegfs, wekafs) are not installed and are irrelevant here.
+
+## 6. Board run 2026-11-23 (L5 = `6.18.63-xavier4-gpu`)
+
+### 6.1 Boot, stage, module load — all PASS
+
+- Kernel built with `VARIANT=gds` (`XAVIER_LOCALVERSION=-xavier4`): Image `9afad953…`, DTB `5d730ef7…` (byte-identical
+  to xavier1/2/3), module tarballs `xavier-mainline-gpu-{boot,modules,oot-modules-display,oot-modules-all}-6.18.63-xavier4-gpu.tar.zst`.
+- extlinux: `apply_extlinux_label.sh add --target mainline-l5 --krel 6.18.63-xavier4-gpu --extra-args video=HDMI-A-1:e`;
+  the block is the 8th label (serial key **7**) and its cmdline is identical to L4's. `DEFAULT` stayed
+  `arch-mainline-L4`; the board was rebooted back to L4 after the run (clean, 0 failed units).
+- Boot: menu digit sent from build-host serial, ssh up 50 s after the reboot, `uname -r` = `6.18.63-xavier4-gpu`,
+  `xavier-gpu-load` active, `/dev/dri/card0` + `renderD128` present.
+- `stage_mainline_e4.sh` staged the display OOT set (980 module files, merged `modules.dep` `c93138f…`); `nvidia-p2p.ko`
+  (from the all-OOT tarball, sha256 `709702fc…`) and `nvidia-fs.ko` were installed by hand under
+  `updates/drivers/nv-p2p/` and `updates/gds/` (the shipped compute set has neither). `nvidia-fs` was rebuilt for this
+  release: 2.31.5, vermagic `6.18.63-xavier4-gpu`, `signer: Xavier mainline module signing`, sha256 `808c0361…`
+  — the module Makefile does not sign, `scripts/sign-file sha512 /keys/xavier-module-signing.pem …` is a required step.
+- `modprobe nvidia_p2p; modprobe nvidia_fs` → rc 0, `/proc/driver/nvidia-fs/version` = `2.31`.
+
+### 6.2 Defect 1: nvfs 1.20 wants 64 KiB host pages, the kernel has 4 KiB (blocker)
+
+```
+[   46.157878] nvidia-fs:nvfs_pin_gpu_pages:1304 nvidia_p2p_get_pages_persistent assumption of 64KB pages failed size_id=0
+```
+
+`nvfs-core.c:1290` rejects every page table whose `page_size != NVIDIA_P2P_PAGE_SIZE_64KB`; `nvfs-core.h:241` fixes
+`GPU_PAGE_SHIFT 16` (and the code has `PAGE_SIZE < GPU_PAGE_SIZE` / `==` branches, i.e. it is written for a 64 KiB
+host). Our kernel reports `user pgtable: 4k pages` and the OE4T `nvidia-p2p` always sets
+`NVIDIA_P2P_PAGE_SIZE_4KB` (`nvidia-p2p.c:160`). The pin is refused before any I/O: the kprobe on
+`nvfs_dma_map_sg_attrs` counted **0** hits, so the §5.2 NVMe hook was never exercised in this run.
+
+### 6.3 Defect 2: NULL `free_callback` turns that rejection into a kernel Oops
+
+```
+[   46.158204] Unable to handle kernel NULL pointer dereference at virtual address 0000000000000000
+[   46.254261] pc : 0x0   lr : nvidia_p2p_mn_release+0x1c/0x38 [nvidia_p2p]
+[   46.338628] Call trace:
+[   46.343152]  mmu_notifier_unregister+0x5c/0x130
+[   46.347702]  nvidia_p2p_put_pages+0x1c/0x4c [nvidia_p2p]
+[   46.353215]  nvfs_unpin_gpu_pages+0xc0/0x17c [nvidia_fs]
+[   46.358558]  nvfs_ioctl+0xc04/0xdb4 [nvidia_fs]
+```
+
+nvfs passes a NULL callback, `mmu_notifier_unregister()` always invokes `.release`, and
+`nvidia_p2p_mn_release()` dereferences the pointer. The unregister also leaves the notifier on the dying mm, so the
+process exit faults again (`__mmu_notifier_release` ← `exit_mmap` ← `nvmap_release`) and the kernel ends with
+`Fixing recursive fault but reboot is needed!`. `0407-nv-p2p-guard-a-null-free-callback.patch` guards both call sites
+(dry-run applies cleanly to the pinned OOT tree; the module loaded for this run was built before the patch).
+
+### 6.4 What a native data path still needs
+
+Two ways, both are system-level changes and neither is done:
+
+| option | what changes | risk |
+|---|---|---|
+| **A. 64 KiB page kernel** | `CONFIG_ARM64_64K_PAGES=y`, `VARIANT=gds64k`; OOT + nvfs rebuild against it (nvfs is written for this case: `PAGE_SIZE == GPU_PAGE_SIZE` branches exist) | page size is system-wide: every OOT module, nvmap/host1x/display and the CUDA userland see 64 KiB pages; Tegra Kconfig has no `!ARM64_64K_PAGES` guard, but nothing on this board has ever run that way |
+| **B. patch nvfs for 4 KiB** | accept `NVIDIA_P2P_PAGE_SIZE_4KB`, `GPU_PAGE_SHIFT` = 12 (with `PAGE_PER_GPU_PAGE_SHIFT` 0), audit the 64 KiB chunk arithmetic in `nvfs-core.c`/`nvfs-dma.c`/`nvfs-mmap.c` | unsupported by NVIDIA; a wrong chunk bound corrupts data instead of failing — only the byte-compare probe plus the kprobe counter would catch it |
+
+Either way the next step is the same shape as this one: build, install on L5, boot with the serial key, run
+`/var/tmp/gds/cufile_gds_probe` with the `nvfs_dma_map_sg_attrs` kprobe armed, count hits, byte-compare.
+
+### 6.5 Replay files
+
+- probe: `xavier_os/validate/gds/cufile_gds_probe.cpp` + `README.md` (build line, kprobe recipe, pass/fail rule).
+- evidence: `docs/research/omarchy-port/39-evidence/gds-l5-crash-dmesg-20261123.log`
+  (988 lines, sha256 `134efa4f482b759ddde3df48bbe6fa877ec875afcfbc0a20a847210615f8cf3a`).

@@ -41,3 +41,10 @@ Hyprland 0.57.2 / aquamarine 0.16.0 render on the CPU (Mesa llvmpipe, about 95 %
 * G3 outcome (report 33 §14 / FEATURES `D10`): GL clients on the GPU work with opt-in pieces (patched egl-wayland + egl-gbm, `modlimit` shim or Hyprland sort patch, Chromium with its GPU sandbox kept ON by the opt-in `libgpuc-fdbroker.so` preload shim, report 33 §16, or else `--disable-gpu-sandbox`); 0410/explicit sync gives nothing usable and stays out of the kernel series. Still missing: a soak with those pieces, 4K60 with GL clients, installing the 0.1.0-2 package (Chromium sandbox shim) and a soak with it, and on packaging the opt-in pieces.
 
 Live state: the user chose to stay in the GPU session; the one-shot override `99-xavier-gpu-once.conf` is still in place (rollback `phase2.sh rollback`). This does not change the packaged default, which stays the software session; promotion to the default needs a new ADR revision.
+
+## Packaged-default decision (2026-11-20)
+
+Keep the packaged default as the software session; keep the GPU session opt-in. The existing board-specific SDDM override is unchanged.
+The clean 12-hour GPU-session soak and a human assessment of the 4K60 picture remain open; the 2026-11-13 `g3pkg12h` run was stopped
+after interference and did not complete ([report 31 §5e](../research/omarchy-port/31-soak-and-stability.md)).
+This decision does not claim those gates passed or promote the session.

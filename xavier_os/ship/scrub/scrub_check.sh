@@ -194,7 +194,8 @@ blob_by_name() {
   shopt -s nocasematch
   case $b in
     *.deb | *.rpm | *.so | *.so.* | *.ko | *.ko.* | *.bin | *.img | *.dtb | *.dtbo | *.tbz2 | *.tgz | *.tar | *.tar.* | *.gz | *.xz | *.zst | *.bz2 | \
-      *.zip | *.7z | *.rar | *.iso | *.a | *.o | *.elf | *.gguf | *.safetensors | *.pt | *.onnx | *.apk | *.pkg.tar* | *.fw | *.ucode | vmlinux* | uimage | image | image-[0-9]*) r=0 ;;
+      *.zip | *.7z | *.rar | *.iso | *.a | *.o | *.elf | *.gguf | *.safetensors | *.pt | *.onnx | *.apk | *.pkg.tar* | \
+      *.whl | *.engine | *.plan | *.cubin | *.fatbin | *.fw | *.ucode | vmlinux* | uimage | image | image-[0-9]*) r=0 ;;
   esac
   shopt -u nocasematch
   return $r

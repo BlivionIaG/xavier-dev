@@ -1,6 +1,6 @@
 # Licences, redistribution and the NVIDIA acceptance step
 
-Status: audit of 2026-11-13. Owner: ShipLicense. **This is an engineering audit of licence texts, not legal advice**; anything marked `[INFERENCE]` is a reading of a text or of repository evidence that a lawyer has not confirmed. Nothing was published, pushed or sent anywhere.
+Status: audit of 2026-11-13, with a CUDA 12.6 / cuFile / Nsight addendum of 2026-11-19 (section 4.5). Owner: ShipLicense. **This is an engineering audit of licence texts, not legal advice and not a clearance**; anything marked `[INFERENCE]` is a reading of a text or of repository evidence that a lawyer has not confirmed. Nothing was published, pushed or sent anywhere, and nobody at NVIDIA was contacted.
 
 The machine-readable version of this document is `xavier_os/ship/manifest/components.tsv` (140 rows: id, name, version, licence, source URL, sha256, delivery, verdict, notes), checked by `xavier_os/ship/manifest/check_manifest.sh` (self-test: 19 checks pass; `--verify-lock` cross-checks every hashed pin of `xavier_os/lock/inputs.lock`: pass). The privacy side of an export is `SCRUB.md`.
 
@@ -23,7 +23,7 @@ Delivery column values: `ship`, `fetch-nvidia`, `fetch-mirror`, `fetch-registry`
 
 | Group | Licence | Verdict | Where the bytes come from | Notes |
 |---|---|---|---|---|
-| Repository scripts, Ansible layer, lock tooling, validation suite, PKGBUILDs, units, docs | Apache-2.0 (`LICENSE`) | SHIP-OK | this repository, after `SCRUB.md` rewrites | the `LICENSE` copyright line names the maintainer's login handle; the owner decides what name to use `[OWNER DECISION]` |
+| Repository scripts, Ansible layer, lock tooling, validation suite, PKGBUILDs, units, docs | Apache-2.0 (`LICENSE`) | SHIP-OK | this repository, after `SCRUB.md` rewrites | copyright holder: BlivionIaG |
 | Kernel patch series (`kernel-mainline/patches/linux`), our OOT patches, `gpu-open/nvhost-ctrl`, display-spec kernel patches | GPL-2.0-only (OOT hunks follow the target file: MIT in nvgpu/nvdisplay) | SHIP-OK | this repository | keep third-party NOTICE files with the patches |
 | Third-party kernel patches (Cybrix `armbian-build`, jetson-nixos, NVIDIA R36.5.2 public GitLab backports) | GPL-2.0-only, MIT (nvgpu targets) | SHIP-OK | this repository, origin pinned by git revision | keep `NOTICE.cybrix`, `LICENSE.jetson-nixos`, `NOTICE.nv-r36.5.2`, `COPYING.nvdisplay` and the manifest; author and Signed-off-by lines are preserved |
 | Omarchy patch queue 0001-0012 and `omarchy-desktop` recipe | MIT (derivative of Omarchy, "Copyright (c) David Heinemeier Hansson") plus Apache-2.0 for our additions | SHIP-OK | this repository | MIT notice must accompany the patches (section 5.2) |
@@ -82,6 +82,59 @@ The acceptance is the user's, on their machine; the project never receives it. R
 
 The debs carry the agreement (`/usr/share/doc/nvidia-tegra/Tegra_Software_License_Agreement-Tegra-Linux.txt.gz` in `nvidia-l4t-core`, with a Debian-format `copyright` file whose licence is "NVIDIA EULA"). No separate copy of NVIDIA's text is included in this repository (it is a living document at the URLs above).
 
+### 4.5 CUDA 12.6, cuFile, Nsight Compute and Nsight Systems: cross-check of 2026-11-19
+
+An engineering reading of the version-matched texts, **not legal advice and not a clearance**. The fetch-only / private policy is unchanged. No NVIDIA contact was made.
+
+**Texts read in full on 2026-11-19**
+
+| Text | Stamp on the page | Notes |
+|---|---|---|
+| CUDA EULA 12.6.3 (URL in 4.1) | body "Last updated: January 12, 2024"; page "Nov 20, 2024" | The 12.6.0, 12.6.1 and 12.6.2 archive pages were compared: body text identical, only the page date differs. The 12.2.2 text (body "October 8, 2021") is different and has the Docker/NGC condition |
+| Nsight Compute 2024.3 `CopyrightAndLicenses` (URL in 4.1) | "(v. March 4, 2024)"; page v2024.3.2, "Sep 24, 2024" | agreement body identical to Nsight Systems'; third-party notices: Breakpad, Boost, Flatbuffers, Cascadia Mono, Open Sans and Roboto fonts, libbacktrace, LIBSSH, Mesa 3D, Microsoft Detours, JSON for Modern C++, OpenSSL, Protocol Buffers, xxHASH, yaml-cpp |
+| Nsight Systems 2024.5 `CopyrightAndLicenses` (URL in 4.1) | "(v. March 4, 2024)"; page v2024.5, "Jul 31, 2024" | third-party notices include libelf (elfutils 0.187, LGPL-3.0) and further LGPL-2.1, GPL-2.0-or-later and Mozilla-origin notices (not itemised here: headings are not structured on the page) |
+| GPUDirect Storage docs (`docs.nvidia.com/gpudirect-storage/`) | current pages only (cuFile API reference v1.20) | no licence text found and not version-matched to cuFile 1.11.1.6; both cuFile debs include a CUDA Toolkit EULA dated March 24, 2021 (G5); its relationship to the 12.6.3 online text requires review |
+
+**What the texts say (as read)**
+
+- CUDA 12.6.x s.1.1.1(3) and s.1.1.2: distribution is only of "those portions of the SDK that are identified in this Agreement as distributable, as incorporated in object code format into a software application", which must have material additional functionality, must be the only code accessing the distributable portions, must be distributed under terms consistent with the Agreement (licence grant, restrictions, protection of NVIDIA's rights), and requires written notice to NVIDIA of any known or suspected non-compliant distribution or use (s.1.1.2(6)). s.1.2.2: no distribution "as a stand-alone product"; s.2.3: Linux object code may be redistributed only unmodified (unzipping excepted).
+- Attachment A (12.6.x) lists "NVIDIA CUDA File IO Libraries and Header": `cufile.h` and Linux `libcufile.so`, `libcufile_rdma.so`, `libcufile_static.a`, `libcufile_rdma_static.a`. It also lists the driver libraries (`libcuda.so`, `libnvidia-ptxjitcompiler.so`, `libnvptxcompiler_static.a`) **without** the Docker/NGC condition of 12.2.2. Neither Nsight tool, `cuda-gdb`, `cudla`, `nvfatbin` nor CCCL is listed. The Jetson paragraph is unchanged: whole-SDK redistribution only, to build Jetson-only SDKs.
+- Attachment B (12.6.x): CUDA-GDB is GPL-3.0 with a three-year source offer to `oss-requests@nvidia.com` dated from NVIDIA's distribution; the libraries carry BSD/MIT/Apache/Boost/NCSA/zstd/lz4 notices (e.g. cuBLAS routines from Volkov, Barbieri, Tennessee, STFC, KAUST and OpenAI; zstd in nvcc, cuobjdump and nvFatBin). There is no cuFile-specific entry.
+- The CUDA EULA names only "NVIDIA Nsight tools (Visual Studio Edition)" in its scope; Nsight Compute and Nsight Systems are governed by their own agreement.
+- Both Nsight agreements grant only install and use plus modification of sample source (s.1); s.2.4 forbids distribution; s.7 lets third-party open-source components follow their own licences.
+
+**Corrections made by this addendum**
+
+- The Docker/NGC-only rule for `libcuda`/`libnvidia-ptxjitcompiler` is in the 12.2.2 text, not in the 12.6.x text; sections 3 and 4.2 now say so. The 12.6 and 12.9 manifest notes were corrected to retain FETCH-ONLY without asserting that older restriction.
+- The cuFile row of section 3 no longer calls cuFile merely "NVIDIA CUDA terms": Attachment A makes it conditionally distributable, which is why the wheel stays DO-NOT-SHIP until the conditions are examined, not because cuFile is unlisted.
+- The Nsight Systems restrictions were cited as s.2.4 and s.2.11 only; s.2.7, s.2.9 and s.8 and the shared Nsight Compute text are now recorded. Section 3's pointer to "section 4.3" for repackaging now points at 4.2.
+- The CUDA 12.6 modification restriction is s.1.2.2 (with s.2.3), not "section 1.2" in general.
+
+**Local artifact categories (inventory, not exhaustive)**
+
+| Category | Evidence | Status |
+|---|---|---|
+| CUDA 12.6 debs and the `cuda-toolkit-12-6`, `-extra` pacman packages built from them | manifest rows with delivery `fetch-nvidia`; PKGBUILDs install the deb copyright files for nvJPEG and nvFatBin | FETCH-ONLY inputs; built packages DO-NOT-SHIP |
+| cuFile 1.11.1.6 runtime and development debs, staged under a private build tree on the board | hashes `a47bb7b4...` and `63301a52...` are now recorded in `components.tsv` and `inputs.lock`; not part of a toolkit PKGBUILD | FETCH-ONLY; private |
+| Diagnostic wheel(s) with `libcufile.so.0` | `package_diagnostic_wheel.sh` copies the library (pinned sha256 `98ce1811...`) into `torch/lib/` with `cp`; `patchelf` rewrites only the RPATH of `libtorch_cuda.so` and `libtorch_python.so`; script header: "do not redistribute this wheel" | DO-NOT-SHIP, private, with its backups |
+| Earlier source-built wheel `f311263d...` | its RUNPATH names the staged cuFile directory (ADR 0018); whether it contains a copy of the library was not checked. The packaging script's input wheel (`9a6a5709...`) is verified to lack `torch/lib/libcufile.so.0` before the copy | private; portability not established |
+| `nsight-compute-12-6` package | installs `/opt/nvidia/nsight-compute` and the deb's `copyright` file under `/usr/share/licenses` | local only |
+| `nsight-systems-12-6` package | copies `/opt/nvidia/nsight-systems/2024.5.4`, which contains `documentation/CopyrightAndLicenses/index.html`; the installed file matches the deb's copy byte-for-byte | local only; third-party notice completeness still needs review |
+| Nsight reports, profiler traces and benchmark data | state snapshots and research files | covered by `SCRUB.md`; s.2.11 applies to comparisons with non-NVIDIA platforms |
+
+**Review gates (legal and release decisions remain open)**
+
+- **G1, cuFile wheel eligibility.** Distribution of a wheel containing `libcufile.so.0` would depend on whether the wheel is an "application with material additional functionality" that alone accesses cuFile (s.1.1.2(1)-(2)), when PyTorch is a general library that other code in the same environment can load, and on whether the wheel's own licence terms are "consistent with" the CUDA EULA (s.1.1.2(5)). Open legal question; no answer is claimed.
+- **G2, cuFile bytes: checked.** The private wheel's `torch/lib/libcufile.so.0` and the corresponding member of the pinned NVIDIA runtime deb both hash to `98ce18118307566b66d4a36abe7a1b3a40e1dad51e71c7fd1ae0227fad7ca4b7` ([inventory](../research/omarchy-port/30-evidence/private-wheel-license-inventory-retry-20261119.txt)). This establishes equality of those bytes, not redistribution permission.
+- **G3, wheel contents.** The same inventory lists shared-library and licence filenames, including the PyTorch, NCCL and NVTX licences. Their contents and whether other NVIDIA code is statically embedded (for example in `libtorch_cuda.so`) have not been audited; each applicable notice and Attachment A condition remains to be reviewed.
+- **G4, pins: recorded.** Both cuFile debs have hash-pinned `fetch-nvidia`, FETCH-ONLY, `redistributable=no` rows in the manifest and input lock. They are not yet integrated into a fetcher or toolkit PKGBUILD.
+- **G5, notices: partially inventoried.** Both cuFile debs contain identical `copyright` files (SHA-256 `914cd25373688c84376dcb553e2054c22a9d57f2a7603ec93c46151dc1b4db9f`) beginning with a CUDA Toolkit EULA stamped March 24, 2021, not the January 12, 2024 stamp on the 12.6.3 online text. Both texts mention `cufile.h`, `libcufile.so`, CUDA File IO libraries and material additional functionality; this keyword check is not a clause-by-clause comparison or an assessment of applicable terms. Nsight Systems' installed tree includes the deb's `CopyrightAndLicenses/index.html`, with third-party notices, and the Nsight Compute deb includes its own agreement, notices and copyright files ([inventory](../research/omarchy-port/30-evidence/cuda126-vendor-notices-retry-20261119.txt)). Whether all applicable notices travel with every built artifact, and the relation between the cuFile deb text and the online EULA, remain open.
+- **G6, Tegra Nsight Systems terms: compared.** The bundled agreement body from `IMPORTANT NOTICE` through its March 4, 2024 version stamp is exactly equal to the generic 2024.5 page after HTML text extraction and whitespace normalization (19,703 characters; SHA-256 `a3283306669c32d60946fe4125cec56f96683f11abff768e407dc2875e57a62e`). The installed agreement file matches the deb's file byte-for-byte ([evidence](../research/omarchy-port/30-evidence/nsight-tegra-license-20261119.txt)). Third-party notice completeness and redistribution clearance remain open.
+- **G7, manifest wording: corrected.** The 12.6 and 12.9 compatibility-driver entries no longer assert the 12.2.2 Docker/NGC-only condition; both remain FETCH-ONLY. Applicable terms and any distribution conditions still require review.
+- **G8, point-release match.** The pinned CUDA 12.6 debs carry differing component revisions (for example `libcublas` 12.6.1.4 and `libcufft` 11.2.6.28 beside `cuda-cudart` 12.6.77); the EULA text is identical across 12.6.0 to 12.6.3, so no text difference follows, but which 12.6.x release each deb belongs to was not checked against the release notes.
+- **G9, GPL/LGPL duties.** `cuda-gdb` (GPL-3.0) and Nsight Systems' LGPL/GPL components carry source-offer or relinking duties that arise only on redistribution, which this project does not do; keep it that way unless a release owner and a lawyer decide otherwise.
+- **G10, export hygiene.** Wheel RPATHs and the build scripts contain private board paths; `SCRUB.md` applies to any export.
+
 ## 5. Obligations for what we do ship
 
 ### 5.1 Apache-2.0 (our files)
@@ -133,13 +186,17 @@ We never ship, mirror or recommend-by-download any model file. Licences as repor
 | Image with built-in `xusb.bin` may be shipped? | UNKNOWN | legal review, or `USB_BUILTIN_FW=0` rebuild `[UNTESTED]`, or stay build-your-own |
 | Driver License s.1.1(d) as a basis to ship NVIDIA userland | not used | ask `driver-licensing@nvidia.com`; until answered, fetch-only |
 | `xavier_lite`, `scripts/llm`, `scripts/post-install`, root `ansible/` | UNKNOWN (not audited) | ShipDesign scope decision, then audit dependencies and scrub |
-| Copyright holder line in `LICENSE`, root `NOTICE`, project URL in two PKGBUILDs | owner decision | owner names the holder; add `NOTICE` |
+| Root `NOTICE`, project URL in two PKGBUILDs | open | review whether a `NOTICE` is required and choose a project URL; copyright holder is BlivionIaG |
 | `nvidia-l4t-gbm`, `nvidia-l4t-wayland` 36.5.2 pins, `imagemagick` pin | now in `inputs.lock` (gbm/wayland hashes from NVIDIA's apt index, whose hash matches the signed `InRelease`; imagemagick from the Arch Linux ARM mirror database) | none; the debs are fetch-only like every other NVIDIA row |
 | llama.cpp, cuda-samples, ansible-lint, ansible-core | unpinned or PyPI `==` only | pin by commit/hash before shipping a benchmark path |
 | Omarchy proprietary default apps, per-package licences of the 923 names | `[INFERENCE]` | check `omarchy-pkg-defaults` against the user's own legal appetite; we only list names |
+| cuFile in the diagnostic wheel: Attachment A conditions, wheel contents, notices | UNRESOLVED (4.5 G1/G3; G2 bytes matched) | stays DO-NOT-SHIP and private; lawyer or release owner decides; no NVIDIA contact made |
+| cuFile debs and Nsight licence files | PARTIAL (4.5 G5; Tegra agreement compared in G6; G4 pins recorded) | review packaged cuFile versus online terms and notice completeness; integrate a fetcher only if needed |
 
 ## 7. Evidence and what was not checked
 
 Verified this session by reading the primary texts: the Omarchy MIT licence at the pinned commit; the licence files of Hyprland, aquamarine and quickshell; the Driver License at both URLs; the CUDA 12.2.2 EULA sections 1.1.2, 1.2, 2.2, 2.3, 2.6 and Attachments A and B; `LICENCE.nvidia` and the linux-firmware `WHENCE` entry for `xusb.bin` (pinned sha256 in the manifest); the `copyright` file of `nvidia-l4t-core` 35.6.5 on the build host; Arch package licence fields through the public Arch package search and the installed package database; the SPDX/permission-text survey of the OOT tree (a `grep -m1` per file). Hugging Face licence fields via the public API.
 
 Not checked: any text not fetched (llama.cpp, ansible-lint, cuda-samples, mise licence files), the per-package licences of the 923 package names, files inside NVIDIA debs beyond `copyright`, trademark registrations other than the one cited in ADR 0015, and anything on a second board or a second user's machine `[UNTESTED]`. No shipped flow was run on real hardware for this audit; the fetcher flow in 4.3 is described from reading its source and was not executed by this audit `[UNTESTED]`.
+
+Addendum of 2026-11-19: read in full the CUDA 12.6.3 EULA (and compared the 12.6.0 to 12.6.2 pages), the Nsight Compute 2024.3 and Nsight Systems 2024.5 agreement pages and the `package_diagnostic_wheel.sh`, `nsight-*-12-6` and `cuda-compat-12-6` PKGBUILD/script sources. A read-only board inventory compared the private wheel's cuFile bytes with the source deb, listed shared-library and licence filenames, identified the packaged cuFile EULA stamp and located the Nsight notices. The Tegra Nsight Systems agreement body matches the generic version after normalization. Not checked: full packaged cuFile licence text against the online EULA, complete Nsight and wheel notice obligations, version-matched cuFile 1.11 documentation, CUDA 12.6 release notes, or statically embedded wheel components. No GPU work or build was part of this audit.

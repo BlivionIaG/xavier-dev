@@ -38,3 +38,4 @@ nvidia-oot 0402-tegra-drm-accept-nvidia-kind-0xfe-block-linear-modifiers.patch
 nvidia-oot 0403-tegra-drm-enable-the-cmu-srgb-output-lut-on-nvdisplay.patch
 nvidia-oot 0405-tegra-drm-gem-cached-pin-mapping-must-not-hold-a-bo-reference.patch
 nvidia-oot 0406-tegra-drm-sor-hdmi-tmds-termadj-module-parameter.patch
+nvidia-oot 0407-nv-p2p-guard-a-null-free-callback.patch

@@ -1,4 +1,4 @@
-# Maintainer: Xavier OS <xavier-os@invalid>
+# Maintainer: BlivionIaG <maintainer@xavier.invalid>
 #
 # omarchy-jetson-platform: what Omarchy's aarch64-jetson platform needs on a
 # Jetson AGX Xavier (Tegra194, NVIDIA L4T boot chain, 5.10 L4T kernel):
@@ -15,7 +15,7 @@
 # l4t-init) and /etc/nv_boot_control.conf + nvbootctrl (l4t-tools). Hence the depends.
 pkgname=omarchy-jetson-platform
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc='Omarchy platform support for the NVIDIA Jetson AGX Xavier: extlinux entries, Tegra udev rules, foreign-package guard'
 arch=('aarch64')
 url='https://example.invalid/xavier'
@@ -58,7 +58,7 @@ sha256sums=('0f03d87a8cf405fc2d39f524905ea84cc36115888bd459237546c9cc9a95c921'
             '474be729ceda5705dbb10c66f0ffbec1cbb0d4237c994663eedbe05588d72451'
             'eb76fa4a6c3a81066cb8daeece3c8e73718d0399e7348643375cacef9a84479d'
             '6fdcb8b80ba9147ba683bf36cb80c052755067d86e1a667ffcd5eee7d0719b25'
-            '535401eff0921563288994a24d8f0a6ccd77d3d399c4d153c51bfa5333c77103')
+            '4849c2215878f4bc87a95e20d8bcec533d9349200565c3f68149a03f019e4f33')
 
 # Operations omarchy-lifecycle-dispatch may call on aarch64-jetson (see the
 # patched docs/lifecycle-dispatch.md in omarchy-lite). The dispatcher requires

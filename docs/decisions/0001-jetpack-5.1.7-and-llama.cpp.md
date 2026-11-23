@@ -8,6 +8,8 @@
 - **Supersedes:** none
 - **Superseded by:** none
 
+**Later vendor update:** [JetPack 5.1.8](https://developer.nvidia.com/embedded/jetpack-sdk-518) supports AGX Xavier and ships L4T R35.7 with the same compute stack as 5.1.7. References below to 5.1.7 as the latest release are historical, not current. The board remains on R35.6.5 firmware; this note does not authorize an upgrade.
+
 ---
 
 ## ⚠️ Status note (2026-08-03)

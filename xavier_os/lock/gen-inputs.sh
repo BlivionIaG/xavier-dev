@@ -25,6 +25,7 @@ done
 
 # PKGBUILDs in the order the pipeline builds them (Makefile PKGDIRS)
 dirs=(l4t cuda/cuda-compat-12-2 cuda/cuda-toolkit-12-2 cuda/gcc12 omarchy/mise-bin omarchy/omarchy-jetson-platform omarchy/omarchy-lite omarchy-desktop
+      cuda/cuda-debugger-12-6
       l4t-r36/l4t-r36 l4t-r36/xavier-userland-select l4t-r36/cuda-compat-12-6 l4t-r36/cuda-compat-12-9
       gpu-session/egl-wayland-xavier gpu-session/egl-gbm-xavier gpu-session/xavier-gpu-session)
 

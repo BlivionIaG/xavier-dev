@@ -15,7 +15,7 @@
 
 FROM dustynv/l4t-pytorch:r35.6.1-cu124-22.04
 
-LABEL maintainer="<MAINTAINER>" \
+LABEL maintainer="BlivionIaG <maintainer@xavier.invalid>" \
       description="xavier_lite: PagedAttention-lite W4A16 inference on Xavier" \
       version="0.1.0"
 

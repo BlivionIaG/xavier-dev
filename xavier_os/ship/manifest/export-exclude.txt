@@ -39,6 +39,12 @@ xavier_os/gpu-open/nouveau-gv11b/reference/
 *.deb
 *.tbz2
 *.pkg.tar.*
+# Private PyTorch wheels can embed CUDA libraries; serialized GPU plans are not source.
+*.whl
+*.engine
+*.plan
+*.cubin
+*.fatbin
 *.gguf
 *.safetensors
 *.pem
