@@ -1,7 +1,8 @@
 # R39 — GPUDirect Storage: `nvidia-fs` builds and loads on mainline 6.18.63-xavier3-gpu
 
 Date: 2026-11-23. Board: `xavier-board`, kernel **6.18.63-xavier3-gpu** (OOT NVIDIA R36.5 stack + OE4T `nvidia-p2p`).
-Status: **kernel half loads**; the NVMe DMA-ops hook and the cuFile userspace end-to-end read are still open.
+Status: **kernel half loads** and the NVMe DMA-ops hook is implemented as a gds-variant kernel patch (§5.2); the board
+build/boot and the cuFile end-to-end read are pending.
 
 ## 1. Inputs (pinned)
 
@@ -120,6 +121,45 @@ nvidia_p2p_get_pages` etc.; installing the signed `nvidia-p2p.ko` under `updates
 
    Until that patch (or an equivalent reviewed implementation) exists, the GDS data path stays unimplemented; the
    kernel-half module build, signature and load are verified and are the reusable part.
+
+   **Superseded the same day by §5.2**: the hook is implemented from the contract plus the nvfs source, with the three
+   invariants above closed structurally rather than assumed.
+
+   **5.2 The hook as implemented (2026-11-23).** `patches/linux/6.18/xavier-0003-nvme-nvfs-dma-ops.patch`, applied by
+   the new `series.gpu-gds` variant (`VARIANT=gds`, `XAVIER_LOCALVERSION=-xavier4`), so the xavier3 series and its
+   pinned artifacts are untouched:
+
+   - `drivers/nvme/host/nvfs-dma.h` mirrors `struct nvfs_dma_rw_blk_iter_ops` field for field (the table is passed as a
+     pointer; the tag is identical on purpose).
+   - `nvme-pci` exports `nvme_v2_register_nvfs_dma_ops()` / `nvme_v2_unregister_nvfs_dma_ops()` with
+     `EXPORT_SYMBOL_GPL` — `__symbol_get()` rejects non-GPL exports, and nvfs resolves this symbol from vmlinux when
+     `CONFIG_BLK_DEV_NVME=y`. Registration validates the feature bits (`0x6C`: is_gpu_page, device_priority,
+     iter_start, iter_next) and the callbacks; the data path is behind a static key that is off until nvfs registers.
+   - Registration is **per `/dev/nvidia-fs` open** (`nvfs-open` → `nvfs_blk_register_dma_ops()`), so each request stores
+     the ops table it mapped with and unmaps through that pointer.
+   - Preflight: a request is routed through nvfs only if *every* bio_vec page satisfies `nvfs_is_gpu_page()` and the SGL
+     path is not forced. This closes the mixed-request hazard (nvfs itself checks no per-page mgroup and cannot signal
+     "CPU page midway": `_next()` returns 0 for both "done" and "not mine").
+   - Mapping: `iter_start` once, then `iter_next` from `nvme_pci_prp_iter_next`. PRP only — a segment of the block
+     iterator is consumed page by page, and because nvfs truncates contiguity at page granularity every PRP after the
+     first is controller-page aligned; the "segment count" concern does not arise because the SGL builder is never
+     used for these requests. Unaligned (non-4 KiB) I/O that would produce a short non-final segment fails the I/O in
+     `nvme_pci_setup_data_prp` (`bad_sgl`) instead of corrupting.
+   - Errors: nvfs collapses negative returns to 0 and reports them in `iter->status`; the hook fails the request when
+     the status is not `BLK_STS_OK`.
+   - Unmap: exactly one `nvfs_dma_unmap_page(dev, cookie, 0, 0, dir)` per emitted segment (it is a refcount put; the
+     cookie comes from `_start`), then the PRP descriptors are freed; `nvfs` mappings are excluded from the
+     `dma_vecs` bookkeeping.
+   - `NVME_F_BLOCKING` on `nvme_pci_ctrl_ops`: nvfs' first-touch path takes `GFP_KERNEL`, `wait_event()` and
+     `nvidia_p2p_dma_map_pages()` and WARNs in atomic context, so blk-mq must dispatch `queue_rq` in sleepable context.
+     This is a property of the gds variant kernel only.
+
+   Accepted limits: one GPU allocation (mgroup) per request — true for a single cuFile I/O into one registered buffer,
+   not verified by nvfs; payload ≤ 127×64 KiB (nvfs' own check); nvfs' v2 unmap does not decrement its `dma_ref`
+   (upstream counter leak, not a lifetime bug); a request mapped by nvfs whose completion never runs leaves its blocks
+   in `NVFS_IO_DMA_START`, which nvfs' next `nvfs_mgroup_fill_mpage()` rejects. Verified so far: the patch compiles into
+   `pci.o` with both exports and the 6.18 iterator API. The board build/boot/cuFile verification is recorded in a later
+   section of this report once it has run.
 
 2. **cuFile userspace.** The 12.2 toolkit has no `libcufile`; the 12.6 staging scripts exist
    (`scripts/llm/stage_cufile_cuda126.sh`). End-to-end = `cuFileDriverOpen` + `cuFileHandleRegister` + aligned

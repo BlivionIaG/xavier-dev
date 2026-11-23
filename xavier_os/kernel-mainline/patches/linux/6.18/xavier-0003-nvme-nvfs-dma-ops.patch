@@ -56,7 +56,7 @@ index 0000000..dd580a0
 +
 +#endif /* _NVME_NVFS_DMA_H */
 diff --git a/drivers/nvme/host/pci.c b/drivers/nvme/host/pci.c
-index 6e4261b..e976bc3 100644
+index 6e4261b..503ba06 100644
 --- a/drivers/nvme/host/pci.c
 +++ b/drivers/nvme/host/pci.c
 @@ -30,6 +30,7 @@
@@ -67,7 +67,7 @@ index 6e4261b..e976bc3 100644
  
  #define SQ_SIZE(q)	((q)->q_depth << (q)->sqes)
  #define CQ_SIZE(q)	((q)->q_depth * sizeof(struct nvme_completion))
-@@ -288,6 +289,10 @@ struct nvme_iod {
+@@ -288,6 +289,11 @@ struct nvme_iod {
  	unsigned int meta_total_len;
  	struct dma_iova_state meta_dma_state;
  	struct nvme_sgl_desc *meta_descriptor;
@@ -75,10 +75,11 @@ index 6e4261b..e976bc3 100644
 +	/* set when nvfs mapped the data; cookie holds one reference per segment */
 +	void *nvfs_cookie;
 +	unsigned int nvfs_nr_segments;
++	struct nvfs_dma_rw_blk_iter_ops *nvfs_ops;
  };
  
  static inline unsigned int nvme_dbbuf_size(struct nvme_dev *dev)
-@@ -763,6 +768,174 @@ static void nvme_unmap_metadata(struct request *req)
+@@ -763,6 +769,181 @@ static void nvme_unmap_metadata(struct request *req)
  			      iod->meta_descriptor, iod->meta_dma);
  }
  
@@ -193,13 +194,19 @@ index 6e4261b..e976bc3 100644
 +						  &iod->nvfs_cookie);
 +	if (ret > 0) {
 +		iod->nvfs_nr_segments = 1;
++		iod->nvfs_ops = ops;
 +		return 1;
 +	}
 +
++	/*
++	 * nvfs collapses its negative errors into a 0 return and reports them
++	 * through iter->status instead.
++	 */
 +	iod->nvfs_cookie = NULL;
-+	if (ret == 0)
-+		return 0;
-+	return -EIO;
++	iod->nvfs_ops = NULL;
++	if (ret < 0 || iter->status != BLK_STS_OK)
++		return -EIO;
++	return 0;
 +}
 +
 +static bool nvme_nvfs_iter_next(struct request *req, struct device *dma_dev,
@@ -222,7 +229,7 @@ index 6e4261b..e976bc3 100644
 +		return true;
 +	}
 +
-+	/* 0 means the request is fully mapped; < 0 means nvfs set iter->status */
++	/* 0 means done or an error; iter->status tells them apart */
 +	return false;
 +}
 +
@@ -235,7 +242,7 @@ index 6e4261b..e976bc3 100644
 +{
 +	struct nvme_iod *iod = blk_mq_rq_to_pdu(req);
 +	struct nvme_queue *nvmeq = req->mq_hctx->driver_data;
-+	struct nvfs_dma_rw_blk_iter_ops *ops = nvme_nvfs_get_ops();
++	struct nvfs_dma_rw_blk_iter_ops *ops = iod->nvfs_ops;
 +	enum dma_data_direction dir = rq_dma_dir(req);
 +	unsigned int i;
 +
@@ -248,12 +255,13 @@ index 6e4261b..e976bc3 100644
 +
 +	iod->nvfs_cookie = NULL;
 +	iod->nvfs_nr_segments = 0;
++	iod->nvfs_ops = NULL;
 +}
 +
  static void nvme_unmap_data(struct request *req)
  {
  	struct nvme_iod *iod = blk_mq_rq_to_pdu(req);
-@@ -777,6 +950,13 @@ static void nvme_unmap_data(struct request *req)
+@@ -777,6 +958,13 @@ static void nvme_unmap_data(struct request *req)
  		return;
  	}
  
@@ -267,7 +275,7 @@ index 6e4261b..e976bc3 100644
  	if (!blk_rq_dma_unmap(req, dma_dev, &iod->dma_state, iod->total_len)) {
  		if (nvme_pci_cmd_use_sgl(&iod->cmd))
  			nvme_free_sgls(req, &iod->cmd.common.dptr.sgl,
-@@ -795,6 +975,9 @@ static bool nvme_pci_prp_save_mapping(struct request *req,
+@@ -795,6 +983,9 @@ static bool nvme_pci_prp_save_mapping(struct request *req,
  {
  	struct nvme_iod *iod = blk_mq_rq_to_pdu(req);
  
@@ -277,7 +285,7 @@ index 6e4261b..e976bc3 100644
  	if (dma_use_iova(&iod->dma_state) || !dma_need_unmap(dma_dev) ||
  	    (req->cmd_flags & REQ_P2PDMA))
  		return true;
-@@ -823,6 +1006,11 @@ static bool nvme_pci_prp_iter_next(struct request *req, struct device *dma_dev,
+@@ -823,6 +1014,11 @@ static bool nvme_pci_prp_iter_next(struct request *req, struct device *dma_dev,
  
  	if (iter->len)
  		return true;
@@ -289,7 +297,7 @@ index 6e4261b..e976bc3 100644
  	if (!blk_rq_dma_map_iter_next(req, dma_dev, &iod->dma_state, iter))
  		return false;
  	return nvme_pci_prp_save_mapping(req, dma_dev, iter);
-@@ -1072,6 +1260,12 @@ static blk_status_t nvme_map_data(struct request *req)
+@@ -1072,6 +1268,12 @@ static blk_status_t nvme_map_data(struct request *req)
  	struct blk_dma_iter iter;
  	blk_status_t ret;
  
@@ -302,12 +310,27 @@ index 6e4261b..e976bc3 100644
  	/*
  	 * Try to skip the DMA iterator for single segment requests, as that
  	 * significantly improves performances for small I/O sizes.
-@@ -1201,6 +1395,8 @@ static blk_status_t nvme_prep_rq(struct request *req)
+@@ -1201,6 +1403,9 @@ static blk_status_t nvme_prep_rq(struct request *req)
  	iod->total_len = 0;
  	iod->meta_total_len = 0;
  	iod->nr_dma_vecs = 0;
 +	iod->nvfs_cookie = NULL;
 +	iod->nvfs_nr_segments = 0;
++	iod->nvfs_ops = NULL;
  
  	ret = nvme_setup_cmd(req->q->queuedata, req);
  	if (ret)
+@@ -3330,7 +3535,12 @@ static unsigned long nvme_pci_get_virt_boundary(struct nvme_ctrl *ctrl,
+ static const struct nvme_ctrl_ops nvme_pci_ctrl_ops = {
+ 	.name			= "pcie",
+ 	.module			= THIS_MODULE,
+-	.flags			= NVME_F_METADATA_SUPPORTED,
++	/*
++	 * BLOCKING: nvfs (GPUDirect Storage) maps GPU pages from queue_rq and
++	 * its first-touch path takes GFP_KERNEL and nvidia_p2p_dma_map_pages(),
++	 * so blk-mq must not call queue_rq from atomic context.
++	 */
++	.flags			= NVME_F_METADATA_SUPPORTED | NVME_F_BLOCKING,
+ 	.dev_attr_groups	= nvme_pci_dev_attr_groups,
+ 	.reg_read32		= nvme_pci_reg_read32,
+ 	.reg_write32		= nvme_pci_reg_write32,
