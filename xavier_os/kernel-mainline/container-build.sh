@@ -167,7 +167,7 @@ oot() {
 # dependency closure (OOT modules only) of the compute roots plus the extra roots in "$@", by `modinfo -F depends`; prints the .ko paths
 oot_compute_set() {
   local st=$1; shift
-  local ko n d seen=" " todo=(nvgpu nvmap nvidia host1x host1x-fence host1x-nvhost nvhwpm governor-pod-scaling "$@"); declare -A path
+  local ko n d seen=" " todo=(nvgpu nvmap nvidia host1x host1x-fence host1x-nvhost nvhwpm nvhost-nvdla governor-pod-scaling "$@"); declare -A path
   while IFS= read -r ko; do n=$(basename "$ko" .ko); path[${n//_/-}]=$ko; done < <(find "$st" -name '*.ko')
   while [ ${#todo[@]} -gt 0 ]; do
     n=${todo[0]}; todo=("${todo[@]:1}")

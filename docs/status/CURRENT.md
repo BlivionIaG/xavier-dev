@@ -20,6 +20,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 61, WORKS-WITH-CAV
 | 2 / 3 | `arch-mainline-L1` / `-L2` | mainline `6.18.63-xavier1` (no GPU) | historical rungs, kept for rollback; CUDA does not work there |
 | **4** | **`arch-mainline-L4` = DEFAULT** | **`6.18.63-xavier3-gpu`** | **the desktop: Hyprland on the TV, CUDA, Docker; a plain power-on lands here** |
 | 5 | `arch-mainline-L4-prev` | `6.18.63-xavier2-gpu` | previous L4 kernel for rollback, never DEFAULT |
+| 6 | `arch-mainline-L4-dla` | `6.18.63-xavier3-gpu` + DLA DTB | experimental: the two `nvdla` nodes + signed `nvhost-nvdla`; `cudlaDeviceGetCount` = 2, autoloaded; never DEFAULT (report 38) |
 
 `6.18.63-xavier1-gpu` is off the menu (its files stay on disk). Only `xavier_os/scripts/usb/set_default_label.sh` may change DEFAULT (ADR 0013). A hanging L4 hangs every boot (no fallback label).
 
@@ -34,7 +35,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 61, WORKS-WITH-CAV
 | CUDA | toolkit 12.2.140 (nvcc sm_72); L4 driver 12060 (R36.5.2 libcuda) / runtime 12020; cuBLAS 12.2.5.6; no cuDNN/TensorRT | `cuda.md` |
 | nvgpu stack | NVIDIA R36.5.2 userland + out-of-tree host1x/nvmap/nvgpu/tegra-drm, loaded at boot by `xavier-gpu-load.service` (GPU cap 318.75..675.75 MHz, EMC 1331.2 MHz) | FEATURES K01, P02, P03 |
 | Docker | 29.9.3 (containerd 2.4.2, runc 1.5.2, compose 5.7.0), **iptables backend**; the `xavier-dockerd` nftables wrapper only for kernels without `xt_MASQUERADE` | FEATURES C01 |
-| Firewall | **ufw ACTIVE since 2026-11-13T16:02:41Z** (`enable_ufw.sh apply`, report 34): default deny incoming, `22/tcp` allowed first (IPv4 + IPv6), Omarchy's LocalSend + docker-dns rules, ufw-docker block (RFC1918 sources trusted, public blocked); enabled for boot, **reboot persistence not yet exercised** | FEATURES C06, X03 |
+| Firewall | **ufw active**, enabled for boot; SSH and Omarchy rules plus the ufw-docker block. Reboot persistence passed once on 2026-11-13 with rules retained; see report 35 §4 and FEATURES C06. |
 | Display | LG TV SSCR2, EDID read, **1080p60 default**; 4K60 applies but is marginal (SCDC errors, `termadj` A/B inconclusive); 4K30 clean | FEATURES D01, D03 |
 | llama.cpp (CUDA 12.2) | Qwen3-8B Q4_K_M pp512 150.35 / tg128 8.81 on xavier3 | report 30 §10 |
 
@@ -47,6 +48,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 61, WORKS-WITH-CAV
 ## Known issues
 
 * Packaged default desktop renders on the CPU (`D06`); 4K60 is marginal; no cuDNN/TensorRT. Manual CUDA device passthrough in a container passed, but the NVIDIA container runtime and `--gpus` remain untested (`C04`).
+* Packaged default desktop renders on the CPU (`D06`); 4K60 is marginal. CUDA 12.6 is opt-in and incomplete: managed-memory hints fail, native GPUDirect Storage is unavailable, and staged TensorRT 10.3/10.4 fail builder configuration. System Docker now passes standalone `--gpus` and explicit NVIDIA-runtime CUDA checks; persistence across board reboot remains unverified (`C04`).
 * Host firewall: ufw is active (2026-11-13); published container ports stay reachable from the LAN (ufw-docker default trusts RFC1918), the stock `primary` kernel has none; ssh password auth on and the `user` password sits in `AGENTS.md` (accepted risk, SECURITY NOTE there).
 * After a soft `poweroff` the board is in soft-off: replugging the barrel plug does not power it on, press POWER (never FORCE RECOVERY).
 * Stale Ubuntu copy still on the eMMC (not before 2026-11-26); repo not signed (Gate B open).
