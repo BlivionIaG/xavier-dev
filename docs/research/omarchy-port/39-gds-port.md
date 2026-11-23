@@ -294,3 +294,8 @@ Everything below was checked without a 64 KiB boot; none of it is evidence that 
 One-command replay once the kernel is installed: `xavier_os/validate/gds/run_gds_check.sh --expect-krel
 6.18.63-xavier4k-gpu` — it arms the `nvfs_dma_map_sg_attrs` kprobe, runs the probe, and exits 3 (not 0)
 when the copy is correct but no NVMe request reached nvfs, so the POSIX fallback cannot pass as GDS.
+
+Baseline for the comparison, measured on the running 4 KiB L4 kernel (`6.18.63-xavier3-gpu`, 2026-11-23,
+`/var/tmp/page-size-xavier3-gpu`, `xavier_os/validate/page-size/collect.sh`): host page size **4096**,
+`Slab 2275788 kB`, `PageTables 13104 kB`, `CmaTotal 524288 kB`, `CmaFree 445180 kB` before **and** after
+`sync; drop_caches` (no clean cache held). The 64 KiB boot is compared against exactly these fields.
