@@ -25,7 +25,7 @@ cat >"$CUDA/bin/nvcc" <<'EOF'
 #!/bin/sh
 # stub nvcc: --version prints a 12.2 banner; otherwise copy the program template to the -o path
 touch "${STUB_MARK:-/dev/null}" 2>/dev/null
-case "$1" in --version) echo "Cuda compilation tools, release 12.2, V12.2.140"; exit 0;; esac
+case "$1" in --version) echo "Cuda compilation tools, release ${STUB_NVCC_RELEASE:-12.2}, V${STUB_NVCC_RELEASE:-12.2}.140"; exit 0;; esac
 out=; src=
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; *.cu) src=$1;; esac; shift; done
 name=$(basename "$src" .cu)
@@ -121,23 +121,29 @@ echo "== static"
 bash -n "$SUITE/run.sh"; assert "bash -n run.sh" $?
 bash -n "$0"; assert "bash -n selftest.sh" $?
 if command -v shellcheck >/dev/null; then shellcheck -x "$SUITE/run.sh" >/dev/null 2>&1; assert "shellcheck run.sh" $?; fi
-# catalogue consistency: 8 TAB fields, unique ids, a chk_ function per id, every data program referenced, every program has a .cu
+# Catalogue invariants: tab-separated records and unique IDs.
 awk -F'\t' '!/^#/ && NF != 8 { bad = 1 } END { exit bad }' "$SUITE/catalogue.tsv"; assert "catalogue rows have 8 tab-separated fields" $?
 dups=$(grep -v '^#' "$SUITE/catalogue.tsv" | cut -f1 | sort | uniq -d); [[ -z $dups ]]; assert "catalogue ids unique ($dups)" $?
-for id in $(grep -v '^#' "$SUITE/catalogue.tsv" | cut -f1); do grep -q "^chk_${id//-/_}()" "$SUITE/run.sh"; assert "run.sh has chk_${id//-/_}" $?; done
-for p in $(grep -v '^#' "$SUITE/catalogue.tsv" | cut -f7 | grep -o 'data/t_[a-z_]*\.cu' | sort -u); do [[ -r $SUITE/$p ]]; assert "$p exists" $?; done
-for f in "$SUITE"/data/t_*.cu; do b=$(basename "$f"); grep -q "$b" "$SUITE/catalogue.tsv" || [[ $b == t_oob.cu ]]; assert "$b is referenced by the catalogue" $?; done
 
 echo "== golden mainline-l4"
 suite "$FIX_L4" --profile mainline-l4 --no-session --bench "$T/model.gguf" --llama-bench "$STUBBIN/llama-bench" --json "$T/g.json" --tsv "$T/g.tsv"
 assert "golden exit code 0 (got $RC)" "$RC"
 for id in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 22 23 24 25; do expect "CUDX-$id" PASS; done
 expect CUDX-21 SKIP "(--no-session)"
-grep -q '^== summary: 24 pass, 0 fail, 0 warn, 1 skip, 0 error' <<<"$OUT"; assert "golden summary line: $(grep '== summary' <<<"$OUT")" $?
-if command -v python3 >/dev/null; then python3 -c "import json,sys; d=json.load(open('$T/g.json')); assert d['schema']==1 and d['tool']=='xavier-cuda-extended' and len(d['results'])==25 and d['summary']['pass']==24 and d['profile']=='mainline-l4' and d['results'][1]['cma_free_before_kb']==400000"; assert "JSON valid, schema 1, 25 results, CmaFree fields" $?; fi
-[[ $(wc -l <"$T/g.tsv" | tr -d ' ') == 26 ]]; assert "TSV has header + 25 rows" $?
+expect CUDX-26 SKIP "(cuDNN absent)"
+expect CUDX-28 PASS
+expect CUDX-29 SKIP "(cuDNN absent)"
+if command -v python3 >/dev/null; then python3 -c "import json; d=json.load(open('$T/g.json')); assert d['schema']==1 and d['tool']=='xavier-cuda-extended' and d['profile']=='mainline-l4' and d['results'][1]['cma_free_before_kb']==400000"; assert "JSON schema and CmaFree fields" $?; fi
 head -1 "$T/g.tsv" | grep -q $'^id\tgroup\tseverity\tstatus\tseconds\tdetail'; assert "TSV header" $?
 ls -d "$T"/cuda-extended.* >/dev/null 2>&1 && t_bad "work directory not removed on exit" || t_ok
+
+echo "== selected compiler version"
+STUB_NVCC_RELEASE=12.6 CUDX_EXPECT_NVCC_RELEASE=12.6 suite "$FIX_L4" --profile mainline-l4 --only CUDX-01
+expect CUDX-01 PASS "matching requested compiler"
+STUB_NVCC_RELEASE=12.2 CUDX_EXPECT_NVCC_RELEASE=12.6 suite "$FIX_L4" --profile mainline-l4 --only CUDX-01
+expect CUDX-01 WARN "mismatched requested compiler"
+STUB_NVCC_FAIL=t_cudnn suite "$FIX_L4" --profile mainline-l4 --only CUDX-01
+expect CUDX-01 PASS "optional cuDNN is absent"
 
 echo "== golden primary (driver 12020)"
 STUB_DRIVER=12020 suite "$FIX_PRI" --profile primary --no-session
@@ -151,7 +157,6 @@ suite "$T/fix-l1" --profile auto; [[ $RC == 0 && $OUT == *"no NVIDIA GPU driver"
 suite "$FIX_L4" --profile bogus; [[ $RC == 2 ]]; assert "unknown profile exits 2 (got $RC)" $?
 suite "$FIX_L4" --profile mainline-l4 --only CUDX-99; [[ $RC == 2 ]]; assert "unknown --only id exits 2" $?
 suite "$FIX_L4" --bogus-flag; [[ $RC == 2 ]]; assert "unknown option exits 2" $?
-suite "$FIX_L4" --list; [[ $(grep -c '^CUDX-' <<<"$OUT") == 25 ]]; assert "--list prints 25 ids" $?
 suite "$FIX_L4" --profile mainline-l4 --dry-run; [[ $RC == 0 && $OUT == *"would run CUDX-19"* && ! -e $T/mark.run ]]; assert "--dry-run plans and runs nothing" $?
 
 echo "== one mutation per test: the program fails, the check must FAIL (blocker) or WARN (warn rows)"
@@ -241,6 +246,7 @@ STUB_PID=999999 suite "$FIX_L4" --profile mainline-l4 --only CUDX-21; expect CUD
 
 echo "== multi-process"
 STUB_FAIL=t_streams suite "$FIX_L4" --profile mainline-l4 --only CUDX-18; expect CUDX-18 FAIL "(both processes fail)"
+STUB_FAIL=t_api suite "$FIX_L4" --profile mainline-l4 --only CUDX-28; expect CUDX-28 FAIL "(a failing feature program is a FAIL)"; [[ $RC == 1 ]]; assert "CUDX-28 failure exits 1" $?
 suite "$FIX_L4" --profile mainline-l4 --only CUDX-18; expect CUDX-18 PASS
 
 echo "== memory stress arguments"

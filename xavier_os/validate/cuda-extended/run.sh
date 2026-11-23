@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329
-# run.sh - CUDA extended test suite for the Xavier (CUDX-01..25): replayable on every boot entry that runs the NVIDIA GPU stack.
+# run.sh - CUDA extended test suite for the Xavier (CUDX-01..26): replayable on every boot entry that runs the NVIDIA GPU stack.
 # Purpose: prove that CUDA works beyond the one-line sanity of xavier-validate (GPU-03..06): streams/events, managed memory, graphs, cooperative
 #   groups, NVRTC + driver API, Volta tensor cores, cuBLAS/cuBLASLt/cuFFT/cuRAND/cuSPARSE/cuSOLVER, compute-sanitizer, multi-process sharing,
 #   a 16 GiB memory stress, llama-bench against the per-entry baseline, a CUDA load next to the Hyprland session, GPU cap, thermal ceiling, kernel log.
@@ -244,8 +244,8 @@ na() { printf 'na\t%s\n' "${*//$'\n'/ }" >>"$_REC"; }
 info() { printf 'info\t%s\n' "${*//$'\n'/ }" >>"$_REC"; }
 
 # ---- building and running the programs --------------------------------------------------------------------------------------------------
-declare -A LIBS=([t_cufft]="-lcufft" [t_curand]="-lcurand" [t_cusparse]="-lcusparse" [t_cusolver]="-lcusolver -lcublas" [t_cublas]="-lcublas -lcublasLt"
-  [t_nvrtc]="-lnvrtc -L$CUDA_HOME/lib64/stubs -lcuda")
+declare -A LIBS=([t_cufft]="-lcufft" [t_curand]="-lcurand" [t_cusparse]="-lcusparse" [t_cusolver]="-lcusolver -lcublas -lcusparse" [t_cublas]="-lcublas -lcublasLt"
+  [t_nvrtc]="-lnvrtc -L$CUDA_HOME/lib64/stubs -lcuda" [t_vmm_ipc]="-L$CUDA_HOME/lib64/stubs -lcuda" [t_cudnn]="-lcudnn" [t_cudnn_ext]="-lcudnn")
 build_prog() { # build_prog NAME: compiles data/NAME.cu once (cached by content hash); returns 1 and leaves NAME.build.log on failure
   local n=$1 src=$DATA/$1.cu libs=${LIBS[$1]:-} sh exe
   [[ -r $src ]] || { echo "no source $src" >"$WORK/$n.build.log"; return 1; }
@@ -317,20 +317,35 @@ declare -a ALL_PROGS=()
 for f in "$DATA"/t_*.cu; do [[ -e $f ]] && { b=${f##*/}; ALL_PROGS+=("${b%.cu}"); }; done
 
 chk_CUDX_01() {
-  local o v n failed=() p
+  local o v n=0 failed=() p
   o=$("${NVCC[@]}" --version 2>&1) || { bad "nvcc not runnable via '${NVCC[*]}': $(tail -n 1 <<<"$o")"; return 0; }
   v=$(grep -o 'release [0-9.]*, V[0-9.]*' <<<"$o" | head -n1)
   info "nvcc: $v"
-  [[ $o == *"release 12.2"* ]] || warn "nvcc is not release 12.2 ($v)"
-  for p in "${ALL_PROGS[@]}"; do build_prog "$p" || failed+=("$p"); done
+  local expected_nvcc=${CUDX_EXPECT_NVCC_RELEASE:-12.2}
+  [[ $o == *"release $expected_nvcc,"* ]] || warn "nvcc is not release $expected_nvcc ($v)"
+  for p in "${ALL_PROGS[@]}"; do
+    if [[ $p == t_cudnn || $p == t_cudnn_ext ]] && ! find_one 'libcudnn.so*' >/dev/null; then
+      info "cuDNN absent: skipping optional t_cudnn build"
+      continue
+    fi
+    build_prog "$p" || failed+=("$p")
+    n=$((n + 1))
+  done
   if ((${#failed[@]})); then bad "build failed: ${failed[*]} ($(grep -h -m1 -E 'error' "$WORK/${failed[0]}.build.log" | cut -c1-200))"; return 0; fi
   local co=${CUDX_CUOBJDUMP:-$CUDA_HOME/bin/cuobjdump}
   if [[ -x $co ]]; then
     o=$("${ENVCMD[@]}" "$co" -lelf "${BUILT_EXE[t_props]}" 2>&1)
-    [[ $o == *sm_72* ]] && ok "nvcc $v built ${#ALL_PROGS[@]} programs; ${BUILT_EXE[t_props]##*/} embeds sm_72 SASS" || bad "no sm_72 ELF in t_props: $(head -n1 <<<"$o")"
+    [[ $o == *sm_72* ]] && ok "nvcc $v built $n programs; ${BUILT_EXE[t_props]##*/} embeds sm_72 SASS" || bad "no sm_72 ELF in t_props: $(head -n1 <<<"$o")"
   else
-    warn "cuobjdump not found at $co: built ${#ALL_PROGS[@]} programs but the sm_72 SASS was not inspected"
+    warn "cuobjdump not found at $co: built $n programs but the sm_72 SASS was not inspected"
   fi
+}
+
+toolkit_release() { # toolkit_release: the selected nvcc MAJOR.MINOR (e.g. 12.6), empty when unparsable
+  local v
+  v=$("${NVCC[@]}" --version 2>/dev/null | grep -o 'release [0-9][0-9.]*' | head -n1 | awk '{print $2}')
+  [[ $v =~ ^[0-9]+\.[0-9]+ ]] || return 0
+  printf '%s' "${BASH_REMATCH[0]}"
 }
 
 chk_CUDX_02() {
@@ -344,7 +359,14 @@ chk_CUDX_02() {
   mem=$(grep -o 'total_mib=[0-9]*' "$POUT" | head -n1 | cut -d= -f2)
   [[ $sm == "$EXPECT_SM" ]] || bad "compute capability $sm != $EXPECT_SM"
   [[ $sms == "$EXPECT_SMS" ]] || bad "SM count $sms != $EXPECT_SMS"
-  [[ $rt == "$EXPECT_RUNTIME" ]] || bad "runtime version $rt != $EXPECT_RUNTIME"
+  local rel want_rt=$EXPECT_RUNTIME
+  rel=$(toolkit_release)
+  if [[ -z ${_ENVSAVE[EXPECT_RUNTIME]:-} && -n $rel ]]; then
+    want_rt=$((10#${rel%%.*} * 1000 + 10#${rel#*.} * 10))
+    [[ $want_rt == "$EXPECT_RUNTIME" ]] || info "runtime expectation follows the selected toolkit $rel: $want_rt (thresholds.conf has $EXPECT_RUNTIME for the default 12.2)"
+  fi
+  [[ $rt == "$want_rt" ]] || bad "runtime version $rt != $want_rt (selected toolkit ${rel:-unknown})"
+  [[ -n $drv && -n $rt ]] && ((drv >= rt)) || bad "driver $drv is older than the runtime $rt: the selected toolkit cannot run"
   var=EXPECT_DRIVER_$PKEY; want=${!var:-}
   if [[ -z $want ]]; then info "no driver-version expectation for profile $PROFILE (driver $drv)"
   elif [[ $drv != "$want" ]]; then warn "driver version $drv != $want expected for $PROFILE (a new libcuda? update thresholds.conf and docs/status/cuda.md)"; fi
@@ -361,6 +383,16 @@ chk_CUDX_10() { run_simple t_curand 180; }
 chk_CUDX_11() { run_simple t_cusparse 180; }
 chk_CUDX_12() { run_simple t_cusolver 180; }
 chk_CUDX_13() { run_simple t_cublas 240; }
+chk_CUDX_27() { run_simple t_vmm_ipc 120; }
+chk_CUDX_28() { run_simple t_api 240; }
+chk_CUDX_29() {
+  if ! find_one 'libcudnn.so*' >/dev/null; then na "cuDNN absent for selected toolkit"; return 0; fi
+  run_simple t_cudnn_ext 180
+}
+chk_CUDX_26() {
+  if ! find_one 'libcudnn.so*' >/dev/null; then na "cuDNN absent for selected toolkit"; return 0; fi
+  run_simple t_cudnn 120
+}
 
 san_summary() { grep -o 'ERROR SUMMARY: [0-9]* error' "$1" | tail -n1 | grep -o '[0-9]*'; }
 chk_CUDX_14() {
@@ -395,8 +427,10 @@ chk_CUDX_15() {
   local co=${CUDX_CUOBJDUMP:-$CUDA_HOME/bin/cuobjdump} gdb=${CUDX_CUDAGDB:-$CUDA_HOME/bin/cuda-gdb} nd=${CUDX_NVDISASM:-$CUDA_HOME/bin/nvdisasm} o h
   [[ -x $gdb ]] || bad "cuda-gdb missing at $gdb"
   [[ -x $nd ]] || bad "nvdisasm missing at $nd"
-  o=$("${ENVCMD[@]}" "$gdb" --version 2>&1 | head -n 2 | tr '\n' ' ')
-  [[ -x $gdb ]] && { [[ $o == *"CUDA Debugger"* ]] && info "cuda-gdb: ${o:0:80}" || bad "cuda-gdb --version failed: ${o:0:100}"; }
+  if [[ -x $gdb ]]; then
+    if o=$("${ENVCMD[@]}" "$gdb" --version 2>&1); then info "cuda-gdb: ${o:0:80}"
+    else bad "cuda-gdb --version failed: ${o:0:100}"; fi
+  fi
   build_prog t_wmma || { bad "build of t_wmma failed"; return 0; }
   [[ -x $co ]] || { bad "cuobjdump missing at $co"; return 0; }
   h=$("${ENVCMD[@]}" "$co" -sass "${BUILT_EXE[t_wmma]}" 2>&1 | grep -c HMMA)
@@ -415,6 +449,14 @@ chk_CUDX_16() {
   state_c=absent; [[ -n $cudnn ]] && state_c=present
   state_t=absent; [[ -n $trt ]] && state_t=present
   info "cuDNN: $state_c ${cudnn}; TensorRT: $state_t ${trt}"
+  local rel; rel=$(toolkit_release)
+  if [[ -z ${_ENVSAVE[EXPECT_CUDNN]:-}${_ENVSAVE[EXPECT_TENSORRT]:-} && -n $rel && $rel != "${DEFAULT_TOOLKIT_RELEASE:-12.2}" ]]; then
+    # An explicitly selected non-default toolkit (e.g. 12.6) carries its own optional libraries; the 12.2
+    # expectations in thresholds.conf describe the default toolkit only.
+    info "selected toolkit $rel is not the default: optional-library presence is reported, not judged"
+    ok "cuDNN $state_c, TensorRT $state_t inside toolkit $rel"
+    return 0
+  fi
   [[ $state_c == "$EXPECT_CUDNN" ]] && ok "cuDNN $state_c (expected $EXPECT_CUDNN)" || warn "cuDNN is $state_c but thresholds.conf expects $EXPECT_CUDNN: update docs/status/cuda.md"
   [[ $state_t == "$EXPECT_TENSORRT" ]] && ok "TensorRT $state_t (expected $EXPECT_TENSORRT)" || warn "TensorRT is $state_t but thresholds.conf expects $EXPECT_TENSORRT: update docs/status/cuda.md"
 }

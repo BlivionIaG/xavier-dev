@@ -1,7 +1,7 @@
-# CUDA extended test suite (`CUDX-01..25`)
+# CUDA extended test suite (`CUDX-01..27`)
 
 A replayable check list for **CUDA on the Xavier** and for the things that must keep working next to it. It complements
-`xavier_os/validate` (`xavier-validate`, ids `GPU-03..06`: deviceQuery, vector add, one SGEMM, llama-bench) with 25 further
+`xavier_os/validate` (`xavier-validate`, ids `GPU-03..06`: deviceQuery, vector add, one SGEMM, llama-bench) with further
 checks. Status of every CUDA library/feature: `docs/status/cuda.md`; all features: `docs/status/FEATURES.md`.
 
 Requested by the user on 2026-11-12: "build proper tests we can replay to validate cuda and other features".
@@ -30,9 +30,11 @@ xavier_os/validate/cuda-extended/run.sh [options]          # one entry point, ru
 `2` usage error, or a check that aborted/crashed (status `ERROR`).
 
 **Environment overrides**: every name in `thresholds.conf` (`MEM_GIB=20 ./run.sh --only CUDX-19`), plus `CUDX_CUDA_HOME` (default
-`/usr/local/cuda-12.2`), `CUDX_ENV_CMD` (default `xavier-cuda-env`, else `cuda-12.2-env`, else a plain `LD_LIBRARY_PATH`), `CUDX_CACHE=DIR`
-(keep compiled binaries between runs), `CUDX_WORKROOT`, and the test hooks `CUDX_ROOT` (fixture `/proc`,`/sys` tree), `CUDX_NVCC`,
-`CUDX_SANITIZER`, `CUDX_TEGRASTATS`, `CUDX_CUOBJDUMP`, `CUDX_CUDAGDB`, `CUDX_NVDISASM` (used by `tests/selftest.sh`).
+`/usr/local/cuda-12.2`), `CUDX_ENV_CMD` (default `xavier-cuda-env`, else `cuda-12.2-env`, else a plain `LD_LIBRARY_PATH`),
+`CUDX_EXPECT_NVCC_RELEASE` (default `12.2`; set `12.6` when validating 12.6), `CUDX_CACHE=DIR` (keep compiled binaries between runs),
+`CUDX_WORKROOT`, and the test hooks `CUDX_ROOT` (fixture `/proc`,`/sys` tree), `CUDX_NVCC`, `CUDX_SANITIZER`, `CUDX_TEGRASTATS`,
+`CUDX_CUOBJDUMP`, `CUDX_CUDAGDB`, `CUDX_NVDISASM` (used by `tests/selftest.sh`). Use separate `CUDX_CACHE` directories per toolkit:
+the cache key includes source text but not compiler or library versions.
 
 **Output.** Console: one line per non-PASS result (all with no `--quiet`), then `== summary: N pass, ...`.
 JSON, `schema: 1`, same shape as `xavier-validate` with `"tool": "xavier-cuda-extended"` and one extra per-result field `seconds`:
@@ -51,15 +53,15 @@ profiles here are `primary rescue mainline-l3 mainline-l4`), so the same tooling
 
 | Id | Group | What | Pass / fail rule |
 |---|---|---|---|
-| CUDX-01 | TOOLCHAIN | nvcc 12.2 builds all 14 `data/t_*.cu` for sm_72 | all build, sm_72 SASS in the ELF |
-| CUDX-02 | DEVICE | device properties, versions, feature attributes | sm 7.2, 8 SMs, runtime 12020 else FAIL; driver != `EXPECT_DRIVER_<profile>` (12020 R35 / 12060 R36.5.2) is WARN |
-| CUDX-03 | RUNTIME | streams, priorities, events, pinned async copies | verified, event times > 0 |
-| CUDX-04 | RUNTIME | managed (unified) memory, zero-copy | round trips correct; failing prefetch/advise hints = WARN (measured on L4: `cudaMemPrefetchAsync` err 101) |
+| CUDX-01 | TOOLCHAIN | selected nvcc builds CUDA test programs for sm_72 | expected compiler release and sm_72 SASS in the ELF; cuDNN test source is compiled only when cuDNN is present |
+| CUDX-02 | DEVICE | device properties, versions, feature attributes | sm 7.2, 8 SMs, configured runtime; driver deviation from `EXPECT_DRIVER_<profile>` is WARN |
+| CUDX-03 | RUNTIME | streams, priorities, events, pinned async copies, stream-ordered allocations | verified, event times > 0; allocation and free tested when memory pools are supported |
+| CUDX-04 | RUNTIME | managed memory, Tegra stream-attachment hints, mapped and registered host memory | round trips and stream-attachment hints correct; failing `cudaMemPrefetchAsync`/advise hints = WARN (measured on L4: error 101); host registration tested when supported |
 | CUDX-05 | RUNTIME | CUDA graphs: capture + explicit kernel node | both launch and verify |
 | CUDX-06 | RUNTIME | cooperative groups, `grid.sync()` | exact; unsupported grid sync = WARN |
 | CUDX-07 | RUNTIME | NVRTC to CUBIN and to PTX + driver API | both images run and verify |
 | CUDX-08 | RUNTIME | fp16 tensor cores (WMMA) | max_abs_diff < 0.05 at 256^3 |
-| CUDX-09..13 | LIBS | cuFFT, cuRAND, cuSPARSE, cuSOLVER, cuBLAS+cuBLASLt | CPU reference within tolerance (printed in the detail) |
+| CUDX-09..13 | LIBS | cuFFT, cuRAND, cuSPARSE, cuSOLVER dense and sparse QR, cuBLAS+cuBLASLt | CPU reference within tolerance (printed in the detail) |
 | CUDX-14 | TOOLS | compute-sanitizer memcheck: clean program clean, planted OOB (`t_oob`) found | 0 errors / >= 1 error; WARN if the tool is blind or absent |
 | CUDX-15 | TOOLS | cuda-gdb, cuobjdump, nvdisasm; HMMA SASS in `t_wmma` | tools run, HMMA count > 0 |
 | CUDX-16 | TOOLS | cuDNN / TensorRT presence | equals `EXPECT_CUDNN`/`EXPECT_TENSORRT` (`absent`); a change is a WARN: update the docs |
@@ -72,6 +74,10 @@ profiles here are `primary rescue mainline-l3 mainline-l4`), so the same tooling
 | CUDX-23 | SAFETY | hottest thermal zone < `TEMP_MAX_C`=70 for the whole run | peak < 70 C |
 | CUDX-24 | SAFETY | no oops/BUG/trace, nvgpu fault/error, nvmap failure, SError, OOM kill during the run | 0 matching lines (a diff of `dmesg`/`journalctl -k` before/after) |
 | CUDX-25 | SAFETY | **CMA does not leak**: `CmaFree` (`/proc/meminfo`) is read before and after every check; the display's dumb buffers (Hyprland swapchains) come from the 512 MiB CMA pool (incident 2026-11-12: CmaFree 7 MB, Hyprland `CREATE_DUMB` ENOMEM) | every check except `CMA_EXCLUDE` (`CUDX-01`, nvcc page cache) returns to within `CMA_DRIFT_MIB`=16 MiB of its pre-check value, except the first judged check of the run which gets `CMA_FIRST_OPEN_MIB`=64 MiB once (measured on L4: the first CUDA context after a boot permanently took 37 MiB; the next 23 checks incl. the 16 GiB stress took 0); WARN if CmaFree < `CMA_MIN_FREE_MIB`=64 MiB at the start (a leak cannot be seen: reboot first). The per-check before/after kB are in each result's `notes` and the JSON fields `cma_free_before_kb` / `cma_free_after_kb`; `t_memstress` also logs start / at-peak / after-free. CUDX-24 additionally flags `drm failed to allocate buffer` |
+| CUDX-26 | LIBS | cuDNN FP32 and FP16 convolutions | four output values per type match a CPU reference; SKIP when cuDNN is absent |
+| CUDX-27 | RUNTIME | VMM GPU allocation and interprocess event shared with another CUDA process | event synchronizes GPU writes and imported data matches; SKIP when VMM or fd export is unsupported |
+| CUDX-28 | RUNTIME | Runtime API surface frameworks rely on: pitched 2-D copies, `cudaMemsetAsync`, a texture object read by a kernel, `cudaGraphExecUpdate` of a kernel parameter, four host threads with their own streams, then `cudaDeviceReset` and re-init | every result verified on the host; the reset cycle must re-initialise cleanly |
+| CUDX-29 | LIBS | cuDNN beyond convolution: softmax (channel), relu/sigmoid/tanh, average and max pooling, inference batchnorm | all outputs match the CPU reference within 1e-5; SKIP when cuDNN is absent |
 
 The uncapped llama-bench figure 243.22 / 11.46 (report 21 E3b, before the GPU cap existed) is **not** a baseline.
 
@@ -92,10 +98,9 @@ ssh xavier 'cd ~/cuda-extended && ./run.sh --out ~/cuda-extended/out --tag board
 ssh xavier 'rm -rf ~/cuda-extended'          # clean up when done
 ```
 
-Run time on L4: about 5 minutes without `--bench` (dominated by 14 nvcc builds, 35-90 s; `CUDX_CACHE=~/.cache/cudx` skips them on re-runs),
-about 8 minutes with it. Run as a normal user; `sudo` only widens what CUDX-24 can read (`dmesg`; as a user the suite falls back to `journalctl -k`).
-Needs `/usr/local/cuda-12.2` (nvcc, cuobjdump, cuda-gdb, compute-sanitizer, libs); `xavier-cuda-env` is used when present (**not** `cuda-12.2-env`, which
-aborts with "double free" on L4, report 26 10.2).
+Run time depends on toolkit, cache and board load; compilation dominates a cold run. `CUDX_CACHE=~/.cache/cudx` skips unchanged binaries on re-runs.
+Run as a normal user; `sudo` only widens what CUDX-24 can read (`dmesg`; as a user the suite falls back to `journalctl -k`).
+The default is `/usr/local/cuda-12.2` and `xavier-cuda-env`. For 12.6, set the environment overrides above and use `xavier-cuda-12.6-env`; do not use `cuda-12.2-env` on L4 (it aborts with "double free", report 26 §10.2).
 
 ## Off-board self-test (no GPU, no nvcc, no board)
 
