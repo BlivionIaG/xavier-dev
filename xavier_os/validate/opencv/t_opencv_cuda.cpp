@@ -71,26 +71,35 @@ int main(int argc, char** argv) {
   cv::Mat inp(32, 32, CV_32FC3);
   cv::randu(inp, cv::Scalar(-1), cv::Scalar(1));
   cv::Mat blob = cv::dnn::blobFromImage(inp);
-  double out_cpu[8], out_gpu[8];
+  float out_cpu[8], out_gpu[8];
   int n = 0;
   try {
-    cv::dnn::Net net = cv::dnn::readNetFromONNX(model);
-    net.setInput(blob);
-    net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-    net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-    cv::Mat y = net.forward();
+    // forward() caches layer outputs, so switching backend on one Net returns the previous backend's blob; each
+    // backend gets its own Net built from the same model file.
+    auto forward_with = [&](int backend, int target) {
+      cv::dnn::Net net = cv::dnn::readNetFromONNX(model);
+      net.setInput(blob);
+      net.setPreferableBackend(backend);
+      net.setPreferableTarget(target);
+      return net.forward();
+    };
+    cv::Mat y = forward_with(cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_CPU);
     n = std::min<int>(8, (int)y.total());
     for (int i = 0; i < n; ++i) out_cpu[i] = y.ptr<float>()[i];
-    net.setPreferableBackend(cv::dnn::DNN_BACKEND_CUDA);
-    net.setPreferableTarget(cv::dnn::DNN_TARGET_CUDA_FP32);
-    cv::Mat yg = net.forward();
+    // DNN_TARGET_CUDA is FP32 (4.11 dropped the separate _FP32 enum; _FP16 is the other CUDA target).
+    cv::Mat yg = forward_with(cv::dnn::DNN_BACKEND_CUDA, cv::dnn::DNN_TARGET_CUDA);
     if (yg.total() != y.total()) {
       printf("FAIL dnn CUDA output has %zu elements, CPU %zu\n", yg.total(), y.total());
       fails++;
     } else {
-      for (int i = 0; i < n; ++i) std::memcpy(out_gpu, yg.ptr<float>(), sizeof(float) * n);
+      std::memcpy(out_gpu, yg.ptr<float>(), sizeof(float) * n);  // both arrays are float: no width mix-up
       double d = 0;
       for (int i = 0; i < n; ++i) d = std::max(d, (double)std::fabs(out_cpu[i] - out_gpu[i]));
+      if (d > 1e-3) {
+        printf("  cpu:"); for (int i = 0; i < n; ++i) printf(" %.6f", out_cpu[i]);
+        printf("\n  cuda:"); for (int i = 0; i < n; ++i) printf(" %.6f", out_gpu[i]);
+        printf("\n");
+      }
       check(d <= 1e-3, "dnn CUDA backend matches the CPU backend", d);
     }
   } catch (const cv::Exception& e) {

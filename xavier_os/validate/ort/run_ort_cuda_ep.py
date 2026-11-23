@@ -63,7 +63,8 @@ def main():
     bm = (rng.standard_normal((4,)) * 0.05).astype(np.float32)
 
     nodes = [
-        helper.make_node("Conv", ["x", "w", "b"], ["c"], pads=[0, 0, 0, 0], strides=[1, 1]),
+        # kernel_shape: onnxruntime infers it from the initializer, OpenCV's importer does not.
+        helper.make_node("Conv", ["x", "w", "b"], ["c"], pads=[0, 0, 0, 0], strides=[1, 1], kernel_shape=[3, 3]),
         helper.make_node("Relu", ["c"], ["r"]),
         helper.make_node("GlobalAveragePool", ["r"], ["g"]),
         helper.make_node("Flatten", ["g"], ["f"], axis=1),

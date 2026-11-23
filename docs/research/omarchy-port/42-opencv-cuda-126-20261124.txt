@@ -1,0 +1,47 @@
+OpenCV 4.11.0 with CUDA 12.6 + cuDNN, Jetson AGX Xavier (sm_72), 2026-11-24
+================================================================================
+Result: PASS. 4 checks: cv::cuda::add (0), cv::cuda GaussianBlur (2), cv::cuda::resize 1080p->540p (1),
+        dnn CUDA backend vs the CPU backend on the same ONNX graph (4.47e-08).
+
+Build (on the board, no containers)
+  source      : opencv-4.11.0 + opencv_contrib-4.11.0 (/var/tmp/opencv-cuda/)
+  configure   : CMAKE_BUILD_TYPE=Release CMAKE_INSTALL_PREFIX=/opt/opencv-cuda-4.11
+                WITH_CUDA=ON WITH_CUDNN=ON CUDA_ARCH_BIN=7.2 CUDA_TOOLKIT_ROOT_DIR=/usr/local/cuda-12.6
+                CUDNN_LIBRARY=/usr/local/cuda-12.6/lib64/libcudnn.so OPENCV_GENERATE_PKGCONFIG=OFF
+                BUILD_LIST=calib3d,core,cudev,dnn,features2d,flann,imgcodecs,imgproc,photo,video,
+                           cudaarithm,cudaimgproc,cudawarping,cudafilters,cudafeatures2d
+  compiler    : g++-12 (Arch), cmake 3.31.6 (aarch64 tarball), nvcc 12.6.85
+  install     : /opt/opencv-cuda-4.11 (libopencv_cudawarping.so.4.11.0 sha256
+                f06b51af9dd48b9f47a1e9e806b509ab11b6d74da0d4a32bd256137c3b10dba4,
+                libopencv_dnn.so.4.11.0 sha256 2191bce30e69afad6142fb16679bf237624fb4f79c42ad5e77230df5c223129b)
+  headers     : 2.41-ish glibc (2.43), gcc 16.1.1: the CUDA 12.6 math_functions.h C23 exception-specifier fix
+                (xavier_os/validate/opencv/fix_cuda_glibc_mathhdr.sh) is required, as for every .cu build.
+
+Bug found: OpenCV 4.11 contrib CUDA resize ignores LINEAR/CUBIC interpolation when downscaling
+  probe (4x4 8U, resize to 2x2):            NEAREST 0  20  80 100 (cpu and gpu identical)
+                                            LINEAR  25  45 105 125 (cpu)  vs  0  20  80 100 (gpu, = nearest)
+                                            CUBIC   20  42 108 130 (cpu)  vs  0  20  80 100 (gpu, = nearest)
+                                            AREA    25  45 105 125 (both)
+  1080p 8U3 random -> 960x540:              INTER_NEAREST diff 0, INTER_LINEAR diff 186
+  cause: resize_linear sampled at dst*inv_scale (an integer for integer downscales), so the bilinear weights
+         were (1,0); the texture path and the cubic kernel used the same mapping.
+  fix  : pixel-centre mapping (dst+0.5)*inv-0.5 clamped at 0, for the glob linear kernel and a new resize_center
+         kernel used by the linear/cubic texture and glob callers; INTER_NEAREST keeps its original mapping
+         (which matches the CPU). Patch: xavier_os/validate/opencv/patches/0001-cuda-resize-pixel-center.patch,
+         verified with patch -p1 --dry-run, apply, and cmp against the rebuilt tree.
+  res  : patched /var/tmp/opencv-cuda/opencv_contrib-4.11.0/modules/cudawarping/src/cuda/resize.cu
+         sha256 dde23086111bd92caf332ed005ce431ff4c4f71f1c7f3445fc5886608ec79c88
+  after: 4x4 LINEAR cpu = gpu 25 45 105 125; 1080p->540p diff 1.
+
+Test-harness bugs fixed on the way
+  - t_opencv_cuda.cpp compared a float blob memcpy'd into double[] (printed as 0.000000); both arrays are float now.
+  - the dnn section switched backend on one cv::dnn::Net, and forward() returns the cached layer outputs; each
+    backend now gets its own Net built from the same file.
+  - DNN_TARGET_CUDA_FP32 does not exist in 4.11 (only DNN_TARGET_CUDA and _FP16); the CUDA target is FP32.
+  - OpenCV's ONNX importer does not infer Conv kernel_size from the initializer (onnxruntime does), so the model
+    generator now writes kernel_shape=[3,3] (xavier_os/validate/ort/run_ort_cuda_ep.py).
+
+Reproduce
+  OPENCV_PREFIX=/opt/opencv-cuda-4.11 CXX=/usr/bin/g++-12 CUDX_CUDA_HOME=/usr/local/cuda-12.6 \
+    bash xavier_os/validate/opencv/run_opencv_cuda_check.sh
+  (the runner falls back to explicit -I/-L flags when opencv4.pc is absent, as it is here)
