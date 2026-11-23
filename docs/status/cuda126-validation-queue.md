@@ -299,6 +299,18 @@ the output had blanked (DPMS off) and `grim` cannot screencopy a blanked output;
 returned (185 ms) after a display wake. CUDX-21 now wakes the output or SKIPs with that reason, and passed on re-run
 (18 probes, max 210 ms). Numbers: pp512 149.62 (12.2) / 149.49 (12.6), tg128 8.77 / 8.84.
 
+### ONNX Runtime and OpenCV CUDA (2026-11-23)
+
+The official `onnxruntime-gpu` 1.32.0 aarch64 wheel installs (Python 3.14 venv) and lists `CUDAExecutionProvider`, but the
+provider library cannot load: it requires CUDA 13 (`libcublasLt.so.13`), and CUDA 13 dropped `sm_72`; no CUDA-12 aarch64
+wheel is published. An ORT build against CUDA 12.6 is therefore required before ORT can run on the GPU here; until then the
+CPU provider is the only one (`run_ort_cuda_ep.py` reports SKIP, never a false PASS).
+
+OpenCV 4.11.0 is built from source with `-DWITH_CUDA=ON -DWITH_CUDNN=ON -DCUDA_ARCH_BIN=7.2` against
+`/usr/local/cuda-12.6` and `opencv_contrib` (the CUDA path needs `cudev`), installed under `/opt/opencv-cuda-4.11`;
+`xavier_os/validate/opencv/run_opencv_cuda_check.sh` compiles and runs `t_opencv_cuda.cpp` (cv::cuda add/GaussianBlur/resize
+and the dnn CUDA backend against the CPU backend on the same ONNX graph).
+
 ## 8. Native Xavier FlashAttention
 
 Goal: native, optimized `sm_72` forward and backward, then real PyTorch integration. The initial low-level ABI is FP16, dense, fixed-length attention with optional causal masking and FP32 accumulation; it is **not** a full FlashAttention compatibility claim. PyTorch dispatch, arbitrary masks, variable-length sequences, dropout/Philox, GQA/MQA, supported dtypes and performance remain separate requirements. Upstream FlashAttention-2 targets newer GPUs; community Volta references include [ai-bond/flash-attention-v100](https://github.com/ai-bond/flash-attention-v100) and [xormal/V100-SM_70-Flash-Attn-2-v1](https://github.com/xormal/V100-SM_70-Flash-Attn-2-v1). Review provenance and licences before reusing any code.
