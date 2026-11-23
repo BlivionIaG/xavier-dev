@@ -327,6 +327,20 @@ which `saturate_cast`/`__shfl` device helpers do not compile). `t_opencv_cuda.cp
 backend. The check is `run_opencv_cuda_check.sh` (it builds the test against the installed prefix and reuses
 the model written by `run_ort_cuda_ep.py --model-only`).
 
+**Result 2026-11-24: PASS** — `cv::cuda::add` diff 0, GaussianBlur 2, `cv::cuda::resize` 1080p→540p 1, dnn CUDA
+backend vs CPU backend 4.5e-08, against `/opt/opencv-cuda-4.11` (CUDA 12.6, cuDNN 9.10.2) with the runner's explicit
+flags (no `opencv4.pc` is installed). Two real defects were found on the way:
+
+- **OpenCV 4.11 contrib CUDA resize ignores LINEAR/CUBIC when downscaling**: it sampled at `dst*inv_scale`, an integer
+  for integer downscales, so the weights were (1,0) and the output equaled `INTER_NEAREST` (1080p diff 186; `INTER_AREA`
+  was correct). Fixed with pixel-centre mapping in `resize_linear` plus a `resize_center` kernel for the texture/glob
+  linear and cubic callers; `INTER_NEAREST` keeps its mapping, which matches the CPU. Patch, verified with
+  `patch -p1 --dry-run`/apply/`cmp`: `xavier_os/validate/opencv/patches/0001-cuda-resize-pixel-center.patch`.
+- **Harness**: the comparison copied floats into a `double[]` (printed as zero), switched backend on one `cv::dnn::Net`
+  whose `forward()` returns cached layer outputs, and used `DNN_TARGET_CUDA_FP32`, which 4.11 does not have. The ONNX
+  generator now writes `kernel_shape` because OpenCV's importer, unlike onnxruntime's, does not infer it from the
+  initializer. Full evidence: [`42-opencv-cuda-126-20261124.txt`](../research/omarchy-port/42-opencv-cuda-126-20261124.txt).
+
 ### cuBLASLt (2026-11-23)
 
 `CUDX-31` (new) asks cuBLASLt for a heuristic algorithm and runs a 512x384x256 FP32 GEMM through it, comparing
