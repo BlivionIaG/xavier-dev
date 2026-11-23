@@ -241,14 +241,33 @@ process exit faults again (`__mmu_notifier_release` ← `exit_mmap` ← `nvmap_r
 `Fixing recursive fault but reboot is needed!`. `0407-nv-p2p-guard-a-null-free-callback.patch` guards both call sites
 (dry-run applies cleanly to the pinned OOT tree; the module loaded for this run was built before the patch).
 
-### 6.4 What a native data path still needs
+### 6.4 Why the page size is structural, and the chosen design
 
-Two ways, both are system-level changes and neither is done:
+The contract is not cosmetic. In NVIDIA's own implementation
+(`open-gpu-kernel-modules/kernel-open/nvidia/nv-p2p.c`), `page_table->page_size` is an index into
+`{4 KiB, 64 KiB, 128 KiB}` — the **P2P/GPU page** size, not the host page size — and
+`nvidia_p2p_get_pages_persistent(vaddr, len, &page_table, flags)` fills one entry per GPU page. nvfs
+then maps each entry for `page_size` bytes at `page_to_phys(pages[i])`. On Tegra (GPU memory = system
+DRAM) that means **one 64 KiB GPU page must be one physically contiguous OS page**, which is true by
+construction only with 64 KiB host pages. With 4 KiB pages it would hold only if the allocator happens
+to hand out 64 KiB-contiguous runs — an assumption that corrupts data when it fails, not one that fails
+loudly. So:
 
-| option | what changes | risk |
-|---|---|---|
-| **A. 64 KiB page kernel** | `CONFIG_ARM64_64K_PAGES=y`, `VARIANT=gds64k`; OOT + nvfs rebuild against it (nvfs is written for this case: `PAGE_SIZE == GPU_PAGE_SIZE` branches exist) | page size is system-wide: every OOT module, nvmap/host1x/display and the CUDA userland see 64 KiB pages; Tegra Kconfig has no `!ARM64_64K_PAGES` guard, but nothing on this board has ever run that way |
-| **B. patch nvfs for 4 KiB** | accept `NVIDIA_P2P_PAGE_SIZE_4KB`, `GPU_PAGE_SHIFT` = 12 (with `PAGE_PER_GPU_PAGE_SHIFT` 0), audit the 64 KiB chunk arithmetic in `nvfs-core.c`/`nvfs-dma.c`/`nvfs-mmap.c` | unsupported by NVIDIA; a wrong chunk bound corrupts data instead of failing — only the byte-compare probe plus the kprobe counter would catch it |
+- **Patching nvfs for 4 KiB is rejected as the primary design**: it would mean either mapping 16
+  independent 4 KiB pages as one 64 KiB descriptor (unsafe) or re-architecting nvfs' GPU-page addressing
+  and chunking (large, unverifiable without NVIDIA's spec).
+- **The page size stays a system property and is decided by measurement**, not preference: build the
+  gds variant with `CONFIG_ARM64_64K_PAGES=y` (`VARIANT=gds64k`, KREL `6.18.63-xavier4k-gpu`, fragment
+  `fragments/variant-gds64k.config`; variant fragments are now picked up by `container-build.sh`), boot it
+  as L5, prove the GDS path with the probe + kprobe, and run the same measurements as the 4 KiB L4
+  baseline (tier-1 validation, CUDA extended, llama-bench, Hyprland screenshot). At parity, one 64 KiB
+  kernel can carry everything; with a real regression, GDS ships as an opt-in 64 KiB profile and
+  `arch-mainline-L4` stays the default.
+- The nv-p2p NULL-callback guard (`0407`) is required either way: the first pin of any failing GDS open
+  Oopses without it.
+
+Status at the time of writing: the 64 KiB variant is being built; no 64 KiB boot, no GDS data path and no
+page-size cost measurements exist yet. Nothing here claims GDS works.
 
 Either way the next step is the same shape as this one: build, install on L5, boot with the serial key, run
 `/var/tmp/gds/cufile_gds_probe` with the `nvfs_dma_map_sg_attrs` kprobe armed, count hits, byte-compare.

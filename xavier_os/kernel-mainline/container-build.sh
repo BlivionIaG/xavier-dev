@@ -59,6 +59,8 @@ config() {
   # generated fragment: the release suffix is a parameter (XAVIER_LOCALVERSION), not a literal in the tree
   printf 'CONFIG_LOCALVERSION="%s"\n# CONFIG_LOCALVERSION_AUTO is not set\n' "$LV" > "$OUT/99-localversion.config"
   if [ -n "${FRAGMENTS:-}" ]; then read -ra frags <<<"$FRAGMENTS"; else for f in $PROFILE_FRAGS; do frags+=("$K/fragments/$f.config"); done; fi
+  # a VARIANT may carry its own fragment, e.g. fragments/variant-gds64k.config (64 KiB pages)
+  if [ -n "${VARIANT:-}" ] && [ -e "$K/fragments/variant-$VARIANT.config" ]; then frags+=("$K/fragments/variant-$VARIANT.config"); fi
   # TEGRA_ONLY=1 (default): switch off every other arm64 SoC platform (arch/arm64/Kconfig.platforms) - defconfig otherwise builds
   # ~2x the code (Rockchip/Qualcomm/... clk, pinctrl, phy, soc drivers). Generated from the tree so it follows renames.
   if [ "${TEGRA_ONLY:-1}" = 1 ]; then
