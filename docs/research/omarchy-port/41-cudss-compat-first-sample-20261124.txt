@@ -1,0 +1,58 @@
+cuDSS-compatible library (xavier_os/cudss): first consumer-level pass, 2026-11-24
+===============================================================================
+
+Board: xavier-board, arch-mainline-L4, 6.18.63-xavier3-gpu, CUDA 12.6.85 (nvcc 12.6, host g++-12),
+MODE_15W_DESKTOP. Build: xavier_os/cudss/build.sh (sources sha256 below).
+
+What was built
+  libcudss.so.0        435,464 bytes   sha256 e2f3dfa6ea0b73c1f619bc5bbd30313c7fa0414c4c851849547d440a529bd3c8
+  include/cudss.h       our own header (not copied from NVIDIA)
+                        sha256 090af04bea6b56248c35b3a31e35c5773e6e8630b3854adb672f11e734e7e4a5
+  src/cudss.cpp         sha256 44f7bd94635cb710f64ef7ccefaf966a9e68b579ca0546c6dd636ed41618a69d
+  tests/t_cudss_abi.cpp sha256 e8445e3a5aaf8463d6d3c5c89a24926432c47c10e066243adbe66bda4a170814
+
+SASS: `cuobjdump -lelf libcudss.so.0` lists sm_72 only (no PTX, no other arch).
+Exported cuDSS entry points: 31 (`nm -D` | grep ' T cudss').
+Backend: scripts/llm/xavier_sparse (sm_72 Cholesky + unpivoted LDL^T), linked into the shared object.
+
+Gate 1 - NVIDIA's own cuDSS 0.5 sample, compiled against our header and linked against our library
+  $ nvcc ... -I<xavier_os/cudss/include> simple-0.5.cpp -o simple-ours -L.../build -lcudss
+  $ ./simple-ours
+  ---------------------------------------------------------
+  cuDSS example: solving a real linear 5x5 system
+  with a symmetric positive-definite matrix
+  ---------------------------------------------------------
+  x[0] = 1.0000 expected 1.0000
+  x[1] = 2.0000 expected 2.0000
+  x[2] = 3.0000 expected 3.0000
+  x[3] = 4.0000 expected 4.0000
+  x[4] = 5.0000 expected 5.0000
+  Example PASSED
+
+  For comparison, the same sample linked against the vendor 0.5.0.16 library on this board produced zeros;
+  every one of its 58 kernel launches returned CUDA_ERROR_NO_KERNEL_IMAGE_FOR_DEVICE (report 37).
+
+Gate 2 - our ABI test (xavier_os/cudss/tests/t_cudss_abi.cpp), 27 checks, 0 failed
+  64x64 SPD Laplacian, two right-hand sides:
+    analysis + factorization + solve        PASS, solution vs dense reference 1.1e-11, residual 3.4e-13
+    CUDSS_DATA_LU_NNZ / NPIVOTS / INERTIA   PASS (nnz(L)=170, inertia all positive)
+    CUDSS_DATA_PERM_REORDER_ROW             PASS (device permutation returned)
+    REFACTORIZATION with 2*A then SOLVE     PASS, solution exactly half (2.6e-12)
+    non-SPD input                           rejected with a non-success status (never a wrong answer)
+    CUDSS_MTYPE_GENERAL, 64-bit indices     CUDSS_STATUS_NOT_SUPPORTED (declared, not approximated)
+  64x64 negative-definite Laplacian, SYMMETRIC path:
+    analysis + factorization + solve        PASS, solution vs dense reference 2.9e-12
+    CUDSS_DATA_INERTIA                      PASS (0 positive, 64 negative)
+
+Supported in this build (phase 1): real CSR, f32/f64 values, int32 indices, base 0, FULL or one-triangle
+(UPPER/LOWER) views, CUDSS_MTYPE_SPD -> Cholesky, CUDSS_MTYPE_SYMMETRIC -> unpivoted LDL^T, phases ANALYSIS /
+FACTORIZATION / REFACTORIZATION / SOLVE (and bitwise combinations), config get/set, data get for LU_NNZ,
+NPIVOTS, INERTIA, PERM_REORDER_*, DIAG, MEMORY_ESTIMATES, USER_PERM input, stream/mem-handler/comm-layer/
+threading-layer setters (stored, no effect).
+
+Not supported (CUDSS_STATUS_NOT_SUPPORTED, documented in README): GENERAL/HERMITIAN/HPD matrices, complex
+values, 64-bit indices, batches, hybrid memory modes, matching, distributed communicators, single triangular
+SOLVE_FWD/DIAG/BWD phases.
+
+Limitations: device CSR values and dense right-hand sides are copied to the host for the backend and results are
+copied back, so this is correct but slower than the vendor library; no performance claim is made.

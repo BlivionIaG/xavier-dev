@@ -9,7 +9,7 @@ The 19:40Z run was stopped early after Chromium experiments overlapped two CUDX-
 
 **GPU compositing (report 33):** the opt-in GPU-composited Hyprland session renders on the GV11B; the user confirmed the picture and input at 1080p. On 2026-11-13 the installed `xavier-gpu-session` 0.1.0-2 Chromium wrapper passed a short board test with its GPU sandbox on: NVIDIA ANGLE, WebGL2 pixel readback correct, seccomp 2 and no nvrm channel errors (report 36). The helper and NVIDIA driver ioctls remain an additional attack surface. Xwayland GL clients still use llvmpipe; explicit sync hangs in NVIDIA EGL. The 4K60 picture was not watched. The board is kept in the GPU session by a persistent SDDM override; the packaged default remains software-rendered.
 
-Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 62, WORKS-WITH-CAVEAT 49, BROKEN 4, BLOCKED 1, NOT-TESTED 32, NOT-PLANNED 16, total 164.
+Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 62, WORKS-WITH-CAVEAT 50, BROKEN 4, BLOCKED 1, NOT-TESTED 32, NOT-PLANNED 16, total 165.
 
 ## Boot menu (extlinux, TIMEOUT 3.0 s; the digit is read from the serial console only)
 
@@ -32,7 +32,7 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 62, WORKS-WITH-CAV
 | Stock kernel / firmware | 5.10.216-tegra, JetPack 5.1.7 / L4T R35.6.5 UEFI | AGENTS.md §0.0 |
 | Omarchy | 4.5.0 base, package `omarchy-desktop` 0.1.0-5 deployed 2026-11-13 (0.1.0-4 kept for rollback) | report 31 §2 |
 | Hyprland | 0.57.2 (CPU rendering, Mesa llvmpipe, LLVM 23.1.4; Mesa version not recorded in the repo) | FEATURES D06, O01 |
-| CUDA | default toolkit 12.2.140 / runtime 12020; opt-in native toolkit 12.6.85 / runtime 12060 with cuBLAS 12.6.1.4, cuDNN 9.10.2, Nsight Compute and Tegra Nsight Systems; R36.5.2 driver 12060. `cuda-extended` is now 31 checks (CUDX-28 runtime API surface, CUDX-29 cuDNN layer set incl. grouped/dilated conv, CUDX-30 driver API); 2026-11-23 on L4: 12.2 26 pass / 0 fail / 1 warn (iGPU managed hints); 12.6 26 pass / 1 fail, the fail being CUDX-21 on a blanked output (fixture now wakes the display or SKIPs) | `cuda.md` §2a, report 37 |
+| CUDA | default toolkit 12.2.140 / runtime 12020; opt-in native toolkit 12.6.85 / runtime 12060 with cuBLAS 12.6.1.4, cuDNN 9.10.2, Nsight Compute and Tegra Nsight Systems; R36.5.2 driver 12060. `cuda-extended` is now 31 checks (CUDX-28 runtime API surface, CUDX-29 cuDNN layer set incl. grouped/dilated conv, CUDX-30 driver API); 2026-11-23 on L4: 12.2 26 pass / 0 fail / 1 warn (iGPU managed hints); 12.6 26 pass / 1 fail, the fail being CUDX-21 on a blanked output (fixture now wakes the display or SKIPs). A cuDSS-compatible sparse solver (`xavier_os/cudss`, ADR 0023) is built: NVIDIA's own 0.5 sample passes against it (SPD + symmetric, 27 ABI checks); the vendor library cannot run on Xavier | `cuda.md` §2a, report 37 |
 | nvgpu stack | NVIDIA R36.5.2 userland + out-of-tree host1x/nvmap/nvgpu/tegra-drm, loaded at boot by `xavier-gpu-load.service` (GPU cap 318.75..675.75 MHz, EMC 1331.2 MHz) | FEATURES K01, P02, P03 |
 | Docker | 29.9.3 (containerd 2.4.2, runc 1.5.2, compose 5.7.0), **iptables backend**; the `xavier-dockerd` nftables wrapper only for kernels without `xt_MASQUERADE` | FEATURES C01 |
 | Firewall | **ufw active**, enabled for boot; SSH and Omarchy rules plus the ufw-docker block. Reboot persistence passed once on 2026-11-13 with rules retained; see report 35 §4 and FEATURES C06. |

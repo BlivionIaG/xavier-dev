@@ -1,6 +1,6 @@
 # ADR 0023 — cuDSS-compatible sparse direct solver shim on `sm_72`
 
-Status: Proposed (2026-11-23)
+Status: Accepted (2026-11-24; implementation started immediately, phase 1 built and validated)
 Owners: CudaExtended / spare-solver track
 Related: `docs/status/cuda126-validation-queue.md` §1, `scripts/llm/xavier_sparse/`, report 37 §…
 
@@ -60,6 +60,20 @@ Validation gates:
    workspace — each must return the cuDSS status a consumer tests for;
 4. memory lifecycle: 30 create/factor/solve/destroy cycles leave device memory flat, checked with CmaFree and
    `cudaMemGetInfo`.
+
+## Outcome so far (2026-11-24)
+
+Phase 1 is built and validated in `xavier_os/cudss/` (our header, `src/cudss.cpp`, `tests/t_cudss_abi.cpp`,
+`build.sh`): `libcudss.so.0` with sm_72 SASS only and all 31 entry points, backed by the existing
+`sm_72` Cholesky/LDLᵀ core. NVIDIA's own cuDSS 0.5 sample, compiled against our header, prints the expected
+solution (`Example PASSED`) where the vendor library produced zeros on this board; our 27-check ABI test passes
+(SPD and symmetric paths, refactorization, data queries, inertia, error codes). Supported today: real CSR
+f32/f64, int32, FULL and one-triangle views, SPD/SYMMETRIC, all phases and combinations, config/data access.
+Rejected with `NOT_SUPPORTED`: general/Hermitian/complex, 64-bit indices, batches, hybrid memory, matching,
+distributed. Evidence: `docs/research/omarchy-port/41-cudss-compat-first-sample-20261124.txt`.
+
+Next phases: general LU (via `cusolverRf`) with pivoting, complex and 64-bit indices, batches, then the
+distributed interface on the same-GPU NCCL harness.
 
 ## Consequences
 
