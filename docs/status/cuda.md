@@ -52,6 +52,26 @@ The first full run [`run1-full-suite-before-klog-fix.*`](./cuda-evidence/run1-fu
 appeared in the log window. Verified attribution (the line appears only in the window of the `t_oob` run, never during the clean `t_streams` run); the suite now accounts that window
 (`run2-klogfix-CUDX-14-24.json`) and waits 2 s for journald before comparing logs. This was a suite defect, not a driver fault, but it shows that **every GPU exception of a user program is logged as `[ERR]` by nvgpu**.
 
+## 2a. Re-run of the whole suite on the shipped DEFAULT (2026-11-23)
+
+The suite was re-run on L4 as it ships now (`6.18.63-xavier3-gpu`, 4 KiB pages, Hyprland on the TV, user `user`) after the
+checks CUDX-28 (runtime API surface) and CUDX-29 (cuDNN layer set) were added. Raw results:
+[`cuda-evidence/20261123T220712Z-...-cuda-extended.json`](./cuda-evidence/20261123T220712Z-6.18.63-xavier3-gpu-mainline-l4-cuda-extended.json)
+and `.tsv`, written by `run.sh --profile mainline-l4 --out`.
+
+| toolkit | result | notes |
+|---|---|---|
+| **12.2 (default)** | **26 pass / 0 fail / 1 warn / 2 skip**, 285 s | the warn is CUDX-04 (iGPU prefetch/advise hints, platform behaviour); skips are CUDX-26/29 (no cuDNN in the 12.2 tree). pp512 **149.62** / tg128 **8.77**; CUDX-19 16 GiB stress; CUDX-21 Hyprland answered 20 probes (max 232 ms) under load; CUDX-25 CmaFree returned after all 27 tests |
+| **12.6 (opt-in)** | **26 pass / 1 fail / 1 warn / 1 skip**, 288 s | raw result: `cuda-evidence/20261123T221201Z-...`; the fail is CUDX-21 and its root cause is the blanked output, not CUDA: 4 of 8 probes (every `grim` one) timed out while `hyprctl` answered in 73 ms, `hyprctl monitors` reported `dpmsStatus: 0` (idle blank), and `grim` hung at every format and output until the display was woken — after `systemctl restart sddm` it captured in 185 ms. CUDX-21 now wakes a blanked output (`hl.dsp.dpms("on")`) or SKIPs with that reason. pp512 **149.49** / tg128 **8.84**; cuDNN 9.10.2 passes CUDX-26/29; CUDX-02 reports driver 12060 = runtime 12060 |
+
+CUDX-28 passes on the shipped 12.2 stack: `cudaMemcpy2D`, `cudaMemsetAsync`, a texture object read by a kernel,
+`cudaGraphExecUpdate` of a kernel parameter, four host threads with their own streams and a clean `cudaDeviceReset` +
+re-init. CUDX-27 also passes on 4 KiB pages (VMM allocation shared by POSIX fd + interprocess event).
+
+The 2026-11-12 `CUDX-21` failure in the pre-promotion run (report 30 §9) has the same signature and the same explanation:
+the session had blanked its output, and a screencopy probe cannot complete on a DPMS-off output. It was not a compositor
+stall and not a CUDA side effect.
+
 ## 3. Library and feature status
 
 | Feature | Status | Where | Evidence / numbers | Notes, next step |
@@ -61,39 +81,40 @@ appeared in the log window. Verified attribution (the line appears only in the w
 | CUDA driver API | WORKS | L4 | CUDX-07 (`cuModuleLoadData`, `cuLaunchKernel`) | - |
 | Streams, events, priorities | WORKS | L4 | CUDX-03 | - |
 | Unified (managed) memory | WORKS-WITH-CAVEAT | L4 | CUDX-04 | prefetch/PreferredLocation return 101, no concurrent CPU/GPU access (`concurrentManagedAccess=0`): code must not rely on prefetch hints (llama.cpp does not) |
-| cuBLAS | WORKS | L4, primary | CUDX-13, GPU-05; 190 sm_72 ELF members in `libcublas.so.12` | **only 12.2.5.6 has Volta SASS**; 12.6/12.9 cuBLAS give `ARCH_MISMATCH` (jetson-nixos table, report 16) |
+| cuBLAS | WORKS | L4, primary | CUDX-13, GPU-05; 190 sm_72 ELF members in `libcublas.so.12` | Default is 12.2.5.6. Jetson 12.6.1.4 also has sm_72 and passed staged matmul tests; 12.6.4.1 fails on Xavier ([report](../research/omarchy-port/37-cuda-126-native.md)) |
 | cuBLASLt | WORKS | L4 | CUDX-13 (fp16 matmul, 1 algo) | - |
 | cuFFT | WORKS | L4 | CUDX-09 | 11.0.8.103 |
 | cuRAND | WORKS | L4 | CUDX-10 | 10.3.3.141 |
 | cuSPARSE | WORKS | L4 | CUDX-11 | 12.1.2.141 |
 | cuSOLVER | WORKS | L4 | CUDX-12 | 11.5.2.141 (cuSOLVER Mg, cuSolverRF not tested) |
-| NPP, nvJitLink, CUPTI, nvToolsExt | NOT-TESTED | L4 | libraries present in `/usr/local/cuda-12.2/lib64` (NPP 12.2.1.4, CUPTI 2023.2.2) | no test program |
+| NPP, nvJitLink, CUPTI, nvToolsExt | WORKS-WITH-CAVEAT | L4 | CUDA 12.6 NPP, nvJitLink, CUPTI and NVTX each passed focused checks ([report](../research/omarchy-port/37-cuda-126-native.md)) | Standalone CUPTI activity tracing required root and its sample's NVTX injection setting; Nsight Systems captured NVTX as an ordinary user. Broader APIs and the CUDA 12.2 copies are untested |
 | NVRTC | WORKS | L4 | CUDX-07 | 12.2.140; PTX JIT by the R36 driver works |
-| cuDNN | BROKEN | L4, primary | CUDX-16: absent. Stock JetPack 5.1.7 ships cuDNN 8.6.0 **for CUDA 11.4 only**; NVIDIA has no cuDNN for CUDA 12 on JetPack 5 | blocks PyTorch/ONNX GPU convolutions; no candidate verified [INFERENCE: a cuDNN 8.9 / 9.x aarch64 build with sm_72 would have to be found and tested] |
-| TensorRT | BROKEN | L4, primary | CUDX-16: absent. TRT 8.5.2 (JetPack) works only with CUDA 11.4; TRT 10 deprecates, 10.5 removes Volta | not planned; the 11.4 stack is not on the Arch rootfs |
-| NVML / `nvidia-smi` | NOT-PLANNED | both | absent (checked); NVML does not exist on Tegra | use `tegrastats` (WORKS, CUDX-17); `jtop` absent |
+| cuDNN | WORKS-WITH-CAVEAT | L4 | Optional cuDNN 9.10.2 on CUDA 12.6: `CUDX-26` forward smoke and [PyTorch grouped training](../research/omarchy-port/30-evidence/cuda126-pytorch-cudnn-trace-fixed-20261121.txt) passed FP32/FP16 forward, input gradients and filter gradients with native backend traces | Absent from the default CUDA 12.2 environment; other shapes, APIs and performance unverified |
+| TensorRT 10.3 / 10.4 | BROKEN | L4 | 10.3 (CUDA 12.5) and 10.4 (CUDA 12.6) fail to create a builder config on L4, GPU-only case included, with 0 and with 2 DLA cores reported | The aarch64 10.x userspace has no working T194 DLA SRAM entry; use the JetPack 5 8.5.2 baseline instead |
+| TensorRT 8.5.2 (JetPack 5, CUDA 11.4) | WORKS-WITH-CAVEAT | L4-dla | GPU-only engine and a DLA-requested conv3x3+ReLU engine build, deserialize and run with exact outputs on every element (3 runs, negative control) | DLA placement unverified (three `Failed to deserialize DLA loadable` tactic warnings before the plan is built); legacy userspace, not CUDA 12.6 |
+| NVML / `nvidia-smi` | NOT-PLANNED | Xavier | absent on this board; NVIDIA does not support NVML on Xavier | use `tegrastats` (WORKS, CUDX-17); `jtop` absent |
 | cuda-gdb | WORKS-WITH-CAVEAT | L4 | CUDX-15: runs (CUDA 12.2 release) | no real debug session was run |
-| compute-sanitizer | WORKS | L4 | CUDX-14 (memcheck finds the planted OOB) | racecheck/synccheck/initcheck not run; each trapped kernel logs an nvgpu `[ERR]` line |
-| Nsight Systems / Compute / nvprof | NOT-TESTED | both | `nsys`, `ncu`, `nvprof` ABSENT on L4 (stock JetPack lists Nsight 2022.x for 11.4) | would be needed to explain the ~3-4 % `fa=0` llama.cpp gap |
+| compute-sanitizer | WORKS-WITH-CAVEAT | L4 | CUDX-14 memcheck finds the planted OOB; CUDA 12.6 racecheck and initcheck detected planted errors and cleared controls | `synccheck` not run; each trapped memcheck kernel logs an nvgpu `[ERR]` line |
+| Nsight Systems / Compute / nvprof | WORKS-WITH-CAVEAT | L4 | Optional CUDA 12.6 Tegra Nsight Systems traced 12 WMMA kernels as an ordinary user; Nsight Compute profiled one kernel as root with clock/cache control disabled | `nvprof`, GUI and broader metrics remain untested |
 | CUDA graphs | WORKS | L4 | CUDX-05 | no speed-up on tiny graphs (1005 vs 894 us) |
 | Cooperative groups | WORKS | L4 | CUDX-06 | `cudaLaunchCooperativeKernel` supported |
+| VMM aliases, remapping and cross-process sharing | WORKS-WITH-CAVEAT | L4 | CUDX-27 verified POSIX-fd sharing and IPC event synchronization on 12.2 and 12.6; [12.6 portability test](../research/omarchy-port/30-evidence/cuda126-vmm-partial-map-20261121.txt) verified full-allocation aliases, retain, permissions, slot remap and cleanup | Mapping only part of an allocation returned `CUDA_ERROR_NOT_SUPPORTED`; legacy IPC memory handles are distinct and unsupported |
 | Tensor cores (Volta HMMA) | WORKS | L4 | CUDX-08, CUDX-13 (1.4 TFLOPS fp16) | llama.cpp must not use `GGML_CUDA_FORCE_MMQ` (-40 % prompt speed on Volta) |
-| PyTorch | NOT-TESTED | - | nothing run on the board for 12.2; JP5 index stops at 2.1.0a0/cp38; third parties built 2.7.1 on 12.2/12.4 | needs cuDNN (BROKEN above) |
+| PyTorch | WORKS-WITH-CAVEAT | L4 | Official CUDA 12.6 aarch64 wheels lack `sm_72` kernels; the locally rebuilt private wheel passed [GPU integration checks](./cuda126-validation-queue.md#7-reusable-cuda-feature-coverage-and-129-comparison) | Private, incrementally linked wheel; a clean reproducible source build of the same artifact is not established |
 | TensorRT-LLM | NOT-PLANNED | - | needs sm_80+ | - |
 | vLLM | NOT-PLANNED | - | no NVML on Jetson, sm_80+ kernels, no aarch64 wheels; porting 1Cat-vLLM <= ~1.2x [INFERENCE] | use llama.cpp |
 | `xavier_lite` (W4A16 paged-attention server) | BROKEN | host only | host-tested on CPU; `HAS_KERNELS` is always False (kernels do not exist) | its README Phase 1/3 statuses and 25-30 tok/s claims are stale/unsupported |
 | llama.cpp (CUDA 12.2 native build, b12282 `aa75ff323`) | WORKS | L4, primary | CUDX-20; install study (6 models, 15 W) | see section 4 |
 | ONNX Runtime | NOT-TESTED | - | no data anywhere | - |
 | OpenCV with CUDA | NOT-TESTED | primary | JetPack lists OpenCV 4.5.4; CUDA build never verified; none on Arch | - |
-| Docker GPU / nvidia-container-toolkit | NOT-TESTED | L4 | `nvidia-container-toolkit`, `nvidia-ctk`, `nvidia-container-cli` not installed, `/etc/docker` absent (checked 2026-11-12) | path in section 7 |
-| CUDA inside containers | NOT-TESTED | L4 | on stock Ubuntu (2026-11-11) `docker run --runtime nvidia dustynv/llama_cpp:r35.4.1` worked (CUDA 11.4); never re-run on Arch; bind-mounting 12.2 into a container never tried | systemd-nspawn without the `/dev/nv*` nodes fails (`cuInit` = 100) |
 | Docker GPU / nvidia-container-toolkit | WORKS-WITH-CAVEAT | L4 | System Docker 29.9.3 with CDI and CSV: standalone `--gpus all` and `device=0` plus explicit NVIDIA runtime verified with pinned Ubuntu ARM64; rollback passed | `runc` remains default; no board reboot or production-isolation proof; Docker access remains privileged |
+| CUDA inside containers | WORKS-WITH-CAVEAT | L4 | A network-isolated BusyBox OCI bundle ran a CUDA 12.6 vector kernel with NVIDIA's CSV-mode runtime on 2026-11-14 | Host `/usr` was mounted read-only; not a self-contained or production-ready image |
 | CUDA in the Omarchy session | WORKS | L4 | CUDX-21 (30 s load, Hyprland answers <= 221 ms), llama-bench with Hyprland running (CUDX-20) | desktop renders on CPU (llvmpipe): the GPU is free for CUDA |
 | CUDA as unprivileged user | WORKS | L4 | whole suite ran as `user` (group `video`; `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/nvgpu/igpu0/ctrl` are root:video 0660) | both libnvrm_host1x backends work (DRM `renderD128` + `/dev/host1x-fence`, and `/dev/nvhost-ctrl` patch 0200); R24 §1 |
 | Multi-process sharing | WORKS | L4 | CUDX-18 (2 x 295 passes; 2 x 305 post-reboot) | time-sliced; CUDX-21 (session coexistence) PASSed once and FAILed once, see section 9 |
 | 16 GiB allocation on the shared DRAM | WORKS | L4 | CUDX-19 PASS twice (run 3, and 22:51 post-reboot: 16.00 GiB in 4.17 s, 0 mismatches, peak RAM 66.5 %); CmaFree unchanged across the allocation (137212 kB at start, peak, after free) | did not touch CMA (section 8); the suite's 85 % RAM guard may stop larger targets; 20 GiB works only without a warm nvmap pool |
 | CUDA 12.4 userland | NOT-TESTED | - | third-party only: JP6 compat inside an Ubuntu 22.04 container on R35.6.1 (corupta): deviceQuery PASS, D2D 110.6 GB/s, matrixMul 358 GFlop/s; works up to 12.5 | [`os-cuda.md`](../research/os-cuda.md) section 3, [`cuda-ceiling-and-volta-port.md`](../research/cuda-ceiling-and-volta-port.md) |
-| CUDA 12.6 / 12.9 userland | WORKS-WITH-CAVEAT | L4 | the R36.5.2 libcuda reports 12.6 (driver 12060) and runs the 12.2 toolkit (CUDX-02); packages `cuda-compat-12-6` / `cuda-compat-12-9` exist (`R36_CUDA_COMPAT` = 12.6 or 12.9) but only `native` was measured; 12.6/12.8 on the stock R35 driver give error 803 and 12.9 segfaults (third party) | a 12.6+ **toolkit** (nvcc) is untested; its cuBLAS has no Volta SASS; 13.x cannot target sm_72 |
+| CUDA 12.6 / 12.9 userland | WORKS-WITH-CAVEAT | L4 | Native R36.5.2 libcuda reports driver 12060; installed opt-in CUDA 12.6 nvcc, runtime and selected libraries passed GPU tests ([report](../research/omarchy-port/37-cuda-126-native.md)). CUDA 12.9 remains untested | CUDA 12.6 library and API coverage is incomplete; managed-memory hints fail; 13.x cannot target sm_72 |
 | MAXN / full GPU clock | NOT-TESTED | both | not approved by the user; stock MAXN reference 277 / 13.7 tok/s is third-party (dnewcome, CUDA 11.4) | needs an ADR |
 
 ## 4. Performance reference
@@ -119,11 +140,15 @@ Managed memory works for data but not for hints (CUDX-04). VMM is available to l
 * There is no nvpmodel on mainline (the CPU runs 8 cores vs 4 on stock). **MAXN, `jetson_clocks` and clock changes are not approved** and the suite never touches them (CUDX-22 fails if the cap is missing).
 * Thermal: idle 40.5-43 C, under llama-bench max 46.5 C (R25), peak 46-47 C during the whole suite; fan via the kernel `pwm-fan` cooling device (state 1 of 3). Suite ceiling: no test starts at >= 70 C, kill at 75 C.
 
-## 7. Containers: manual GPU access works; NVIDIA runtime NOT-TESTED
+## 7. Containers: NVIDIA CSV mode and private Docker validation
 
-On 2026-11-13, a network-isolated `busybox:latest` container on L4 ran `deviceQuery` successfully (one Xavier, driver 12.6, runtime 12.2, sm_72) and a separately compiled 32-element CUDA vector kernel returned the expected values. Both used explicit `--device` mounts for `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/nvgpu/igpu0/{ctrl,as,channel,tsg}`, `/dev/host1x-fence` and `/dev/dri/renderD128`; the host `/usr` and `/usr/lib` were mounted read-only, with the host NVIDIA and CUDA libraries on `LD_LIBRARY_PATH`. This proves manual device passthrough, not a self-contained image or production-ready container isolation.
+On 2026-11-13, a network-isolated `busybox:latest` Docker container on L4 ran `deviceQuery` successfully (one Xavier, driver 12.6, runtime 12.2, sm_72) and a separately compiled 32-element CUDA vector kernel returned the expected values. Both used explicit `--device` mounts for `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/nvgpu/igpu0/{ctrl,as,channel,tsg}`, `/dev/host1x-fence` and `/dev/dri/renderD128`; the host `/usr` and `/usr/lib` were mounted read-only.
 
-The NVIDIA Container Toolkit, `--runtime nvidia` and `--gpus` remain untested; no Docker daemon configuration was changed. The broad host-library mounts and exposed device ioctls are security and portability caveats; do not treat this smoke test as a recommended deployment recipe.
+On 2026-11-14, the signature-verified Arch Linux ARM NVIDIA Container Toolkit 1.20.1 and libnvidia-container 1.20.1 packages were extracted into temporary staging, not installed. An isolated NVIDIA runtime configuration in CSV mode injected those eight real device nodes into a network-isolated BusyBox OCI bundle; a CUDA 12.6 four-element vector kernel produced its expected result. The runtime's generated OCI specification contained the corresponding device nodes and cgroup rules. The workload used the host `/usr` read-only and explicitly selected the native R36 driver library path; staging was removed after the test. Calling `run` directly bypassed NVIDIA's `create` interception, and initially choosing the wrong driver library path failed; the passing test used the NVIDIA runtime's `create` and `start` commands.
+
+On 2026-11-17 a separate Docker test used NVIDIA Container Toolkit 1.20.1 in CSV mode with a private, network-namespaced dockerd. `--runtime nvidia`, `--gpus all` and device 0 ran verified CUDA 12.6 workloads; five negative controls and measured host-state/cleanup checks passed. The earlier 2026-11-16 attempt removed host `docker0`; the later run used network-namespace safeguards. [Evidence](../research/omarchy-port/30-evidence/cuda126-docker-netns-20261117.txt). This is **not** a persistent system-daemon installation or production isolation proof: the kernel and Tegra ioctls are shared, and host-state comparisons have named limits. NVIDIA documents that CSV mode requires the NVIDIA runtime explicitly when using Docker's [`--gpus`](https://github.com/NVIDIA/nvidia-container-toolkit/blob/v1.20.1/cmd/nvidia-container-runtime/README.md#notes-on-using-the-docker-cli).
+
+On 2026-11-20 system Docker gained the explicit NVIDIA CSV routes. On 2026-11-21 [system CDI activation, rollback and re-enable](../decisions/0020-opt-in-system-docker-cdi.md) passed. With `runc` still the default, a digest-pinned Ubuntu ARM64 image verified 1024 exact CUDA outputs on each of four routes: standalone `--gpus all` and `--gpus device=0`, `--runtime nvidia`, and `--runtime nvidia --gpus all`. No-request and invalid-device controls passed. The Ubuntu image and containers were removed. Board-reboot persistence, unprivileged access and production isolation remain unverified.
 
 Security note: the nodes are `root:video 0660` (`/dev/host1x-fence` is 0666, `renderD128` 0666); joining the `docker` group is root-equivalent (SEC-08).
 
@@ -149,8 +174,7 @@ Security note: the nodes are `root:video 0660` (`/dev/host1x-fence` is 0666, `re
 | CUDX-24 false FAIL in run 1 | sanitizer trap logged by nvgpu; fixed in the suite, see section 2 |
 | CUDX-21 FAIL at 22:51 UTC | single-test run after the warm reboot (CmaFree 133 MiB): 4 of 8 `hyprctl`/`grim` probes failed, max latency 5043 ms (the 5 s probe timeout) while the CUDA load itself passed; the same check passed at 22:35 (18 probes, <= 221 ms) on the pre-reboot session. **Cause not established**: Hyprland after ReplayTests' repeated modesets, or concurrent board activity; CmaFree did not move during the test and no `drm failed to allocate buffer` line appeared (CUDX-24 PASS, 0 new lines) |
 | L1/L2 | any `cuInit` crashes |
-| cuBLAS >= 12.4 | no Volta SASS (ARCH_MISMATCH) |
-| cuDNN / TensorRT | absent |
+| cuBLAS architecture | Tested CUDA 12.6.4.1 Jetson build lacks `sm_72` and fails; 12.6.1.4 passes selected numerical checks |
 | cuDNN / TensorRT | cuDNN 9.10.2 passes tested FP32/FP16 grouped convolution and gradients; TensorRT 10.3/10.4 cannot create a builder config on L4. TensorRT 8.5.2 (CUDA 11.4) builds and runs GPU and DLA-requested engines with exact outputs; DLA placement unverified |
 | `tegrastats` power | `GPU 0mW/0mW` |
 | nvfancontrol | disabled on mainline (R35 daemon aborts); fan by kernel cooling device |
@@ -167,6 +191,71 @@ COPYFILE_DISABLE=1 tar --exclude tests -cf - -C xavier_os/validate cuda-extended
 ssh xavier 'cd ~/cuda-extended && ./run.sh --out ~/cuda-extended/out --tag board --bench /mnt/llm-models/Qwen3-8B-Q4_K_M.gguf --llama-bench ~/llama.cpp-cuda122/build-default/bin/llama-bench'
 ```
 Off-board self-test: `xavier_os/validate/cuda-extended/tests/selftest.sh`. Interface and thresholds: [`README.md`](../../xavier_os/validate/cuda-extended/README.md).
+
+## CUDA 12.6 opt-in
+
+On the L4 R36 userland, `xavier-cuda-12.6-env COMMAND ...` selects the separately installed 12.6 toolkit, native R36 driver and isolated glibc 2.35 host headers. It does not change the default `xavier-cuda-env` (12.2). The optional cuDNN, nvJPEG and NVFatbin packages are also installed in the 12.6 tree; availability of an API is not a claim of full coverage. Do not distribute the NVIDIA-derived packages.
+
+```sh
+# On the board; use a separate cache because cached binaries are not keyed by toolkit version.
+export CUDX_CUDA_HOME=/usr/local/cuda-12.6 CUDX_ENV_CMD=xavier-cuda-12.6-env
+export CUDX_EXPECT_NVCC_RELEASE=12.6
+export CUDX_CACHE="$HOME/.cache/cudx-12.6"
+./run.sh --profile mainline-l4 --only TOOLCHAIN,DEVICE,RUNTIME,LIBS,TOOLS,CONCURRENCY,SAFETY
+```
+
+The suite derives the runtime expectation from the selected toolkit (12.2 -> 12020, 12.6 -> 12060) and judges cuDNN/TensorRT
+presence against `thresholds.conf` only for the default toolkit (`DEFAULT_TOOLKIT_RELEASE=12.2`), so the CUDA 12.6 tree
+needs no `EXPECT_RUNTIME`/`EXPECT_CUDNN` overrides; an explicit environment value still wins. It also fails a driver that
+reports less than the selected runtime.
+
+The opt-in recipes live under `xavier_os/packages/cuda/`: `cuda-host-headers-2-35`, `cuda-toolkit-12-6`, `cuda-toolkit-12-6-extra`, `cudnn-9-cuda-12-6`, `nsight-compute-12-6`, `nsight-systems-12-6` and `cuda-debugger-12-6`. Build and copy only the packages you want. Capture a board snapshot, run `scripts/post-install/install_cuda126.sh` with the headers and toolkit paths first and any optional package paths after them, then capture another snapshot. The tests below cover separate parts of the pipeline; they do not replace a fresh install on a clean Xavier.
+
+On 2026-11-19 the installer was rerun on Xavier with the already-installed headers, toolkit and extra packages: pacman skipped all three as up to date and reported nothing to do ([output](../research/omarchy-port/30-evidence/cuda126-installer-idempotence-20261119.txt); snapshots [before](../research/state-snapshots/pre-cuda126-installer-idempotence-20261119.txt) / [after](../research/state-snapshots/post-cuda126-installer-idempotence-20261119.txt)). This checks the existing-install no-op path, not a fresh install or optional cuDNN/Nsight packages.
+
+The same three packages also installed into a disposable Xavier filesystem root with the existing package database copied and their three entries removed. Pacman ran in a mount namespace with only that disposable directory writable; the installed `nvcc --version` reported 12.6.85 ([output and package hashes](../research/omarchy-port/30-evidence/cuda126-isolated-install-20261119.txt), snapshots [before](../research/state-snapshots/pre-cuda126-isolated-install-20261119.txt) / [after](../research/state-snapshots/post-cuda126-isolated-install-20261119.txt); reproducer `scripts/post-install/validate_cuda126_install_root.sh`). This checks a fresh transaction against copied host dependency metadata, not a clean-system dependency install, the remote installer wrapper's fresh-install path, or GPU execution from that root.
+
+The isolated transaction was repeated with the fresh toolkit and host headers overlaid read-only into a private mount namespace. Under the build lock and thermal/RAM guard, its `nvcc` compiled the existing NVRTC test; both an `sm_72` cubin and `compute_72` PTX compiled, launched on Xavier and matched the test's expected values ([output](../research/omarchy-port/30-evidence/cuda126-isolated-install-gpu-retry-20261119.txt); snapshots [before](../research/state-snapshots/pre-cuda126-isolated-install-gpu-retry-20261119.txt) / [after](../research/state-snapshots/post-cuda126-isolated-install-gpu-retry-20261119.txt)). The first attempt stopped before compilation because `/tmp` was read-only; the validator now provides a private writable `/tmp`. The test still uses the host driver, host dependencies and copied package database, so it is not a clean-system installation or full installer-pipeline proof.
+
+The [installer-flow run](../research/omarchy-port/30-evidence/cuda126-installer-flow-20261119.txt) additionally executed the actual `install_cuda126.sh` package checks and installation command in the disposable root, then repeated the guarded cubin and PTX GPU checks successfully. Its outer SSH connection was real; its inner SSH and sudo commands were simulated, and pacman was redirected to the isolated root. The host's package metadata and driver were still used, so this is not a clean-system or real remote-wrapper end-to-end test. Snapshots [before](../research/state-snapshots/pre-cuda126-installer-flow-20261119.txt) / [after](../research/state-snapshots/post-cuda126-installer-flow-20261119.txt).
+
+The [expanded installer-flow run](../research/omarchy-port/30-evidence/cuda126-expanded-install-root-20261120.txt) added cuDNN 9.10.2 and Nsight Compute 2024.3.2.3 to the same disposable-root transaction. Freshly installed NVRTC produced and ran verified `sm_72` cubin and PTX, and cuDNN FP32/FP16 convolutions matched CPU results. Nsight's executable was present but was not run from that root. Snapshots [before](../research/state-snapshots/pre-cuda126-expanded-install-root-20261120.txt) / [after](../research/state-snapshots/post-cuda126-expanded-install-root-20261120.txt). The host dependency database and driver and simulated inner SSH remain limitations; this is not a pristine-system install.
+
+The [six-package disposable-root run](../research/omarchy-port/30-evidence/cuda126-disposable-rollback-fixed-20261120.txt) additionally installed Nsight Systems, repeated the NVRTC and cuDNN GPU checks, then removed all six packages from that root without dependency overrides; the host installation was not removed. An [earlier five-package removal attempt](../research/omarchy-port/30-evidence/cuda126-disposable-rollback-20261120.txt) correctly refused because the copied host database still listed Nsight Systems as dependent on the toolkit. This is not proof of rollback on a real installed root.
+
+The [live six-package installer rerun](../research/omarchy-port/30-evidence/cuda126-six-package-idempotence-20261120.txt) used the real SSH and sudo wrapper: pacman skipped all six packages, and the installed versions and default toolkit link were unchanged. This covers idempotence for the full package set, not a pristine installation. Snapshots [before](../research/state-snapshots/pre-cuda126-six-package-idempotence-20261120.txt) / [after](../research/state-snapshots/post-cuda126-six-package-idempotence-20261120.txt).
+
+The [fresh Arch Linux ARM container test](../research/omarchy-port/30-evidence/cuda126-fresh-root-20261120.txt) started with none of those six packages installed and no copy of the Xavier package database. In a network-disabled container on build-host, pacman installed them with pinned GCC 12 and the pinned ALARM snapshot. `nvcc` 12.6.85 compiled a CUDA kernel to `sm_72` cubin, `cuobjdump` verified its architecture and function, and dependency-checked removal of the six packages left GCC 12 installed. This directly exercises package dependency resolution without the live board's package set; there was no GPU or R36 driver in that container.
+
+Optional GPU debugging: `cuda-debugger-12-6` packages the SHA-256-pinned Jetson backend privately under `/opt/xavier-cuda-debugger/12.6/lib`. It adds `xavier-cuda-12.6-gdb`, not a system library search path. See the [rebuild and verification procedure](../../xavier_os/REPRODUCE.md#optional-cuda-126-gpu-debugger). Xavier's [installed-package test](../research/omarchy-port/30-evidence/cuda126-debugger-installed-20261120.txt) passed a real `sm_72` kernel breakpoint and verified block/thread focus and the kernel argument as an ordinary user. Core dumps and remote debugging were not tested.
+
+The [seven-package disposable-root test](../research/omarchy-port/30-evidence/cuda126-seven-package-20261120.txt) now includes the debugger. The installer rejected swapped headers/toolkit inputs before installing anything. In the correct order it installed all seven packages, passed the NVRTC cubin and PTX GPU checks and cuDNN FP32/FP16 checks, and removed the packages without dependency overrides while leaving the host installation in place. An [earlier six-package run after debugger installation](../research/omarchy-port/30-evidence/cuda126-installer-order-20261120.txt) correctly refused to remove the toolkit while the copied database still listed the debugger as a dependent. Snapshots [before](../research/state-snapshots/pre-cuda126-seven-package-20261120.txt) / [after](../research/state-snapshots/post-cuda126-seven-package-20261120.txt).
+
+The [live seven-package wrapper check](../research/omarchy-port/30-evidence/cuda126-live-seven-package-20261120.txt) rejected swapped required packages with exit 2 over real SSH. In the correct order pacman skipped all seven; the installed versions and default CUDA link were unchanged. Snapshots [before](../research/state-snapshots/pre-cuda126-live-seven-package-20261120.txt) / [after](../research/state-snapshots/post-cuda126-live-seven-package-20261120.txt).
+
+The [exact-artifact replay](../research/omarchy-port/30-evidence/cuda126-rebuilt-gpu-20261120.txt) repeated the disposable-root test with the four byte-identical builder outputs from `xavier_os/lock/artifacts.lock` and the earlier Nsight packages. All four hashes matched on Xavier. The seven-package transaction, NVRTC cubin/PTX GPU results, cuDNN FP32/FP16 results and dependency-checked removal passed again. The running installation was not replaced. Snapshots [before](../research/state-snapshots/pre-cuda126-rebuilt-gpu-20261120.txt) / [after](../research/state-snapshots/post-cuda126-rebuilt-gpu-20261120.txt).
+
+The [two rebuilt Nsight packages](../research/omarchy-port/30-evidence/cuda126-nsight-repro-20261121.txt) were also byte-identical across both builds. On Xavier, the [hash-verified extracted binaries](../research/omarchy-port/30-evidence/cuda126-nsight-rebuilt-profiler-20261121.txt) passed `TOOL-15` and `TOOL-16` without replacing the installed packages. Nsight Systems, as the ordinary user, recorded exactly five `axpy_k` launches and one `scale_k<4>` launch. Nsight Compute, as root with no clock or cache control, reported grid 8, block 128 and positive duration for each of the five `axpy_k` launches. This covers CLI profiling, not the GUI or unprivileged access to hardware counters. Snapshots [before](../research/state-snapshots/pre-nsight-rebuilt-profiler-20261121.txt) / [after](../research/state-snapshots/post-nsight-rebuilt-profiler-20261121.txt).
+
+For a native inference smoke test, build the pinned benchmark on the board from the workstation, then supply an existing GGUF model:
+
+```sh
+XAVIER_HOST=xavier bash scripts/llm/build_llama_cuda126.sh
+ssh xavier 'xavier-cuda-12.6-env /var/tmp/xavier-cuda126-stage/llama/build/bin/llama-bench -m /mnt/llm-models/Qwen3-8B-Q4_K_M.gguf -ngl 99 -fa 1 -p 128 -n 16 -r 1'
+```
+
+The measured single run and the GCC 12 link requirements are in [report 37](../research/omarchy-port/37-cuda-126-native.md); results under concurrent builds are not a performance baseline.
+
+For the experimental NCCL source build and single-rank GPU smoke test, run `XAVIER_HOST=xavier bash scripts/llm/build_nccl_cuda126.sh`; the pinned 2.30.7 replay is `XAVIER_HOST=xavier NCCL_BUILD_MODE=canonical NCCL_DETACH=1 bash scripts/llm/build_nccl230_cuda126.sh`. Both keep the build on the board and verify AllReduce and CUDA graph replay with changing inputs. Multi-rank coverage comes from `scripts/llm/xavier_nccl/nccl_multirank_board.sh`; on this one board it is same-GPU only, and byte-identical library comparison additionally needs `scripts/llm/xavier_nccl/normalize_module_id.py` plus a relink (see `xavier_os/REPRODUCE.md`).
+
+The optional Tegra Nsight Systems CLI is selected by the same environment. As the ordinary board user, capture a CUDA trace and report its GPU kernels:
+
+```sh
+xavier-cuda-12.6-env nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none --output=/tmp/xavier-trace /path/to/cuda-program
+xavier-cuda-12.6-env nsys stats --report cuda_gpu_kern_sum /tmp/xavier-trace.nsys-rep
+```
+
+This particular CUDA trace was verified without root. GUI and other tracing features remain untested.
 
 ## Evidence files ([`cuda-evidence/`](./cuda-evidence/))
 

@@ -281,6 +281,24 @@ The CUDA/EGL interop test passed on 2026-11-19 using the staged NVIDIA EGL users
 
 Pass `--imaging` to add NPP and nvJPEG numerical, encode/decode and pipeline cases, or `--imaging-only` to run just those cases. Both development components are required. The runner uses a shared CUDA runtime and checks resolved library paths.
 
+### 2026-11-23 full-suite re-run: shipped DEFAULT and the opt-in 12.6 toolkit
+
+The suite grew to 29 checks (CUDX-28 runtime API surface: pitched 2-D copies, `cudaMemsetAsync`, texture objects,
+`cudaGraphExecUpdate`, 4 host threads, `cudaDeviceReset`; CUDX-29 cuDNN softmax/activations/pooling/inference batchnorm)
+and the runtime expectation now follows the selected toolkit. Runs on the board, from a copy of `xavier_os/validate/cuda-extended`:
+
+| where | toolkit | result | evidence |
+|---|---|---|---|
+| L4 `6.18.63-xavier3-gpu` (shipped DEFAULT, Hyprland, stress + session + llama-bench) | 12.2 | **26 pass / 0 fail / 1 warn / 2 skip** (285 s) | [`cuda-evidence/20261123T220712Z-*`](./cuda-evidence/20261123T220712Z-6.18.63-xavier3-gpu-mainline-l4-cuda-extended.tsv) |
+| L4, same boot (session + llama-bench, no stress) | 12.6 | 26 pass / 1 fail / 1 warn / 1 skip (288 s) | [`cuda-evidence/20261123T221201Z-*`](./cuda-evidence/20261123T221201Z-6.18.63-xavier3-gpu-mainline-l4-cuda-extended.tsv) |
+| L5 `6.18.63-xavier4k-gpu` (64 KiB test kernel) | 12.6 | 25 pass / 0 fail / 1 warn / 3 skip (199 s) | run log in the 2026-11-23 session; GDS page (report 39) |
+
+Skips are cuDNN-dependent checks on the 12.2 tree (no cuDNN there) and the `--no-stress`/`--no-session` opt-outs. The only
+WARN is CUDX-04 (iGPU `cudaMemPrefetchAsync`/`cudaMemAdvise` return error 101; data paths pass). The 12.6 FAIL was CUDX-21:
+the output had blanked (DPMS off) and `grim` cannot screencopy a blanked output; `hyprctl` answered in 73 ms and capture
+returned (185 ms) after a display wake. CUDX-21 now wakes the output or SKIPs with that reason, and passed on re-run
+(18 probes, max 210 ms). Numbers: pp512 149.62 (12.2) / 149.49 (12.6), tg128 8.77 / 8.84.
+
 ## 8. Native Xavier FlashAttention
 
 Goal: native, optimized `sm_72` forward and backward, then real PyTorch integration. The initial low-level ABI is FP16, dense, fixed-length attention with optional causal masking and FP32 accumulation; it is **not** a full FlashAttention compatibility claim. PyTorch dispatch, arbitrary masks, variable-length sequences, dropout/Philox, GQA/MQA, supported dtypes and performance remain separate requirements. Upstream FlashAttention-2 targets newer GPUs; community Volta references include [ai-bond/flash-attention-v100](https://github.com/ai-bond/flash-attention-v100) and [xormal/V100-SM_70-Flash-Attn-2-v1](https://github.com/xormal/V100-SM_70-Flash-Attn-2-v1). Review provenance and licences before reusing any code.
