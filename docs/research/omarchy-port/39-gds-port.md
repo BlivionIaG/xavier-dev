@@ -433,3 +433,37 @@ Board state after the run (2026-11-23T22:11 board time): a plain reboot landed o
 `RETRY_COUNT_A=3`, 0 failed units, `arch-mainline-L4`'s `LINUX` line still the xavier3-gpu Image; L5 keeps the
 64 KiB kernel (`6.18.63-xavier4k-gpu`, modules `/usr/lib/modules/6.18.63-xavier4k-gpu`, label rewritten in place).
 Snapshot: `docs/research/state-snapshots/post-64k-l5-cycle-20261123.txt`.
+
+## 9. If we port it ourselves: what is on the table, and what it is worth
+
+Everything the official path needs is open except the userspace library: our NVMe→nvfs DMA-ops hook (`0003`),
+the Tegra `nv-p2p` (source, now with `0408`), and `nvidia-fs`/`nvfs` 2.31.5 (source). The client ABI is small:
+`NVFS_IOCTL_MAP` takes `{gpuvaddr, cpuvaddr, size, pdevinfo}`, `NVFS_IOCTL_READ/WRITE` takes
+`{cpuvaddr, offset, size, file_args{inum,majdev,devptroff}, fd, sync}` (`nvfs-core.h:91-128`). A minimal synchronous
+read/write client (FIEMAP for `devptroff`, CUDA VMM to give the buffer a CPU/GPU address pair, ioctls, fences) is
+300-600 lines, 1-2 weeks with hardening; the risk is ABI assumptions (shadow/bounce semantics, fences, IOMMU
+behaviour) that only show up under load, and any mistake means silent data corruption.
+
+Before spending that, the value was measured on the same NVMe file (`/home/user/gds-bench.bin`, 512 MiB, XAVIER
+`MODE_15W_DESKTOP`, `xavier_os/validate/gds/xcufile_zerocopy_probe.c`):
+
+| path | 4 MiB IO | 16 MiB | 32 MiB | 64 MiB |
+|---|---|---|---|---|
+| A: O_DIRECT → pinned host memory with a GPU UVA alias (**zero copies**) | 1.24 GiB/s | 1.25 | 1.49 | **1.51** |
+| B: O_DIRECT → bounce → `cuMemcpyHtoD` (what the cufile POSIX fallback does) | 0.90 | 0.94 | 1.05 | 1.21 |
+| C: page-cache pread → host (reference) | 2.3-4.3 (warm) | | | |
+
+Device ceiling on this board: single-thread `dd iflag=direct bs=32M` 1.9 GB/s, four in parallel ~2.3 GB/s
+aggregate. So:
+
+- **A port cannot beat the NVMe**, and the copy-free path that needs **no** nvfs, p2p or cufile already delivers
+  ~84 % of the single-thread device rate with a 40-line loop. On Tegra the GPU reads the same DRAM, so "direct to
+  GPU memory" is exactly this buffer with a device alias.
+- A `mini-cufile` would add: reads straight into a GPU-VA-only buffer (no host alias), queue depth/async, and the
+  `cuFile` API shape for software that already calls it. Its unique throughput headroom over A is small (the copy
+  it removes costs 0.3-0.4 GiB/s here).
+
+Recommendation: ship the zero-copy loader pattern (pinned buffer + `O_DIRECT` + device alias, e.g. as
+`xavier_os/validate/gds/xcufile_zerocopy_probe.c` grown into a small loader API) as the GDS-equivalent of this
+board; treat `mini-cufile` as a separate, optional project only if a real consumer needs GPU-VA-direct IO. Either
+way the kernel prerequisites stay in the tree (`0407`, `0408`, `VARIANT=gds64k`).
