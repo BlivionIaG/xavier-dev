@@ -133,6 +133,7 @@ expect CUDX-21 SKIP "(--no-session)"
 expect CUDX-26 SKIP "(cuDNN absent)"
 expect CUDX-28 PASS
 expect CUDX-29 SKIP "(cuDNN absent)"
+expect CUDX-30 PASS
 if command -v python3 >/dev/null; then python3 -c "import json; d=json.load(open('$T/g.json')); assert d['schema']==1 and d['tool']=='xavier-cuda-extended' and d['profile']=='mainline-l4' and d['results'][1]['cma_free_before_kb']==400000"; assert "JSON schema and CmaFree fields" $?; fi
 head -1 "$T/g.tsv" | grep -q $'^id\tgroup\tseverity\tstatus\tseconds\tdetail'; assert "TSV header" $?
 ls -d "$T"/cuda-extended.* >/dev/null 2>&1 && t_bad "work directory not removed on exit" || t_ok
@@ -248,6 +249,7 @@ STUB_PID=$$ STUB_DPMS=false suite "$FIX_L4" --profile mainline-l4 --only CUDX-21
 echo "== multi-process"
 STUB_FAIL=t_streams suite "$FIX_L4" --profile mainline-l4 --only CUDX-18; expect CUDX-18 FAIL "(both processes fail)"
 STUB_FAIL=t_api suite "$FIX_L4" --profile mainline-l4 --only CUDX-28; expect CUDX-28 FAIL "(a failing feature program is a FAIL)"; [[ $RC == 1 ]]; assert "CUDX-28 failure exits 1" $?
+STUB_FAIL=t_driver suite "$FIX_L4" --profile mainline-l4 --only CUDX-30; expect CUDX-30 FAIL "(driver API failure)"
 suite "$FIX_L4" --profile mainline-l4 --only CUDX-18; expect CUDX-18 PASS
 
 echo "== memory stress arguments"

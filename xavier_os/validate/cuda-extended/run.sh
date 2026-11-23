@@ -245,7 +245,7 @@ info() { printf 'info\t%s\n' "${*//$'\n'/ }" >>"$_REC"; }
 
 # ---- building and running the programs --------------------------------------------------------------------------------------------------
 declare -A LIBS=([t_cufft]="-lcufft" [t_curand]="-lcurand" [t_cusparse]="-lcusparse" [t_cusolver]="-lcusolver -lcublas -lcusparse" [t_cublas]="-lcublas -lcublasLt"
-  [t_nvrtc]="-lnvrtc -L$CUDA_HOME/lib64/stubs -lcuda" [t_vmm_ipc]="-L$CUDA_HOME/lib64/stubs -lcuda" [t_cudnn]="-lcudnn" [t_cudnn_ext]="-lcudnn")
+  [t_nvrtc]="-lnvrtc -L$CUDA_HOME/lib64/stubs -lcuda" [t_vmm_ipc]="-L$CUDA_HOME/lib64/stubs -lcuda" [t_cudnn]="-lcudnn" [t_cudnn_ext]="-lcudnn" [t_driver]="-L$CUDA_HOME/lib64/stubs -lcuda")
 build_prog() { # build_prog NAME: compiles data/NAME.cu once (cached by content hash); returns 1 and leaves NAME.build.log on failure
   local n=$1 src=$DATA/$1.cu libs=${LIBS[$1]:-} sh exe
   [[ -r $src ]] || { echo "no source $src" >"$WORK/$n.build.log"; return 1; }
@@ -385,6 +385,7 @@ chk_CUDX_12() { run_simple t_cusolver 180; }
 chk_CUDX_13() { run_simple t_cublas 240; }
 chk_CUDX_27() { run_simple t_vmm_ipc 120; }
 chk_CUDX_28() { run_simple t_api 240; }
+chk_CUDX_30() { run_simple t_driver 180; }
 chk_CUDX_29() {
   if ! find_one 'libcudnn.so*' >/dev/null; then na "cuDNN absent for selected toolkit"; return 0; fi
   run_simple t_cudnn_ext 180

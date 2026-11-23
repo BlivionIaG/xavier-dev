@@ -78,6 +78,7 @@ profiles here are `primary rescue mainline-l3 mainline-l4`), so the same tooling
 | CUDX-27 | RUNTIME | VMM GPU allocation and interprocess event shared with another CUDA process | event synchronizes GPU writes and imported data matches; SKIP when VMM or fd export is unsupported |
 | CUDX-28 | RUNTIME | Runtime API surface frameworks rely on: pitched 2-D copies, `cudaMemsetAsync`, a texture object read by a kernel, `cudaGraphExecUpdate` of a kernel parameter, four host threads with their own streams, then `cudaDeviceReset` and re-init | every result verified on the host; the reset cycle must re-initialise cleanly |
 | CUDX-29 | LIBS | cuDNN beyond convolution: softmax (channel), relu/sigmoid/tanh, average and max pooling, inference batchnorm | all outputs match the CPU reference within 1e-5; SKIP when cuDNN is absent |
+| CUDX-30 | RUNTIME | CUDA driver API (`cu*`) surface: two primary-context retains, push/pop across threads, pitched alloc + `cuMemcpy2D`, `cuMemsetD32Async`, `cuStreamWriteValue32`/`WaitValue32` ordering, an explicit memory pool with an attribute round trip, `cuGetProcAddress` | every result verified on the host; the two retains return the same context and the second thread allocates through a pushed context |
 
 The uncapped llama-bench figure 243.22 / 11.46 (report 21 E3b, before the GPU cap existed) is **not** a baseline.
 
