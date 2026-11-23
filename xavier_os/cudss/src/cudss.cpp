@@ -650,11 +650,9 @@ extern "C" cudssStatus_t cudssDataDestroy(cudssHandle_t handle, cudssData_t solv
 extern "C" cudssStatus_t cudssDataSet(cudssHandle_t handle, cudssData_t data, cudssDataParam_t param, void* value,
                                       size_t sizeInBytes) {
   if (handle == nullptr || data == nullptr || value == nullptr) return CUDSS_STATUS_INVALID_VALUE;
-  if (param == CUDSS_DATA_USER_PERM) {
-    if (sizeInBytes != static_cast<size_t>(data->n) * sizeof(int32_t) || data->n == 0) return CUDSS_STATUS_INVALID_VALUE;
-    data->perm.assign(as<const int32_t>(value), as<const int32_t>(value) + data->n);
-    return CUDSS_STATUS_SUCCESS;
-  }
+  // A user-provided permutation would have to be honoured by the backend, which chooses its own ordering; storing
+  // it and ignoring it would silently change the result, so it is refused instead.
+  if (param == CUDSS_DATA_USER_PERM) return CUDSS_STATUS_NOT_SUPPORTED;
   return CUDSS_STATUS_NOT_SUPPORTED;
 }
 

@@ -263,6 +263,15 @@ int main() {
     cudaFree(d_col_gen);
   }
 
+  // A user permutation is refused rather than silently ignored.
+  {
+    std::vector<int32_t> perm(n);
+    for (int i = 0; i < n; ++i) perm[i] = i;
+    check(cudssDataSet(handle, data, CUDSS_DATA_USER_PERM, perm.data(), perm.size() * sizeof(int32_t)) ==
+              CUDSS_STATUS_NOT_SUPPORTED,
+          "CUDSS_DATA_USER_PERM is refused (never silently ignored)");
+  }
+
   // Unsupported requests are reported, never approximated.
   cudssMatrix_t H = nullptr;
   check(cudssMatrixCreateCsr(&H, n, n, static_cast<int64_t>(sys.col_idx.size()), d_row, nullptr, d_col, d_val,
