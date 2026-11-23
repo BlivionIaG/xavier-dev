@@ -44,6 +44,7 @@ sha256sum "$HERE/include/cudss.h" "$HERE/src/cudss.cpp" "$HERE/tests/t_cudss_abi
 echo "== building libcudss.so.0"
 "$NVCC" "${FLAGS[@]}" -shared \
   "$CORE/xavier_sparse_symbolic.cpp" "$CORE/xavier_sparse_cholesky.cu" "$HERE/src/cudss.cpp" \
+  -lcusolver -lcusparse \
   -o "$BUILD/libcudss.so.0"
 ln -sf libcudss.so.0 "$BUILD/libcudss.so"
 

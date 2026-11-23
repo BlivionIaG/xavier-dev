@@ -8,6 +8,8 @@
 //
 // Owner: CudaExtended. Build: xavier_os/cudss/build.sh. Tests: xavier_os/cudss/tests.
 #include "cudss.h"
+#include <cusolverSp.h>
+#include <cusparse.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -137,6 +139,10 @@ struct cudssData {
   size_t tri_nnz = 0;         // entries in the input triangle
   cudssMatrixType_t mtype = CUDSS_MTYPE_GENERAL;
   FactorPrecision precision = FactorPrecision::Fp64;
+  // general (unsymmetric) path: cuSOLVER's host sparse LU, which factorizes inside every solve
+  bool general = false;
+  cusolverSpHandle_t sp = nullptr;
+  std::vector<double> lu_values;
   std::unique_ptr<CholeskySolver> chol;
   std::unique_ptr<LdltSolver> ldlt;
   bool has_factor = false;
@@ -145,6 +151,7 @@ struct cudssData {
   std::vector<void*> exported;
   ~cudssData() {
     for (void* p : exported) cudaFree(p);
+    if (sp) cusolverSpDestroy(sp);
   }
 };
 
@@ -239,7 +246,10 @@ cudssStatus_t analyse(cudssData_t d, const cudssMatrix_t input, const cudssConfi
   std::vector<int> row_ptr, col_idx;
   cudssStatus_t st = matrix_csv_to_host(input, row_ptr, col_idx);
   if (st != CUDSS_STATUS_SUCCESS) return st;
-  if (input->mtype != CUDSS_MTYPE_SPD && input->mtype != CUDSS_MTYPE_SYMMETRIC) return CUDSS_STATUS_NOT_SUPPORTED;
+  const bool general = input->mtype == CUDSS_MTYPE_GENERAL;
+  if (!general && input->mtype != CUDSS_MTYPE_SPD && input->mtype != CUDSS_MTYPE_SYMMETRIC)
+    return CUDSS_STATUS_NOT_SUPPORTED;
+  if (general && input->mview != CUDSS_MVIEW_FULL) return CUDSS_STATUS_NOT_SUPPORTED;
 
   std::vector<int> tri_map, tri_mirror;
   if (input->mview == CUDSS_MVIEW_FULL) {
@@ -292,6 +302,32 @@ cudssStatus_t analyse(cudssData_t d, const cudssMatrix_t input, const cudssConfi
   const FactorPrecision precision = input->value_type == CUDA_R_32F ? FactorPrecision::Fp32 : FactorPrecision::Fp64;
   const Ordering ordering = ordering_from(cfg);
   const int n = static_cast<int>(input->nrows);
+  if (general) {
+    if (d->sp == nullptr && cusolverSpCreate(&d->sp) != CUSOLVER_STATUS_SUCCESS) {
+      d->sp = nullptr;
+      return CUDSS_STATUS_ALLOC_FAILED;
+    }
+    d->chol.reset();
+    d->ldlt.reset();
+    d->general = true;
+    d->lu_values.clear();
+    d->has_factor = false;
+    d->lu_nnz = 0;
+    d->npivots = 0;
+    d->inertia[0] = d->inertia[1] = 0;
+    d->perm.clear();
+    d->diag.clear();
+    d->n = n;
+    d->row_ptr = std::move(row_ptr);
+    d->col_idx = std::move(col_idx);
+    d->tri_map = std::move(tri_map);
+    d->tri_mirror = std::move(tri_mirror);
+    d->tri_nnz = static_cast<size_t>(input->nnz);
+    d->mtype = input->mtype;
+    d->precision = precision;
+    return CUDSS_STATUS_SUCCESS;
+  }
+  d->general = false;
   try {
     if (input->mtype == CUDSS_MTYPE_SPD) {
       d->chol.reset(new CholeskySolver(n, row_ptr.data(), col_idx.data(), ordering, precision));
@@ -321,7 +357,7 @@ cudssStatus_t analyse(cudssData_t d, const cudssMatrix_t input, const cudssConfi
 }
 
 cudssStatus_t factorize(cudssData_t d, const cudssMatrix_t input) {
-  if (!d->chol && !d->ldlt) return CUDSS_STATUS_NOT_INITIALIZED;
+  if (!d->chol && !d->ldlt && !d->general) return CUDSS_STATUS_NOT_INITIALIZED;
   std::vector<double> tri;
   cudssStatus_t st = matrix_values_to_host_f64(input, tri);
   if (st != CUDSS_STATUS_SUCCESS) return st;
@@ -330,6 +366,12 @@ cudssStatus_t factorize(cudssData_t d, const cudssMatrix_t input) {
   for (size_t t = 0; t < tri.size(); ++t) {
     values[static_cast<size_t>(d->tri_map[t])] = tri[t];
     if (d->tri_mirror[t] >= 0) values[static_cast<size_t>(d->tri_mirror[t])] = tri[t];
+  }
+  if (d->general) {
+    d->lu_values = values;
+    d->has_factor = true;  // cuSOLVER factorizes inside every solve
+    d->lu_nnz = static_cast<int64_t>(values.size());
+    return CUDSS_STATUS_SUCCESS;
   }
   try {
     if (d->chol) {
@@ -366,6 +408,33 @@ cudssStatus_t solve(cudssData_t d, const cudssConfig_t cfg, const cudssMatrix_t 
   if (st != CUDSS_STATUS_SUCCESS) return st;
   if (rows != d->n) return CUDSS_STATUS_INVALID_VALUE;
   std::vector<double> x(b.size(), 0.0);
+  if (d->general) {
+    if (d->lu_values.empty()) return CUDSS_STATUS_NOT_INITIALIZED;
+    cusparseHandle_t cs = nullptr;
+    cusparseMatDescr_t descr = nullptr;
+    if (cusparseCreate(&cs) != CUSPARSE_STATUS_SUCCESS) return CUDSS_STATUS_ALLOC_FAILED;
+    if (cusparseCreateMatDescr(&descr) != CUSPARSE_STATUS_SUCCESS) {
+      cusparseDestroy(cs);
+      return CUDSS_STATUS_ALLOC_FAILED;
+    }
+    cusparseSetMatType(descr, CUSPARSE_MATRIX_TYPE_GENERAL);
+    cusparseSetMatIndexBase(descr, CUSPARSE_INDEX_BASE_ZERO);
+    const int n = d->n;
+    cudssStatus_t out = CUDSS_STATUS_SUCCESS;
+    for (int64_t k = 0; k < cols && out == CUDSS_STATUS_SUCCESS; ++k) {
+      int singular = 0;
+      const cusolverStatus_t cst = cusolverSpDcsrlsvluHost(
+          d->sp, n, static_cast<int>(d->col_idx.size()), descr, d->lu_values.data(), d->row_ptr.data(),
+          d->col_idx.data(), b.data() + static_cast<size_t>(k) * static_cast<size_t>(ld), 0.0, 0,
+          x.data() + static_cast<size_t>(k) * static_cast<size_t>(ld), &singular);
+      // cuSOLVER reports -1 for a nonsingular factorization and the row index of the singular pivot otherwise.
+      if (cst != CUSOLVER_STATUS_SUCCESS || singular >= 0) out = CUDSS_STATUS_EXECUTION_FAILED;
+    }
+    cusparseDestroyMatDescr(descr);
+    cusparseDestroy(cs);
+    if (out != CUDSS_STATUS_SUCCESS) return out;
+    return dense_from_host_f64(solution, x, rows, cols, solution->ld > 0 ? solution->ld : solution->nrows);
+  }
   try {
     if (cfg != nullptr && cfg->ir_n_steps > 0) {
       if (d->chol)

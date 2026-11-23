@@ -72,8 +72,10 @@ f32/f64, int32, FULL and one-triangle views, SPD/SYMMETRIC, all phases and combi
 Rejected with `NOT_SUPPORTED`: general/Hermitian/complex, 64-bit indices, batches, hybrid memory, matching,
 distributed. Evidence: `docs/research/omarchy-port/41-cudss-compat-first-sample-20261124.txt`.
 
-Next phases: general LU (via `cusolverRf`) with pivoting, complex and 64-bit indices, batches, then the
-distributed interface on the same-GPU NCCL harness.
+The general (unsymmetric) path followed the same day using cuSOLVER's host sparse LU
+(`cusolverSp*csrlsvluHost`, singularity reported), with the 30-check ABI test covering an unsymmetric system.
+Next phases: a factor-reusing LU (`cusolverRf`), complex and 64-bit indices, batches, then the distributed
+interface on the same-GPU NCCL harness.
 
 ## Consequences
 

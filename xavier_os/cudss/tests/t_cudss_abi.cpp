@@ -102,6 +102,32 @@ static void* to_device(const void* host, size_t bytes) {
   return d;
 }
 
+// Unsymmetric tridiagonal: diagonal 4, super-diagonal -1, sub-diagonal -2 (strictly diagonally dominant).
+static System make_unsymmetric(int n) {
+  System s;
+  s.n = n;
+  s.row_ptr.resize(n + 1);
+  int nnz = 0;
+  for (int i = 0; i < n; ++i) {
+    s.row_ptr[i] = nnz;
+    if (i > 0) {
+      s.col_idx.push_back(i - 1);
+      s.values.push_back(-2.0);
+      ++nnz;
+    }
+    s.col_idx.push_back(i);
+    s.values.push_back(4.0);
+    ++nnz;
+    if (i + 1 < n) {
+      s.col_idx.push_back(i + 1);
+      s.values.push_back(-1.0);
+      ++nnz;
+    }
+  }
+  s.row_ptr[n] = nnz;
+  return s;
+}
+
 int main() {
   int devices = 0;
   if (cudaGetDeviceCount(&devices) != cudaSuccess || devices < 1) {
@@ -207,15 +233,45 @@ int main() {
   st = cudssExecute(handle, CUDSS_PHASE_REFACTORIZATION, config, data, A, nullptr, nullptr);
   check(st != CUDSS_STATUS_SUCCESS, "a non-SPD factorization is rejected", static_cast<double>(st));
 
+  // General (unsymmetric) path: cuSOLVER host sparse LU, validated against the dense reference.
+  {
+    System gen = make_unsymmetric(n);
+    double* d_val_gen = static_cast<double*>(to_device(gen.values.data(), gen.values.size() * sizeof(double)));
+    int* d_col_gen = static_cast<int*>(to_device(gen.col_idx.data(), gen.col_idx.size() * sizeof(int)));
+    cudssMatrix_t Agen = nullptr;
+    cudssData_t dgen = nullptr;
+    check(cudssMatrixCreateCsr(&Agen, n, n, static_cast<int64_t>(gen.col_idx.size()), d_row, nullptr, d_col_gen,
+                               d_val_gen, CUDA_R_32I, CUDA_R_64F, CUDSS_MTYPE_GENERAL, CUDSS_MVIEW_FULL,
+                               CUDSS_BASE_ZERO) == CUDSS_STATUS_SUCCESS,
+          "create a GENERAL (unsymmetric) matrix");
+    check(cudssDataCreate(handle, &dgen) == CUDSS_STATUS_SUCCESS, "cudssDataCreate for the general case");
+    cudaMemset(d_x, 0, b.size() * sizeof(double));
+    st = cudssExecute(handle,
+                      static_cast<cudssPhase_t>(CUDSS_PHASE_ANALYSIS | CUDSS_PHASE_FACTORIZATION | CUDSS_PHASE_SOLVE),
+                      config, dgen, Agen, X, B);
+    check(st == CUDSS_STATUS_SUCCESS, "general LU analysis+factorization+solve", static_cast<double>(st));
+    if (st == CUDSS_STATUS_SUCCESS) {
+      std::vector<double> got3(static_cast<size_t>(n) * nrhs), want3 = dense_solve(gen, b, nrhs);
+      cudaMemcpy(got3.data(), d_x, got3.size() * sizeof(double), cudaMemcpyDeviceToHost);
+      double md = 0;
+      for (size_t i = 0; i < got3.size(); ++i) md = std::max(md, std::fabs(got3[i] - want3[i]));
+      check(md < 1e-9, "general solution matches the dense reference", md);
+    }
+    cudssMatrixDestroy(Agen);
+    cudssDataDestroy(handle, dgen);
+    cudaFree(d_val_gen);
+    cudaFree(d_col_gen);
+  }
+
   // Unsupported requests are reported, never approximated.
-  cudssMatrix_t G = nullptr;
-  check(cudssMatrixCreateCsr(&G, n, n, static_cast<int64_t>(sys.col_idx.size()), d_row, nullptr, d_col, d_val,
-                             CUDA_R_32I, CUDA_R_64F, CUDSS_MTYPE_GENERAL, CUDSS_MVIEW_FULL,
+  cudssMatrix_t H = nullptr;
+  check(cudssMatrixCreateCsr(&H, n, n, static_cast<int64_t>(sys.col_idx.size()), d_row, nullptr, d_col, d_val,
+                             CUDA_R_32I, CUDA_R_64F, CUDSS_MTYPE_HERMITIAN, CUDSS_MVIEW_FULL,
                              CUDSS_BASE_ZERO) == CUDSS_STATUS_SUCCESS,
-        "create a GENERAL matrix");
-  check(cudssExecute(handle, CUDSS_PHASE_ANALYSIS, config, data, G, nullptr, nullptr) == CUDSS_STATUS_NOT_SUPPORTED,
-        "GENERAL matrices are NOT_SUPPORTED");
-  cudssMatrixDestroy(G);
+        "create a HERMITIAN matrix");
+  check(cudssExecute(handle, CUDSS_PHASE_ANALYSIS, config, data, H, nullptr, nullptr) == CUDSS_STATUS_NOT_SUPPORTED,
+        "HERMITIAN matrices are NOT_SUPPORTED");
+  cudssMatrixDestroy(H);
 
   cudssMatrix_t A64 = nullptr;
   check(cudssMatrixCreateCsr(&A64, n, n, static_cast<int64_t>(sys.col_idx.size()), d_row, nullptr, d_col, d_val,

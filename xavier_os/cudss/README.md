@@ -34,16 +34,17 @@ nvcc -std=c++17 -x cu -gencode arch=compute_72,code=sm_72 --cudart shared -ccbin
 |---|---|
 | `CUDSS_MTYPE_SPD`, CSR, f32/f64, int32, base 0 | Cholesky via the `sm_72` backend |
 | `CUDSS_MTYPE_SYMMETRIC`, same storage | unpivoted LDLᵀ (SPD, negative definite, quasi-definite), inertia available |
-| `CUDSS_MVIEW_UPPER` / `_LOWER` | expanded to the full symmetric pattern |
+| `CUDSS_MTYPE_GENERAL`, CSR, f32/f64, FULL view | LU via cuSOLVER's host sparse LU (`cusolverSp*csrlsvluHost`, singularity reported), solved per right-hand side; there is no factor reuse between solves yet |
+| `CUDSS_MVIEW_UPPER` / `_LOWER` | expanded to the full symmetric pattern (SPD/SYMMETRIC only) |
 | phases | `ANALYSIS`, `FACTORIZATION`, `REFACTORIZATION`, `SOLVE`, and their bitwise combinations |
 | config | all 17 `CUDSS_CONFIG_*` parameters are stored and read back; reordering selects nested dissection or natural |
 | data | `LU_NNZ`, `NPIVOTS`, `INERTIA`, `PERM_REORDER_ROW/COL`, `DIAG`, `MEMORY_ESTIMATES`, `USER_PERM` input |
-| validation | NVIDIA's own 0.5 sample prints the expected solution; `tests/t_cudss_abi.cpp` (27 checks) passes |
+| validation | NVIDIA's own 0.5 sample prints the expected solution; `tests/t_cudss_abi.cpp` (30 checks) passes |
 
 ## What is rejected (`CUDSS_STATUS_NOT_SUPPORTED`)
 
-General (non-symmetric) and Hermitian/HPD matrices, complex values, 64-bit indices, batches, hybrid memory
-modes, matching, distributed communicators, and the single triangular solve phases (`SOLVE_FWD/DIAG/BWD`).
+Hermitian/HPD matrices, complex values, 64-bit indices, batches, hybrid memory modes, matching, distributed
+communicators, and the single triangular solve phases (`SOLVE_FWD/DIAG/BWD`).
 
 ## Caveats
 

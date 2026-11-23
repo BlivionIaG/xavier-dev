@@ -32,7 +32,12 @@ Gate 1 - NVIDIA's own cuDSS 0.5 sample, compiled against our header and linked a
   For comparison, the same sample linked against the vendor 0.5.0.16 library on this board produced zeros;
   every one of its 58 kernel launches returned CUDA_ERROR_NO_KERNEL_IMAGE_FOR_DEVICE (report 37).
 
-Gate 2 - our ABI test (xavier_os/cudss/tests/t_cudss_abi.cpp), 27 checks, 0 failed
+Later the same day the general (unsymmetric) path was added with cuSOLVER's host sparse LU; the rebuilt library
+  sha256 a32defeb35da5acbda3d18e7efcc78615c316a7e310e6d481d8004ada93ec08c (src/cudss.cpp
+  4ad551b167c69b767d5d1a22689fdca1f7b07c3c0eb968db697790c18a5ab225) passes 30 checks, and the vendor sample
+  still prints Example PASSED.
+
+Gate 2 - our ABI test (xavier_os/cudss/tests/t_cudss_abi.cpp), 30 checks, 0 failed
   64x64 SPD Laplacian, two right-hand sides:
     analysis + factorization + solve        PASS, solution vs dense reference 1.1e-11, residual 3.4e-13
     CUDSS_DATA_LU_NNZ / NPIVOTS / INERTIA   PASS (nnz(L)=170, inertia all positive)
