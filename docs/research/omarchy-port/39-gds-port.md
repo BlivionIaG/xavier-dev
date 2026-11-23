@@ -322,3 +322,49 @@ Exact sequence; every step is a repo tool or a recorded command. Nothing here is
    dmesg diff against `pre-64k-l5-20261123.txt` / the 4 KiB baseline in §6.6.
 7. **Rollback**: `apply_extlinux_label.sh --target mainline-l5 remove` (+ unstage the modules); L4 and DEFAULT
    are never touched by any step above.
+
+## 7. 64 KiB kernel: booted as L5, and the real blocker is in nv-p2p, not in the page size
+
+Boot 2026-11-23 ~20:52 board time (CET; menu digit 7 from the serial console, one attempt):
+`uname -r` **6.18.63-xavier4k-gpu**, `getconf PAGESIZE` **65536**, ssh up 55 s after the reboot,
+`nvbootctrl verify` exit 0 and `RETRY_COUNT_A=3` right after login, no failed systemd units, DEFAULT still
+`arch-mainline-L4`. Staged files: Image `15dbf646…` (50 006 528 B), DTB `5d730ef7…` (193 950 B), 980 module
+files with merged `modules.dep` `c93138ff…`; `nvidia-p2p` comes from the `oot-modules-all` tarball (the display
+set does not carry it), `nvidia-fs` 2.31.5 signed (`signer: Xavier mainline module signing`, sha512,
+sha256 `466cc05f…`) into `updates/gds/`.
+
+What works on this kernel: both modules load (`nvidia_p2p` ← `nvidia_fs` in `lsmod`), nvfs creates
+`/dev/nvidia-fs0..15`, cufile reports `nvfs 2.31`, the GPU session is up (`card0` + `renderD128`, sddm active,
+Hyprland pid running). No crash: `0407` did its job on the rejection path.
+
+What fails, and why it is not the page size:
+
+```
+nvidia-fs:nvfs_pin_gpu_pages:1304 nvidia_p2p_get_pages_persistent assumption of 64KB pages failed size_id=0
+```
+
+`docs/... /nvfs-core.c:1291` requires `page_table->page_size == NVIDIA_P2P_PAGE_SIZE_64KB`. The Tegra out-of-tree
+nv-p2p that the OOT build ships (`nvidia-oot/drivers/nv-p2p/nvidia-p2p.c:162`) **hardcodes**
+`NVIDIA_P2P_PAGE_SIZE_4KB` although it fills the table with `get_user_pages_unlocked()` pages — pages of the
+*host* page size. On the 4 KiB kernel that label happened to match the kernel; on the 64 KiB kernel it is wrong
+by 4×, and nvfs rejects the table (a consumer that trusted it would index 4× past the entries). The probe
+consequently read data that did not match (`cuFileRead` succeeded with 8388608 bytes, FNV mismatch), i.e. a
+silently wrong path — the exact failure class §6.4 set out to avoid.
+
+Fix, and it is small: report what the table actually contains (`0408-nv-p2p-report-the-host-page-size.patch`,
+`#if PAGE_SIZE == 4096 → 4KB`, `== 65536 → 64KB`, otherwise `#error`). The patch is in `patches/oot/series`
+after `0407`; the OOT set and `nvidia-fs` are rebuilt against the 64 KiB tree and reloaded without a reboot.
+
+### 7.1 Page-size facts, 64 KiB boot vs the 4 KiB baseline (§6.6)
+
+| field | `6.18.63-xavier3-gpu` (4 KiB) | `6.18.63-xavier4k-gpu` (64 KiB) |
+|---|---|---|
+| `getconf PAGESIZE` | 4096 | 65536 |
+| `Slab` | 2 275 788 kB | 359 680 kB |
+| `PageTables` | 13 104 kB | 33 664 kB |
+| `CmaTotal` | 524 288 kB | 524 288 kB |
+| `CmaFree` (before = after drop) | 445 180 kB | 445 184 kB |
+
+Both from `xavier_os/validate/page-size/collect.sh` (`/var/tmp/page-size-{xavier3-gpu,xavier4k-gpu}`). The
+collapsed slab is the most visible difference; CMA is unchanged, and the page tables cost 20 MB more. No
+conclusion about a rollout is drawn from one boot — the CUDA/desktop parity runs come after the `0408` fix.
