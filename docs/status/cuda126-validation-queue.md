@@ -322,7 +322,7 @@ exists, and would PASS if one appears).
 OpenCV 4.11.0 was configured on the board with `-DWITH_CUDA=ON -DWITH_CUDNN=ON -DCUDA_ARCH_BIN=7.2`
 (found CUDA 12.6 and cuDNN 9.10.2; the CUDA path pulls the `cudev` module from opencv_contrib, without
 which `saturate_cast`/`__shfl` device helpers do not compile). `t_opencv_cuda.cpp` runs `cv::cuda::add`,
-`GaussianBlur`, `resize`, `warpAffine` and `cv::dnn` with the CUDA backend on the same ONNX graph
+`GaussianBlur`, `resize` and `cv::dnn` with the CUDA backend on the same ONNX graph
 (conv -> relu -> global average pool -> flatten -> matmul -> add -> softmax) and compares both against the CPU
 backend. The check is `run_opencv_cuda_check.sh` (it builds the test against the installed prefix and reuses
 the model written by `run_ort_cuda_ep.py --model-only`).
