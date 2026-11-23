@@ -72,4 +72,5 @@ report it as "cuFile works, GDS not native", not as GDS.
 | file | what |
 |---|---|
 | `cufile_gds_probe.cpp` | the probe; CUDA driver API + cuFile only, no cudart (see its header for the build line) |
+| `run_gds_check.sh` | one-command replay: arms the kprobe, runs the probe, byte-compares, exits 3 when the data is right but nvfs never saw the request |
 | this README | the replay recipe and the pass/fail rule |

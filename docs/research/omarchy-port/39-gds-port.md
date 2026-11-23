@@ -277,3 +277,20 @@ Either way the next step is the same shape as this one: build, install on L5, bo
 - probe: `xavier_os/validate/gds/cufile_gds_probe.cpp` + `README.md` (build line, kprobe recipe, pass/fail rule).
 - evidence: `docs/research/omarchy-port/39-evidence/gds-l5-crash-dmesg-20261123.log`
   (988 lines, sha256 `134efa4f482b759ddde3df48bbe6fa877ec875afcfbc0a20a847210615f8cf3a`).
+
+### 6.6 64 KiB preparation, verified before the first boot
+
+Everything below was checked without a 64 KiB boot; none of it is evidence that GDS works.
+
+| Item | Check | Result |
+|---|---|---|
+| Variant config | `VARIANT=gds64k CONFIG_ONLY=1 build.sh config`, gate `check-config.sh` | 501 symbols, all landed; `CONFIG_ARM64_64K_PAGES=y`, `CONFIG_LOCALVERSION="-xavier4k-gpu"` |
+| Pin removal is inert | re-resolved the 4 KiB `VARIANT=gds` with the same `00-boot.config` | `CONFIG_ARM64_4K_PAGES=y`, same 498-symbol gate — the base fragment no longer pins a page size, it only asks for it, so a variant can override it without failing the gate |
+| `0407` in the live build | `patches/oot/series` in the build tree synced before the OOT phase | the OOT modules for `-xavier4k` carry the guard; without it a failed pin still Oopses in `nv_p2p_put_pages` |
+| nvfs page-size assumptions | `grep` of the nvfs sources for `PAGE_SIZE`/`PAGE_SHIFT` constants | none; the only use is the contiguity predicate `prev_phys + PAGE_SIZE == curr_phys` (`nvfs-dma.c:341`), i.e. nvfs already reasons in host pages |
+| L5 label swap | `apply_extlinux_label.sh add --target mainline-l5 --krel 6.18.63-xavier4k-gpu --kdir /boot/omarchy/mainline-6.18.63-xavier4k-gpu --extra-args 'video=HDMI-A-1:e' --extlinux <copy of the board file> --dry-run` | diff touches exactly `MENU LABEL`, `LINUX`, `FDT` of the L5 block; `APPEND` byte-identical; `DEFAULT arch-mainline-L4` and all other labels untouched; L5 stays menu digit 7 |
+| Staging path | `stage_mainline_e4.sh --build xavier4k` | new explicit build entry (`6.18.63-xavier4k-gpu`, `/boot/omarchy/mainline-6.18.63-xavier4k-gpu`, modules dir `/usr/lib/modules/6.18.63-xavier4k-gpu`); `xavier4` added too because it had only ever been staged through `KREL`/`KDIR_REL` environment overrides |
+
+One-command replay once the kernel is installed: `xavier_os/validate/gds/run_gds_check.sh --expect-krel
+6.18.63-xavier4k-gpu` — it arms the `nvfs_dma_map_sg_attrs` kprobe, runs the probe, and exits 3 (not 0)
+when the copy is correct but no NVMe request reached nvfs, so the POSIX fallback cannot pass as GDS.

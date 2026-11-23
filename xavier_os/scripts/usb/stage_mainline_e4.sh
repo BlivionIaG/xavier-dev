@@ -34,7 +34,7 @@
 #   stage_mainline_e4.sh docker on|off          enable/disable docker.socket (socket activation; the config overlay's xavier-dockerd picks the firewall backend, report 27)
 #   stage_mainline_e4.sh print loader|unit|conf|backend|rule|dockerd|dropin   show one payload (no root needed)
 # Options: --dir DIR  --pkgdir DIR  --compat V  --root DIR (an already mounted rootfs tree; fixtures)  --replace  --force  --dry-run  -h
-#          --build xavier1|xavier2|xavier3  which kernel build stage/unstage/status act on (default xavier1 = 6.18.63-xavier1-gpu, label L4; xavier2 = 6.18.63-xavier2-gpu; xavier3 =
+#          --build xavier1|xavier2|xavier3|xavier4|xavier4k  which kernel build stage/unstage/status act on (default xavier1 = 6.18.63-xavier1-gpu, label L4; xavier2 = 6.18.63-xavier2-gpu; xavier3 =
 #                                    6.18.63-xavier3-gpu (report 30 sec 8): own /boot/omarchy dir, own modules dir, own tarballs; the other builds are never touched). Same as env E4_BUILD.
 # Env: KREL SHA_BOOT SHA_MODS SHA_OOT SHA_IMAGE SHA_DTB SHA_DEP (override an entry of the chosen build) KDIR_REL, E4_PKG_PINS (file with "sha256  name" lines instead of the built-in pins).
 #
@@ -63,7 +63,13 @@ pick_build() {
     xavier3)
       : "${KREL:=6.18.63-xavier3-gpu}"
       : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier3-gpu}" ;;
-    *) die "--build $BUILD: expected xavier1 (L4), xavier2 or xavier3" ;;
+    xavier4)
+      : "${KREL:=6.18.63-xavier4-gpu}"
+      : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier4-gpu}" ;;
+    xavier4k)
+      : "${KREL:=6.18.63-xavier4k-gpu}"
+      : "${KDIR_REL:=boot/omarchy/mainline-6.18.63-xavier4k-gpu}" ;;
+    *) die "--build $BUILD: expected xavier1 (L4), xavier2, xavier3, xavier4 or xavier4k" ;;
   esac
   TAR_BOOT=xavier-mainline-gpu-boot-$KREL.tar.zst
   TAR_MODS=xavier-mainline-gpu-modules-$KREL.tar.zst
@@ -96,7 +102,7 @@ while (($#)); do
     --sums) (($# >= 2)) || die "--sums needs a sha256sum-format file"; SUMS+=("$2"); shift 2 ;;
     --pkgdir) (($# >= 2)) || die "--pkgdir needs a directory"; PKGDIR=${2%/}; shift 2 ;;
     --compat) (($# >= 2)) || die "--compat needs 12.6|12.9|both|none"; COMPAT=$2; shift 2 ;;
-    --build) (($# >= 2)) || die "--build needs xavier1|xavier2|xavier3"; BUILD=$2; shift 2 ;;
+    --build) (($# >= 2)) || die "--build needs xavier1|xavier2|xavier3|xavier4|xavier4k"; BUILD=$2; shift 2 ;;
     --root) (($# >= 2)) || die "--root needs a mounted rootfs directory"; ROOT=${2%/}; shift 2 ;;
     --replace) REPLACE=1; shift ;;
     --force) FORCE=1; shift ;;
