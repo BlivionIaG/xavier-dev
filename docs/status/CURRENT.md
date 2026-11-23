@@ -9,7 +9,7 @@ The 19:40Z run was stopped early after Chromium experiments overlapped two CUDX-
 
 **GPU compositing (report 33):** the opt-in GPU-composited Hyprland session renders on the GV11B; the user confirmed the picture and input at 1080p. On 2026-11-13 the installed `xavier-gpu-session` 0.1.0-2 Chromium wrapper passed a short board test with its GPU sandbox on: NVIDIA ANGLE, WebGL2 pixel readback correct, seccomp 2 and no nvrm channel errors (report 36). The helper and NVIDIA driver ioctls remain an additional attack surface. Xwayland GL clients still use llvmpipe; explicit sync hangs in NVIDIA EGL. The 4K60 picture was not watched. The board is kept in the GPU session by a persistent SDDM override; the packaged default remains software-rendered.
 
-Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 61, WORKS-WITH-CAVEAT 44, BROKEN 5, NOT-TESTED 36, NOT-PLANNED 16, total 162.
+Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 61, WORKS-WITH-CAVEAT 49, BROKEN 4, NOT-TESTED 32, NOT-PLANNED 16, total 162.
 
 ## Boot menu (extlinux, TIMEOUT 3.0 s; the digit is read from the serial console only)
 

@@ -87,6 +87,7 @@ appeared in the log window. Verified attribution (the line appears only in the w
 | OpenCV with CUDA | NOT-TESTED | primary | JetPack lists OpenCV 4.5.4; CUDA build never verified; none on Arch | - |
 | Docker GPU / nvidia-container-toolkit | NOT-TESTED | L4 | `nvidia-container-toolkit`, `nvidia-ctk`, `nvidia-container-cli` not installed, `/etc/docker` absent (checked 2026-11-12) | path in section 7 |
 | CUDA inside containers | NOT-TESTED | L4 | on stock Ubuntu (2026-11-11) `docker run --runtime nvidia dustynv/llama_cpp:r35.4.1` worked (CUDA 11.4); never re-run on Arch; bind-mounting 12.2 into a container never tried | systemd-nspawn without the `/dev/nv*` nodes fails (`cuInit` = 100) |
+| Docker GPU / nvidia-container-toolkit | WORKS-WITH-CAVEAT | L4 | System Docker 29.9.3 with CDI and CSV: standalone `--gpus all` and `device=0` plus explicit NVIDIA runtime verified with pinned Ubuntu ARM64; rollback passed | `runc` remains default; no board reboot or production-isolation proof; Docker access remains privileged |
 | CUDA in the Omarchy session | WORKS | L4 | CUDX-21 (30 s load, Hyprland answers <= 221 ms), llama-bench with Hyprland running (CUDX-20) | desktop renders on CPU (llvmpipe): the GPU is free for CUDA |
 | CUDA as unprivileged user | WORKS | L4 | whole suite ran as `user` (group `video`; `/dev/nvmap`, `/dev/nvhost-ctrl`, `/dev/nvgpu/igpu0/ctrl` are root:video 0660) | both libnvrm_host1x backends work (DRM `renderD128` + `/dev/host1x-fence`, and `/dev/nvhost-ctrl` patch 0200); R24 §1 |
 | Multi-process sharing | WORKS | L4 | CUDX-18 (2 x 295 passes; 2 x 305 post-reboot) | time-sliced; CUDX-21 (session coexistence) PASSed once and FAILed once, see section 9 |
@@ -150,6 +151,7 @@ Security note: the nodes are `root:video 0660` (`/dev/host1x-fence` is 0666, `re
 | L1/L2 | any `cuInit` crashes |
 | cuBLAS >= 12.4 | no Volta SASS (ARCH_MISMATCH) |
 | cuDNN / TensorRT | absent |
+| cuDNN / TensorRT | cuDNN 9.10.2 passes tested FP32/FP16 grouped convolution and gradients; TensorRT 10.3/10.4 cannot create a builder config on L4. TensorRT 8.5.2 (CUDA 11.4) builds and runs GPU and DLA-requested engines with exact outputs; DLA placement unverified |
 | `tegrastats` power | `GPU 0mW/0mW` |
 | nvfancontrol | disabled on mainline (R35 daemon aborts); fan by kernel cooling device |
 | `GGML_CUDA_NO_VMM` | env var is a no-op in this llama.cpp (compile-time CMake option) |
