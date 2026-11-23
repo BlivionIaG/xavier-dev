@@ -368,3 +368,19 @@ after `0407`; the OOT set and `nvidia-fs` are rebuilt against the 64 KiB tree an
 Both from `xavier_os/validate/page-size/collect.sh` (`/var/tmp/page-size-{xavier3-gpu,xavier4k-gpu}`). The
 collapsed slab is the most visible difference; CMA is unchanged, and the page tables cost 20 MB more. No
 conclusion about a rollout is drawn from one boot — the CUDA/desktop parity runs come after the `0408` fix.
+
+### 7.2 Tier-1 validation on the 64 KiB boot
+
+`make -C xavier_os validate` (profile `mainline-l4`, `docs/research/benchmarks/validation/20261123T205518Z-6.18.63-xavier4k-gpu-mainline-l4.txt`):
+**103 pass, 4 fail, 14 warn, 1 skip, 0 error**. Every failure is explained, none is a 64 KiB defect:
+
+| check | verdict on this boot | why |
+|---|---|---|
+| `KERN-01` | kernel release `6.18.63-xavier4k-gpu` != baseline `6.18.63-xavier3-gpu` | the baseline pins the L4 kernel; this is L5 |
+| `BOOT-11` | unknown label `arch-mainline-L4-dla`, `arch-mainline-L5` | baseline label list predates both test labels |
+| `SVC-03`, `SVC-04` | 2 kernel/journal error lines: the two `nvfs_pin_gpu_pages` messages | our own probe run, the §7 finding |
+
+Nothing else moved: the desktop session is up (`OMA-16` Hyprland running), Docker/network/ufw checks pass, the
+warns are the known accepted set (`SEC-05`, `SEC-11`, TV off `DISP-06`, USB key absent `STOR-09`, …). The
+`SEC-07` warn lists the new `/dev/nvidia-fs*` nodes as unknown world-writable devices — expected while nvfs is
+loaded, not installed by default.
