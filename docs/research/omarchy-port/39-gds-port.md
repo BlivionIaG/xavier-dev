@@ -93,6 +93,34 @@ nvidia_p2p_get_pages` etc.; installing the signed `nvidia-p2p.ko` under `updates
    start/next callbacks when those bits are present. `struct dma_iova_state` and `struct blk_dma_iter` are the 6.18
    blk-mq DMA iterator types (`linux/blk-mq-dma.h`). This is one focused patch to
    `drivers/nvme/host/{core,pci}.c`, then a kernel variant build + a test boot on a non-DEFAULT label.
+
+   **5.1 Why this is not implemented from the callback contract alone (2026-11-23).** Writing the hook by hand from
+   `nvfs-dma.c` and the 6.18 `nvme_map_data()` path is not a safe mechanical port; three invariants the NVMe driver
+   relies on are not guaranteed by the nvidia-fs iterator:
+
+   - *Segment alignment.* `nvme_pci_setup_data_prp()` splits the first segment at the PRP1 page offset, then consumes
+     whole NVMe pages and `WARN_ON_ONCE`s (`bad_sgl`, `BLK_STS_IOERR`) when a segment is shorter than the page still
+     being filled. The block iterator's segments satisfy this because it maps page-aligned ranges; `nvfs_map_next_gpu_segment()`
+     instead truncates a bvec at the first physical discontinuity and coalesces by physical contiguity
+     (`nvfs_check_bvec_contiguity`, `nvfs_coalesce_gpu_pages`), so it can hand the driver a non-page-aligned segment
+     in the middle of a transfer.
+   - *Segment count.* `nvme_pci_setup_data_sgl()` bounds its loop by `blk_rq_nr_phys_segments(req)`; nvfs can emit
+     more segments than there are physical segments (one per contiguous run). The PRP path has no such bound but
+     inherits the alignment problem above.
+   - *Mixed requests.* `nvfs_blk_rq_dma_map_iter_start()` returns 0 for "CPU page detected" and maps nothing, and
+     `..._iter_next()` returns 0 both for "no more segments" and for a CPU page, without a way to continue in the block
+     iterator. Only requests whose every page satisfies `nvfs_is_gpu_page()` can be routed through nvfs; a partially
+     GPU request must be refused before mapping, not interleaved.
+
+   A wrong hook here corrupts memory for any O_DIRECT read or write the driver routes through nvfs, and the failure
+   would appear as filesystem corruption, not as a GDS error. The correct source for this patch is NVIDIA's own per-kernel
+   NVMe integration patch, which the `nvidia-fs` repository does not ship (the source tree has no kernel patch
+   directory) and which no CUDA 12.6 package we have staged contains. The v1 `struct nvfs_dma_rw_ops` interface does not
+   help: it intercepts `dma_map_sg_attrs()`, and the 6.18 NVMe driver no longer maps through a scatterlist.
+
+   Until that patch (or an equivalent reviewed implementation) exists, the GDS data path stays unimplemented; the
+   kernel-half module build, signature and load are verified and are the reusable part.
+
 2. **cuFile userspace.** The 12.2 toolkit has no `libcufile`; the 12.6 staging scripts exist
    (`scripts/llm/stage_cufile_cuda126.sh`). End-to-end = `cuFileDriverOpen` + `cuFileHandleRegister` + aligned
    `cuFileRead` into GPU memory + byte compare, and a negative test showing it fails without the hook.
