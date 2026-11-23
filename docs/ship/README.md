@@ -1,5 +1,7 @@
 # Xavier OS: Arch Linux ARM + Omarchy + CUDA on a Jetson AGX Xavier
 
+The reproducible port layer (CUDA 12.6 stack, OpenCV, the cuDSS-compatible solver, GPU storage and the validation suites) is described in [PORT-LAYER.md](./PORT-LAYER.md).
+
 **Status: private, unreleased, one board.** This is a recipe, a fetcher and a validation suite for turning an NVIDIA Jetson AGX Xavier Developer Kit into an Arch Linux ARM machine with the Omarchy desktop (Hyprland), a mainline Linux 6.18 LTS kernel with NVIDIA's out-of-tree R36.5 GPU stack, CUDA 12.2, Docker and a firewall. It runs on the maintainers' board. **It has never been run by anyone else, on any other board, with any other disk, display, network, key or user name.** Nothing in it has been published, pushed, uploaded or sent anywhere, and nothing is public; going public needs a new explicit decision by the owner (`docs/decisions/0017-distribution-model.md`).
 
 Not affiliated with Omarchy, NVIDIA or Arch Linux ARM. "Omarchy" is a registered mark of its owner; this is an unofficial downstream layer (ADR 0015). NVIDIA's software is **not** part of this tree: your machine downloads it from NVIDIA with your own licence acceptance ([LICENSES.md](LICENSES.md)).
@@ -17,7 +19,7 @@ Who it is **not** for: anyone who needs a supported product, a stable system, an
 
 ## What you get (on the maintainers' board)
 
-Arch Linux ARM rolling (pinned at build time), Omarchy 4.5.0 with 12 downstream patches, Hyprland 0.57.2 (CPU rendering by default; an experimental GPU-compositing session is opt-in), kernel 6.18.63-xavier3-gpu with signed modules, CUDA 12.2.140 (nvcc, cuBLAS, cuFFT, ...; no cuDNN/TensorRT), Docker 29.9.3, ufw, and a 139-check read-only validation suite plus functional tests. Counts from the feature matrix: 60 WORKS, 44 WORKS-WITH-CAVEAT, 5 BROKEN, 37 NOT-TESTED, 16 NOT-PLANNED (`docs/status/FEATURES.md`, 2026-11-13).
+Arch Linux ARM rolling (pinned at build time), Omarchy 4.5.0 with 12 downstream patches, Hyprland 0.57.2 (CPU rendering by default; an experimental GPU-compositing session is opt-in), kernel 6.18.63-xavier3-gpu with signed modules, CUDA 12.2.140 (nvcc, cuBLAS, cuFFT, ...; no cuDNN/TensorRT), Docker 29.9.3, ufw, and a 139-check read-only validation suite plus functional tests. Counts from the feature matrix: 61 WORKS, 49 WORKS-WITH-CAVEAT, 4 BROKEN, 32 NOT-TESTED, 16 NOT-PLANNED (`docs/status/FEATURES.md`, 2026-11-23).
 
 ## Honest status in five lines
 

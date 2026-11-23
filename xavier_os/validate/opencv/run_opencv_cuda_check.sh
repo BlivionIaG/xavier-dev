@@ -16,9 +16,21 @@ PY=${PYTHON:-/var/tmp/ort-venv/bin/python}
 MODEL=${1:-${MODEL:-/var/tmp/ort-cuda-ep/ort-cuda-ep.onnx}}
 CUDA_HOME=${CUDX_CUDA_HOME:-/usr/local/cuda-12.6}
 
+# OpenCV only writes opencv4.pc when configured with -DOPENCV_GENERATE_PKGCONFIG=ON; the build documented in the
+# queue doc does not, so fall back to explicit flags against the install prefix.
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-[[ -f $PREFIX/lib/pkgconfig/opencv4.pc ]] || { echo "SETUP no opencv4.pc under $PREFIX (set OPENCV_PREFIX)" >&2; exit 2; }
-echo "opencv $(pkg-config --modversion opencv4) from $PREFIX"
+if [[ -f $PREFIX/lib/pkgconfig/opencv4.pc ]]; then
+  echo "opencv $(pkg-config --modversion opencv4) from $PREFIX (pkg-config)"
+  read -r -a OPENCV_FLAGS <<<"$(pkg-config --cflags --libs opencv4)"
+else
+  [[ -f $PREFIX/include/opencv4/opencv2/core.hpp ]] || {
+    echo "SETUP no OpenCV headers under $PREFIX (set OPENCV_PREFIX)" >&2; exit 2; }
+  echo "opencv from $PREFIX (explicit flags: no opencv4.pc installed)"
+  OPENCV_FLAGS=(-I"$PREFIX/include/opencv4" -L"$PREFIX/lib"
+    -lopencv_core -lopencv_imgproc -lopencv_imgcodecs -lopencv_dnn
+    -lopencv_cudaimgproc -lopencv_cudawarping -lopencv_cudafilters -lopencv_cudaarithm -lopencv_cudev
+    -Xlinker -rpath -Xlinker "$PREFIX/lib")
+fi
 
 if [[ ! -f $MODEL ]]; then
 	[[ -x $PY ]] || { echo "SETUP $MODEL missing and no python at $PY to write it" >&2; exit 2; }
@@ -27,6 +39,5 @@ fi
 echo "model $MODEL"
 
 BIN=$(mktemp -d)/t_opencv_cuda
-# shellcheck disable=SC2046  # pkg-config output is a flag list
-"$CXX" -O2 -std=c++17 "$HERE/t_opencv_cuda.cpp" -o "$BIN" $(pkg-config --cflags --libs opencv4)
+"$CXX" -O2 -std=c++17 "$HERE/t_opencv_cuda.cpp" -o "$BIN" "${OPENCV_FLAGS[@]}"
 LD_LIBRARY_PATH="$PREFIX/lib:$CUDA_HOME/lib64:${LD_LIBRARY_PATH:-}" "$BIN" "$MODEL"
