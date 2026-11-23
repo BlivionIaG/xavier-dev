@@ -1,6 +1,10 @@
 # ADR 0021 — Page size as a kernel variant; GDS only on 64 KiB, gated by measured parity
 
-- Status: **Proposed** (accepted only when the 64 KiB L5 run is measured; see Consequences)
+- Status: **Accepted 2026-11-23** — the 64 KiB L5 run was measured (tier-1 103/4/14/1 with every failure explained,
+  CUDA extended 23 pass / 0 fail, memory facts recorded, report 39 §7) and the GDS feature is **blocked upstream**:
+  libcufile 1.11.1 rejects the Xavier model (`Model Not Supported`, `nvdirect :0`) and always falls back to POSIX
+  (report 39 §8). Decision 3 therefore resolves to *no promotion*: `arch-mainline-L4` (4 KiB) stays DEFAULT, the 64 KiB
+  kernel stays an experimental L5 entry, and the page size remains a variant rather than a system-wide choice.
 - Date: 2026-11-23
 - Owners: GdsPort
 - Research: `docs/research/omarchy-port/39-gds-port.md` (sections 6, 6.4, 6.6)

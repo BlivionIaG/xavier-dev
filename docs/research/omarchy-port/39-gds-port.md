@@ -395,3 +395,35 @@ were both up during tier-1 (`OMA-16`).
 
 Still unmeasured on 64 KiB: a throughput benchmark (llama.cpp is not installed on the board since the reflash, so
 this is reported as absent rather than skipped silently), Hyprland frame pacing under load, and a soak.
+
+## 8. Verdict: the kernel side is solved, libcufile does not support Xavier
+
+After `0408` (nv-p2p reports the host page size) and a module reload on the same 64 KiB boot:
+
+- the nvfs rejection is gone (no `nvfs_pin_gpu_pages` error after the reload);
+- the probe reads **byte-identical** data at 64 KiB, 1 MiB and 8 MiB (`compare: 0 of N bytes differ`, full and offset
+  read). The "data mismatch" of §7 was a bug in the probe itself: it ran a 4 KiB read at file offset 4096 into the
+  same buffer *before* comparing the whole buffer, so a correct read could never match. Fixed (pattern-filled buffer,
+  compare first, offset read afterwards, per-read diff counts).
+- GDS is still not engaged, and the reason is outside our code. libcufile 1.11.1 with
+  `CUFILE_LOGGING_LEVEL=TRACE CUFILE_LOGFILE_PATH=…` (full log:
+  `39-evidence/cufile-xavier-platform-20261123.log`, sha256 `bbccab35fee31dbbea20f78a2aa61d30943f5d1a9a7e85b338f5fe26d29176ce`):
+
+```
+cufio-plat:386 cuda GPU device attributes: gpu :0 model :Xavier nvdirect :0 …
+cufio-plat:431 GPU index 0 Xavier: Model Not Supported
+cufio-topo-nvfs:275 no device entries present in platform topology
+cufio:294 cuFileHandleRegister GDS not supported or disabled by config, using cuFile posix read/write with compat mode enabled
+properties.use_compat_mode : true
+```
+
+So: `nvdirect :0` for the Xavier model, the platform table has no entry for it, the nvfs topology probe returns no
+devices, and every handle falls back to POSIX. kprobe `nvfs_dma_map_sg_attrs` = 0 hits at all three sizes confirms
+the data never enters nvfs. This is a **libcufile platform-support limit** (closed-source binary), not a kernel or
+driver-ABI problem; our nv-p2p page-table fix is still correct and required by any consumer that describes host
+pages.
+
+Consequences recorded elsewhere in this commit: `FEATURES.md` `CU29` = BROKEN (blocked upstream), ADR 0021 accepted
+with no page-size promotion, `arch-mainline-L4` (4 KiB) stays DEFAULT, `arch-mainline-L5` keeps the 64 KiB kernel as
+the experimental entry (`6.18.63-xavier4k-gpu`), and the 64 KiB variant stays reproducible (`VARIANT=gds64k`,
+`0407` + `0408`, nvfs rebuilt per kernel).

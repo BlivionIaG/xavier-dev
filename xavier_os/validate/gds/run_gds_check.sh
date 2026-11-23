@@ -45,7 +45,7 @@ timeout 150 "$PROBE" "$FILE"
 rc=$?
 set -e
 
-hits=$(sudo sh -c "grep -c nvfs_dma_map_sg_attrs $TR/trace")
+hits=$(sudo sh -c "grep -c nvfs_dma_map_sg_attrs $TR/trace" || true); hits=${hits:-0}
 echo "kprobe nvfs_dma_map_sg_attrs hits: $hits"
 
 if ((rc != 0)); then
