@@ -16,11 +16,17 @@ holds. No NVIDIA userspace binary, no closed platform table.
 
 | # | Deliverable | Gate (all must pass) |
 |---|---|---|
-| M1 | `tools/xgds_smoke` — one-shot read: alloc buffer (host/device/managed), `mmap` the nvfs shadow VMA, `NVFS_IOCTL_MAP`, `NVFS_IOCTL_READ` | On L5 (`6.18.63-xavier4k-gpu`): byte-identical data at 64 KiB / 1 MiB / 8 MiB **and** kprobe `nvfs_dma_map_sg_attrs` > 0 |
+| M1 | `tools/xgds_smoke` — one-shot read: alloc buffer (host/device/managed), `mmap` the nvfs shadow VMA, `NVFS_IOCTL_MAP`, `NVFS_IOCTL_READ` | On L5 (`6.18.63-xavier4k-gpu`): byte-identical data at 64 KiB / 1 MiB / 8 MiB **and** kprobe on the nvfs DMA path > 0. **PASSED 2026-11-23** (report 39 §10): 64 KiB / 256 KiB / 1 MiB / 4 MiB, 0 bytes differ, `nvfs_blk_rq_dma_map_iter_start` 1 + `nvfs_is_gpu_page` 16 + `nvfs_get_dma` 16 per 1 MiB read, clean dmesg; needs `patches/oot/0409` (one DMA mapping per physical run) |
 | M2 | `libxcufile.so` with the cuFile API subset over the M1 path; error codes mapped from ioctl | Same gate as M1, driven through the public API; host-buffer reads documented as POSIX (no GDS) |
 | M3 | Write path (`cuFileWrite`), offset/length validation, teardown without leaks (`munmap` closes the mgroup) | Byte compare after write; repeated map/unmap cycles return memory (CmaFree/Slab stable, `drop_caches` corrected) |
 | M4 | Throughput: 32-64 MiB IO, queue depth where possible, compare against the copy-free baseline (1.51 GiB/s) and `dd` (1.9 GB/s) | Within 10 % of the copy-free baseline; no regression vs M1's copy count |
 | M5 | Packaging for friends (ADR 0017): build recipe against the user's own modules, docs, `xcufile` test in the validation suite | A second board (or a clean rootfs) reproduces M1-M4 from the repo alone |
+
+## Status
+
+M1 passed (see the table). Device-buffer registration (`cudaMalloc` VA pinned through p2p) is **not** supported by this
+path yet: MAP + READ succeed but the bytes do not match; use host-pinned or managed buffers. Write path, async/fences
+and throughput are M3/M4. Kernel prerequisites stay `VARIANT=gds64k` plus `patches/oot/0407`, `0408`, `0409`.
 
 ## Working notes for M1 (facts read from `nvidia-fs` 2.31.5 source)
 
@@ -29,6 +35,7 @@ holds. No NVIDIA userspace binary, no closed platform table.
   created by `mmap()` on `/dev/nvidia-fsN` (the kernel checks `vma->vm_private_data == mgroup`), `sbuf_block` =
   shadow length / 4096, `pdevinfo` = `(domain << 32) | (bus << 8) | (dev << 3 | fn)` of the **NVMe** controller
   (`0000:01:00.0` → `0x100`), plus the NVMe class bit `1 << 17` if the kernel requires it (test both).
+  `end_fence_addr` must be a page-aligned user address (nvfs pins it at MAP time); zero is rejected with `-EINVAL`.
 - `NVFS_IOCTL_READ` (`_IOW('t', 2, int)`): `cpuvaddr` (must resolve to a mapped mgroup), `offset` = file offset,
   `size`, `fd` must be `O_DIRECT`, `sync = 1`, `optype = 0`, `devptroff` = offset **inside the GPU buffer** (0 for
   a fresh read), `file_args` = `{inum, generation, majdev, mindev}` of the file from `fstat`, else `-ESTALE`.

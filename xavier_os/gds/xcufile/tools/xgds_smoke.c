@@ -138,6 +138,15 @@ int main(int argc, char **argv)
 	printf("nvfs %s: shadow VMA 0x%llx (%zu bytes)\n", devpath,
 	       (unsigned long long)(uintptr_t)shadow, shadow_len);
 
+	/*
+	 * End-fence page: nvfs pins this user page at MAP time (get_user_pages_fast) and writes the completion
+	 * fence there for async IO. Sync IO does not use the value, but MAP refuses a zero address (-EINVAL).
+	 */
+	void *fence = NULL;
+	if (posix_memalign(&fence, 4096, 4096))
+		die("alloc end-fence page");
+	memset(fence, 0, 4096);
+
 	/* MAP: pin the GPU buffer (nvidia_p2p_get_pages on the user VA) and bind it to the shadow VMA */
 	uint8_t argbuf[ARG_BUF];
 	memset(argbuf, 0, sizeof argbuf);
@@ -147,6 +156,7 @@ int main(int argc, char **argv)
 	m->cpuvaddr = (uint64_t)(uintptr_t)shadow;
 	m->gpuvaddr = (uint64_t)buf; /* user VA: get_user_pages pins these pages */
 	m->sbuf_block = (uint32_t)(shadow_len / NVFS_BLOCK_SIZE);
+	m->end_fence_addr = (uint64_t)(uintptr_t)fence;
 	m->is_bounce_buffer = 0;
 	if (ioctl(nfd, NVFS_IOCTL_MAP, argbuf) < 0)
 		die("NVFS_IOCTL_MAP");
@@ -210,6 +220,7 @@ int main(int argc, char **argv)
 	cuCtxDestroy(ctx);
 	free(back);
 	free(ref);
+	free(fence);
 
 	if (diff) {
 		fprintf(stderr, "FAIL data mismatch\n");

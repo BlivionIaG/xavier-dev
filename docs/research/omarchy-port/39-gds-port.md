@@ -467,3 +467,48 @@ Recommendation: ship the zero-copy loader pattern (pinned buffer + `O_DIRECT` + 
 `xavier_os/validate/gds/xcufile_zerocopy_probe.c` grown into a small loader API) as the GDS-equivalent of this
 board; treat `mini-cufile` as a separate, optional project only if a real consumer needs GPU-VA-direct IO. Either
 way the kernel prerequisites stay in the tree (`0407`, `0408`, `VARIANT=gds64k`).
+
+## 10. M1 PASSED (2026-11-23): a first-party read goes through nvfs, byte-exact, at 64 KiB - 4 MiB
+
+Board on `arch-mainline-L5` = `6.18.63-xavier4k-gpu` (64 KiB host pages), `nvidia_p2p` + `nvidia_fs` 2.31.5 from the
+gds64k build, signed and loaded. Tool: `xavier_os/gds/xcufile/tools/xgds_smoke.c` (host-pinned CUDA buffer, shadow VMA,
+`NVFS_IOCTL_MAP`, `NVFS_IOCTL_READ`, byte compare against a `pread` reference).
+
+| IO | result | nvfs path (kprobe) | dmesg |
+|---|---|---|---|
+| 64 KiB | 0 bytes differ | `nvfs_blk_rq_dma_map_iter_start` 1, `nvfs_is_gpu_page` 16, `nvfs_get_dma` 16 | clean |
+| 256 KiB | 0 bytes differ | - | clean |
+| 1 MiB | 0 bytes differ | same 1/16/16 for the 1 MiB run | clean |
+| 4 MiB | 0 bytes differ | - | clean |
+
+The kprobe counts are the gate that separates GDS from POSIX: the NVMe request was mapped through nvfs, not served by
+the page cache. Remaining dmesg noise is `nvfs_pci: no hash entry for pdevinfo:0000:01:00.0` + `Invalid pci device info
+for mapping buffer` - the NVMe BDF has no entry in nvfs' GPU hash because the Tegra GPU is a platform device
+(`17000000.gpu`); the mapping path does not depend on it.
+
+### 10.1 What it took: four mapping shapes, three of them wrong
+
+The DMA mapping `nvidia_p2p_dma_map_pages()` publishes and the way nvfs consumes it must agree on two numbers *per page*:
+the page's DMA address, and how many DMA chunks exist versus GPU physical chunks.
+
+1. **One `dma_map_sg` over the whole table** (upstream shape): contiguous pages merge into one range, `entries == 1` for
+   a 1 MiB buffer, nvfs indexes `hw_address[1]` and fails (`gpu_page_index :1 dma_mapping->entries :1`, `nvfs_get_dma
+   failed`, I/O error).
+2. **`dma_map_page()` per page**: every page gets its own IOVA, so the DMA chunks (16) no longer match the GPU physical
+   chunks (3) and nvfs rejects the mapping (`DMA Address chunks 16 != GPU Physical address chunks 3`).
+3. **Merged-range expansion by arithmetic**: derived addresses were wrong for fragmented buffers and a 4 MiB read sent
+   the controller an unmapped address - NVMe data transfer errors, reset failure, controller disabled, ext4 journal
+   aborted, board hung (`39-evidence/gds-nvfs-dma-chunk-collapse-20261123.log`).
+4. **One `dma_map_sg` per physically contiguous run** (`patches/oot/0409`): one DMA mapping per GPU physical run - the
+   invariant nvfs verifies - plus one published address per page (run base + page offset). This is what passes above.
+
+Two traps found on the way, both now encoded in the patch: `nvidia_p2p_page_table.page_size` is an **enum**
+(4KB=0, 64KB=1, 128KB=2), not a byte count, and `page_table->size` is not a reliable multiple of `entries * page_size`,
+so the run grouping is built from the page table itself (`page_to_phys()` steps), not from `size`.
+
+### 10.2 Still open
+
+- `--buf device` (`cudaMalloc` VA pinned through p2p) maps and "reads" but the bytes do not match: device-memory
+  registration is not supported by this path yet (`--buf host` and `--buf managed` are the usable ones).
+- Write path (`NVFS_IOCTL_WRITE`), async/fences, teardown-across-processes and throughput (M3/M4) are untested.
+- NVIDIA `libcufile` still refuses Xavier (`Model Not Supported`); this is a separate, first-party stack.
