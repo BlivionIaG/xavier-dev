@@ -384,3 +384,14 @@ Nothing else moved: the desktop session is up (`OMA-16` Hyprland running), Docke
 warns are the known accepted set (`SEC-05`, `SEC-11`, TV off `DISP-06`, USB key absent `STOR-09`, …). The
 `SEC-07` warn lists the new `/dev/nvidia-fs*` nodes as unknown world-writable devices — expected while nvfs is
 loaded, not installed by default.
+
+### 7.3 CUDA on the 64 KiB kernel
+
+`make -C xavier_os validate-cuda` on the same boot (`20261123T205654Z-6.18.63-xavier4k-gpu-mainline-l4-functional`):
+**cuda-extended 23 pass, 0 fail, 1 warn, 3 skip, 0 error** (the skips are the opt-in `--deep` stress set), outer
+result 2 pass / 0 fail. CUDA 12.6 on 64 KiB pages is at parity with the 4 KiB kernel by this suite: driver
+query, memory, streams, kernels, cuBLAS/curand paths all pass. The GPU-composited and software Hyprland sessions
+were both up during tier-1 (`OMA-16`).
+
+Still unmeasured on 64 KiB: a throughput benchmark (llama.cpp is not installed on the board since the reflash, so
+this is reported as absent rather than skipped silently), Hyprland frame pacing under load, and a soak.
