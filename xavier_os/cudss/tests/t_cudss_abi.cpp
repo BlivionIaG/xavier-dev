@@ -273,14 +273,39 @@ int main() {
         "HERMITIAN matrices are NOT_SUPPORTED");
   cudssMatrixDestroy(H);
 
-  cudssMatrix_t A64 = nullptr;
-  check(cudssMatrixCreateCsr(&A64, n, n, static_cast<int64_t>(sys.col_idx.size()), d_row, nullptr, d_col, d_val,
-                             CUDA_R_64I, CUDA_R_64F, CUDSS_MTYPE_SPD, CUDSS_MVIEW_FULL,
-                             CUDSS_BASE_ZERO) == CUDSS_STATUS_SUCCESS,
-        "create a 64-bit-index matrix");
-  check(cudssExecute(handle, CUDSS_PHASE_ANALYSIS, config, data, A64, nullptr, nullptr) == CUDSS_STATUS_NOT_SUPPORTED,
-        "64-bit indices are NOT_SUPPORTED");
-  cudssMatrixDestroy(A64);
+  // 64-bit indices are narrowed to the backend's int32 after a range check.
+  {
+    std::vector<int64_t> row64(sys.row_ptr.begin(), sys.row_ptr.end());
+    std::vector<int64_t> col64(sys.col_idx.begin(), sys.col_idx.end());
+    int64_t* d_row64 = static_cast<int64_t*>(to_device(row64.data(), row64.size() * sizeof(int64_t)));
+    int64_t* d_col64 = static_cast<int64_t*>(to_device(col64.data(), col64.size() * sizeof(int64_t)));
+    System sys64 = make_laplacian(n, 2.0);
+    double* d_val64 = static_cast<double*>(to_device(sys64.values.data(), sys64.values.size() * sizeof(double)));
+    cudssMatrix_t A64 = nullptr;
+    cudssData_t d64 = nullptr;
+    check(cudssMatrixCreateCsr(&A64, n, n, static_cast<int64_t>(col64.size()), d_row64, nullptr, d_col64, d_val64,
+                               CUDA_R_64I, CUDA_R_64F, CUDSS_MTYPE_SPD, CUDSS_MVIEW_FULL,
+                               CUDSS_BASE_ZERO) == CUDSS_STATUS_SUCCESS,
+          "create a 64-bit-index matrix");
+    check(cudssDataCreate(handle, &d64) == CUDSS_STATUS_SUCCESS, "cudssDataCreate for the 64-bit case");
+    cudaMemset(d_x, 0, b.size() * sizeof(double));
+    st = cudssExecute(handle,
+                      static_cast<cudssPhase_t>(CUDSS_PHASE_ANALYSIS | CUDSS_PHASE_FACTORIZATION | CUDSS_PHASE_SOLVE),
+                      config, d64, A64, X, B);
+    check(st == CUDSS_STATUS_SUCCESS, "64-bit-index SPD solve", static_cast<double>(st));
+    if (st == CUDSS_STATUS_SUCCESS) {
+      std::vector<double> got4(static_cast<size_t>(n) * nrhs), want4 = dense_solve(sys64, b, nrhs);
+      cudaMemcpy(got4.data(), d_x, got4.size() * sizeof(double), cudaMemcpyDeviceToHost);
+      double md = 0;
+      for (size_t i = 0; i < got4.size(); ++i) md = std::max(md, std::fabs(got4[i] - want4[i]));
+      check(md < 1e-9, "64-bit-index solution matches the dense reference", md);
+    }
+    cudssMatrixDestroy(A64);
+    cudssDataDestroy(handle, d64);
+    cudaFree(d_row64);
+    cudaFree(d_col64);
+    cudaFree(d_val64);
+  }
 
   // Symmetric (indefinite) path: the negative-definite Laplacian is solved through LDL^T, and its solution is
   // the negative of the SPD system's.

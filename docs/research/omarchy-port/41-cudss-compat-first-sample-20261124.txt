@@ -37,7 +37,10 @@ Later the same day the general (unsymmetric) path was added with cuSOLVER's host
   4ad551b167c69b767d5d1a22689fdca1f7b07c3c0eb968db697790c18a5ab225) passes 30 checks, and the vendor sample
   still prints Example PASSED.
 
-Gate 2 - our ABI test (xavier_os/cudss/tests/t_cudss_abi.cpp), 30 checks, 0 failed
+64-bit indices were added next (narrowed to the backend's int32 after a range check) and the suite is now 33
+checks, 0 failed.
+
+Gate 2 - our ABI test (xavier_os/cudss/tests/t_cudss_abi.cpp), 33 checks, 0 failed
   64x64 SPD Laplacian, two right-hand sides:
     analysis + factorization + solve        PASS, solution vs dense reference 1.1e-11, residual 3.4e-13
     CUDSS_DATA_LU_NNZ / NPIVOTS / INERTIA   PASS (nnz(L)=170, inertia all positive)

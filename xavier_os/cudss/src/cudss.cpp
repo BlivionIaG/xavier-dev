@@ -162,17 +162,35 @@ namespace {
 cudssStatus_t matrix_csv_to_host(const cudssMatrix_t m, std::vector<int>& row_ptr, std::vector<int>& col_idx) {
   if (!m->csr) return CUDSS_STATUS_INVALID_VALUE;
   if (m->nrows != m->ncols) return CUDSS_STATUS_INVALID_VALUE;
-  if (m->index_type != CUDA_R_32I) return CUDSS_STATUS_NOT_SUPPORTED;
+  if (m->index_type != CUDA_R_32I && m->index_type != CUDA_R_64I) return CUDSS_STATUS_NOT_SUPPORTED;
   if (m->index_base != CUDSS_BASE_ZERO) return CUDSS_STATUS_NOT_SUPPORTED;
   if (m->row_start == nullptr || m->col_indices == nullptr) return CUDSS_STATUS_INVALID_VALUE;
   if (m->batch) return CUDSS_STATUS_NOT_SUPPORTED;
   const size_t n = static_cast<size_t>(m->nrows);
   row_ptr.assign(n + 1, 0);
   col_idx.assign(static_cast<size_t>(m->nnz), 0);
-  cudssStatus_t st = copy_from_device(row_ptr.data(), m->row_start, (n + 1) * sizeof(int32_t));
-  if (st != CUDSS_STATUS_SUCCESS) return st;
-  st = copy_from_device(col_idx.data(), m->col_indices, static_cast<size_t>(m->nnz) * sizeof(int32_t));
-  if (st != CUDSS_STATUS_SUCCESS) return st;
+  if (m->index_type == CUDA_R_64I) {
+    // 64-bit indices are narrowed after a range check: the backend (and this shim) uses int32.
+    std::vector<int64_t> wide(n + 1);
+    cudssStatus_t st = copy_from_device(wide.data(), m->row_start, (n + 1) * sizeof(int64_t));
+    if (st != CUDSS_STATUS_SUCCESS) return st;
+    for (size_t i = 0; i <= n; ++i) {
+      if (wide[i] < 0 || wide[i] > static_cast<int64_t>(m->nnz)) return CUDSS_STATUS_INVALID_VALUE;
+      row_ptr[i] = static_cast<int>(wide[i]);
+    }
+    std::vector<int64_t> wide_cols(static_cast<size_t>(m->nnz));
+    st = copy_from_device(wide_cols.data(), m->col_indices, static_cast<size_t>(m->nnz) * sizeof(int64_t));
+    if (st != CUDSS_STATUS_SUCCESS) return st;
+    for (size_t i = 0; i < wide_cols.size(); ++i) {
+      if (wide_cols[i] < 0 || wide_cols[i] >= static_cast<int64_t>(n)) return CUDSS_STATUS_INVALID_VALUE;
+      col_idx[i] = static_cast<int>(wide_cols[i]);
+    }
+  } else {
+    cudssStatus_t st = copy_from_device(row_ptr.data(), m->row_start, (n + 1) * sizeof(int32_t));
+    if (st != CUDSS_STATUS_SUCCESS) return st;
+    st = copy_from_device(col_idx.data(), m->col_indices, static_cast<size_t>(m->nnz) * sizeof(int32_t));
+    if (st != CUDSS_STATUS_SUCCESS) return st;
+  }
   if (row_ptr.front() != 0 || row_ptr.back() != static_cast<int>(m->nnz)) return CUDSS_STATUS_INVALID_VALUE;
   if (!std::is_sorted(row_ptr.begin(), row_ptr.end())) return CUDSS_STATUS_INVALID_VALUE;
   for (int32_t c : col_idx)
