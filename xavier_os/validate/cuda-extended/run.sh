@@ -541,7 +541,7 @@ chk_CUDX_20() {
   info "llama-bench $lb ${BENCH_MODEL##*/} $BENCH_ARGS: pp512=$pp tg128=$tg; peak $((pt / 1000)) C, GPU $((pg / 1000000)) MHz"
 }
 chk_CUDX_21() {
-  local pid owner uid xdg sig wl p0 ms rc n lp t0 end probes=0 slow=0 fails=0 maxms=0 cpu0 cpu1 ticks
+  local pid owner uid xdg sig wl p0 ms rc n lp t0 end probes=0 slow=0 fails=0 gfails=0 maxms=0 cpu0 cpu1 ticks
   ((NO_SESSION)) && { na "--no-session"; return 0; }
   pid=${CUDX_SESSION_PID:-$(pgrep -x Hyprland 2>/dev/null | head -n1)}
   [[ -n $pid ]] || { na "no Hyprland process on this boot entry: no desktop session to share the GPU with"; return 0; }
@@ -552,6 +552,18 @@ chk_CUDX_21() {
   wl=''; for s in "$xdg"/wayland-[0-9]*; do [[ -S $s ]] && { wl=${s##*/}; break; }; done
   local -a AS=(env "XDG_RUNTIME_DIR=$xdg" "HYPRLAND_INSTANCE_SIGNATURE=$sig" "WAYLAND_DISPLAY=${wl:-wayland-1}")
   ((EUID == 0)) && [[ $owner != root ]] && AS=(runuser -u "$owner" -- "${AS[@]}")
+  # An output in DPMS off (idle-blanked, or the TV switched off) cannot be screencopied: wake it first, and say so when it
+  # stays off instead of blaming the compositor for a probe that has nothing to capture.
+  mon_json() { "${AS[@]}" hyprctl monitors -j 2>/dev/null; }
+  if mon_json | grep -q '"dpmsStatus":[[:space:]]*false'; then
+    info "the output is in DPMS off: waking it before the probes"
+    "${AS[@]}" hyprctl eval 'hl.dsp.dpms("on")' >/dev/null 2>&1 || "${AS[@]}" hyprctl dispatch dpms on >/dev/null 2>&1
+    for _ in 1 2 3 4 5 6; do sleep 0.5; mon_json | grep -q '"dpmsStatus":[[:space:]]*false' || break; done
+    if mon_json | grep -q '"dpmsStatus":[[:space:]]*false'; then
+      na "the display stays in DPMS off (TV off or idle-blanked): a screencopy probe is impossible; wake the TV and rerun"
+      return 0
+    fi
+  fi
   need_prog t_streams || return 0
   probe() { # probe NAME CMD...: timed run, rc and ms in PROBE_RC / PROBE_MS
     local t=${EPOCHREALTIME/./}
@@ -577,7 +589,7 @@ chk_CUDX_21() {
       t=${EPOCHREALTIME/./}
       n=$("$TIMEOUT" 5 "${AS[@]}" grim -t jpeg -q 30 - 2>/dev/null | wc -c)
       ms=$(((${EPOCHREALTIME/./} - t) / 1000)); probes=$((probes + 1))
-      if ((n < 1000)); then fails=$((fails + 1)); elif ((ms > SESSION_PROBE_MS)); then slow=$((slow + 1)); fi
+      if ((n < 1000)); then fails=$((fails + 1)); gfails=$((gfails + 1)); elif ((ms > SESSION_PROBE_MS)); then slow=$((slow + 1)); fi
       ((ms > maxms)) && maxms=$ms
     fi
   done
@@ -589,7 +601,7 @@ chk_CUDX_21() {
   info "session probes: $probes (hyprctl$( ((have_grim)) && echo ' + grim')), max latency $maxms ms, Hyprland CPU $(((cpu1 - cpu0) * 100 / ticks / (SESSION_SECONDS > 0 ? SESSION_SECONDS : 1))) % of one core during the load"
   [[ $p0 == "$pid" ]] || { bad "Hyprland (pid $pid) is gone after the CUDA load"; return 0; }
   grep -q '^RESULT streams PASS' "$WORK/session-load.out" && ((rc == 0)) || { bad "the CUDA load failed next to the session (exit $rc): $(grep -m1 -E '^RESULT|rror' "$WORK/session-load.out" | cut -c1-200)"; return 0; }
-  ((fails == 0)) || { bad "$fails of $probes compositor probes failed during the CUDA load"; return 0; }
+  ((fails == 0)) || { bad "$fails of $probes compositor probes failed during the CUDA load (grim failures: $gfails of $((probes / 2)))"; return 0; }
   ((slow == 0)) || { bad "$slow of $probes compositor probes took more than ${SESSION_PROBE_MS} ms (max $maxms ms)"; return 0; }
   if command -v coredumpctl >/dev/null 2>&1 && coredumpctl list --no-pager --since "-5min" 2>/dev/null | grep -qi -E 'hyprland|quickshell|sddm'; then bad "a session process dumped core during the run (coredumpctl)"; return 0; fi
   ok "Hyprland pid $pid answered $probes probes (max $maxms ms) during ${SESSION_SECONDS} s of verified CUDA stream load; no crash"

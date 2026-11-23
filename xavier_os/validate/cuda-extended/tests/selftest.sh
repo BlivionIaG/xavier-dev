@@ -75,7 +75,7 @@ echo "| qwen3 8B Q4_K - Medium | 4.68 GiB | 8.19 B | CUDA | -1 | 1 | pp512 | ${S
 echo "| qwen3 8B Q4_K - Medium | 4.68 GiB | 8.19 B | CUDA | -1 | 1 | tg128 | ${STUB_TG:-8.70} ± 0.01 |"
 EOF
 printf '#!/bin/sh\n[ -n "${STUB_NOHYPR:-}" ] && exit 1\necho "${STUB_PID:-1}"\n' >"$STUBBIN/pgrep"
-printf '#!/bin/sh\n[ -n "${STUB_HYPRCTL_FAIL:-}" ] && exit 1\necho "Hyprland 0.57.2"\n' >"$STUBBIN/hyprctl"
+printf '#!/bin/sh\n[ -n "${STUB_HYPRCTL_FAIL:-}" ] && exit 1\ncase "$1" in monitors) echo "[{\"name\":\"HDMI-A-1\",\"dpmsStatus\": ${STUB_DPMS:-true}}]"; exit 0;; eval) exit 0;; dispatch) exit 0;; esac\necho "Hyprland 0.57.2"\n' >"$STUBBIN/hyprctl"
 printf '#!/bin/sh\nhead -c 4000 /dev/zero | tr "\\0" "x"\n' >"$STUBBIN/grim"
 chmod +x "$CUDA"/bin/* "$STUBBIN"/*
 touch "$T/model.gguf"
@@ -243,6 +243,7 @@ STUB_PID=$$ suite "$FIX_L4" --profile mainline-l4 --only CUDX-21; expect CUDX-21
 STUB_NOHYPR=1 suite "$FIX_L4" --profile mainline-l4 --only CUDX-21; expect CUDX-21 SKIP "(no Hyprland)"
 STUB_PID=$$ STUB_HYPRCTL_FAIL=1 suite "$FIX_L4" --profile mainline-l4 --only CUDX-21; expect CUDX-21 FAIL "(hyprctl does not answer)"
 STUB_PID=999999 suite "$FIX_L4" --profile mainline-l4 --only CUDX-21; expect CUDX-21 FAIL "(session owner unreadable / gone)"
+STUB_PID=$$ STUB_DPMS=false suite "$FIX_L4" --profile mainline-l4 --only CUDX-21; expect CUDX-21 SKIP "(a blanked output cannot be screencopied)"
 
 echo "== multi-process"
 STUB_FAIL=t_streams suite "$FIX_L4" --profile mainline-l4 --only CUDX-18; expect CUDX-18 FAIL "(both processes fail)"
