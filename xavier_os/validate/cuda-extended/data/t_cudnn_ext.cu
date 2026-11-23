@@ -122,11 +122,130 @@ int main() {
   expect("batchnorm", from_dev(dby, 8), want_bn, 1e-5f);
   cudx_info("inference batchnorm ok");
 
+  // ---- grouped (depthwise) convolution: C=4 groups=4, 3x3 filters, 1x1 spatial -----------------------------
+  {
+    cudnnTensorDescriptor_t gx, gy;
+    cudnnFilterDescriptor_t gw;
+    cudnnConvolutionDescriptor_t gc;
+    CD(cudnnCreateTensorDescriptor(&gx));
+    CD(cudnnCreateTensorDescriptor(&gy));
+    CD(cudnnCreateFilterDescriptor(&gw));
+    CD(cudnnCreateConvolutionDescriptor(&gc));
+    CD(cudnnSetTensor4dDescriptor(gx, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, 1, 4, 1, 1));
+    CD(cudnnSetTensor4dDescriptor(gy, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, 1, 4, 1, 1));
+    CD(cudnnSetFilter4dDescriptor(gw, CUDNN_DATA_FLOAT, CUDNN_TENSOR_NCHW, 4, 1, 3, 3));
+    CD(cudnnSetConvolution2dDescriptor(gc, 1, 1, 1, 1, 1, 1, CUDNN_CROSS_CORRELATION, CUDNN_DATA_FLOAT));
+    CD(cudnnSetConvolutionGroupCount(gc, 4));
+    float gx_h[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    float gw_h[4 * 3 * 3];
+    for (int i = 0; i < 36; ++i) gw_h[i] = float(i % 5) - 2.0f;  // deterministic per-channel weights
+    float gout_h[4];
+    float *gdx = to_dev(std::vector<float>(gx_h, gx_h + 4)), *gdw = to_dev(std::vector<float>(gw_h, gw_h + 36));
+    float* gdy = nullptr;
+    CK(cudaMalloc(&gdy, 4 * sizeof(float)));
+    size_t gws = 0;
+    const auto galgo = CUDNN_CONVOLUTION_FWD_ALGO_IMPLICIT_PRECOMP_GEMM;
+    CD(cudnnGetConvolutionForwardWorkspaceSize(h, gx, gw, gc, gy, galgo, &gws));
+    void* gworkspace = nullptr;
+    if (gws) CK(cudaMalloc(&gworkspace, gws));
+    CD(cudnnConvolutionForward(h, &one, gx, gdx, gw, gdw, gc, galgo, gworkspace, gws, &zero, gy, gdy));
+    CK(cudaMemcpy(gout_h, gdy, sizeof gout_h, cudaMemcpyDeviceToHost));
+    // reference: with padding 1 and a 1x1 input, the output is the weight at the kernel centre for each channel
+    for (int c = 0; c < 4; ++c) {
+      float want = gx_h[c] * gw_h[c * 9 + 4];
+      if (std::fabs(gout_h[c] - want) > 1e-5f)
+        CUDX_FAIL("depthwise conv channel %d = %g, expected %g", c, gout_h[c], want);
+    }
+    if (gworkspace) CK(cudaFree(gworkspace));
+    CK(cudaFree(gdx)); CK(cudaFree(gdw)); CK(cudaFree(gdy));
+    CD(cudnnDestroyConvolutionDescriptor(gc)); CD(cudnnDestroyFilterDescriptor(gw));
+    CD(cudnnDestroyTensorDescriptor(gy)); CD(cudnnDestroyTensorDescriptor(gx));
+    cudx_info("grouped/depthwise convolution ok");
+  }
+
+  // ---- dilated convolution (dilation 2, 3x3, 5x5 input -> 1x1 output) --------------------------------------
+  {
+    cudnnTensorDescriptor_t ddx, ddy;
+    cudnnFilterDescriptor_t ddw;
+    cudnnConvolutionDescriptor_t ddc;
+    CD(cudnnCreateTensorDescriptor(&ddx));
+    CD(cudnnCreateTensorDescriptor(&ddy));
+    CD(cudnnCreateFilterDescriptor(&ddw));
+    CD(cudnnCreateConvolutionDescriptor(&ddc));
+    CD(cudnnSetTensor4dDescriptor(ddx, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, 1, 1, 5, 5));
+    CD(cudnnSetTensor4dDescriptor(ddy, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, 1, 1, 1, 1));
+    CD(cudnnSetFilter4dDescriptor(ddw, CUDNN_DATA_FLOAT, CUDNN_TENSOR_NCHW, 1, 1, 3, 3));
+    CD(cudnnSetConvolution2dDescriptor(ddc, 0, 0, 1, 1, 2, 2, CUDNN_CROSS_CORRELATION, CUDNN_DATA_FLOAT));
+    std::vector<float> din(25), dfilter(9);
+    for (int i = 0; i < 25; ++i) din[i] = float(i + 1);
+    for (int i = 0; i < 9; ++i) dfilter[i] = 1.0f;
+    float dout = 0;
+    float* ddxd = to_dev(din);
+    float* ddwd = to_dev(dfilter);
+    float* ddyd = nullptr;
+    CK(cudaMalloc(&ddyd, sizeof(float)));
+    size_t dws = 0;
+    const auto dalgo = CUDNN_CONVOLUTION_FWD_ALGO_IMPLICIT_GEMM;
+    CD(cudnnGetConvolutionForwardWorkspaceSize(h, ddx, ddw, ddc, ddy, dalgo, &dws));
+    void* dworkspace = nullptr;
+    if (dws) CK(cudaMalloc(&dworkspace, dws));
+    CD(cudnnConvolutionForward(h, &one, ddx, ddxd, ddw, ddwd, ddc, dalgo, dworkspace, dws, &zero, ddy, ddyd));
+    CK(cudaMemcpy(&dout, ddyd, sizeof(float), cudaMemcpyDeviceToHost));
+    // the sampled positions with stride 1 and dilation 2 from (0,0) are (0,0),(0,2),(0,4),(2,0)... = 1+3+5+11+13+15+21+23+25
+    const float dwant = 1 + 3 + 5 + 11 + 13 + 15 + 21 + 23 + 25;
+    if (std::fabs(dout - dwant) > 1e-5f) CUDX_FAIL("dilated conv = %g, expected %g", dout, dwant);
+    if (dworkspace) CK(cudaFree(dworkspace));
+    CK(cudaFree(ddxd)); CK(cudaFree(ddwd)); CK(cudaFree(ddyd));
+    CD(cudnnDestroyConvolutionDescriptor(ddc)); CD(cudnnDestroyFilterDescriptor(ddw));
+    CD(cudnnDestroyTensorDescriptor(ddy)); CD(cudnnDestroyTensorDescriptor(ddx));
+    cudx_info("dilated convolution ok");
+  }
+
+  // ---- small-kernel 2-D convolution: 2x2 all-ones filter over a 4x4 ramp -> 3x3 output -------------------
+  {
+    cudnnTensorDescriptor_t tx, ty;
+    cudnnFilterDescriptor_t tw;
+    cudnnConvolutionDescriptor_t tc;
+    CD(cudnnCreateTensorDescriptor(&tx));
+    CD(cudnnCreateTensorDescriptor(&ty));
+    CD(cudnnCreateFilterDescriptor(&tw));
+    CD(cudnnCreateConvolutionDescriptor(&tc));
+    CD(cudnnSetTensor4dDescriptor(tx, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, 1, 1, 4, 4));
+    CD(cudnnSetFilter4dDescriptor(tw, CUDNN_DATA_FLOAT, CUDNN_TENSOR_NCHW, 1, 1, 2, 2));
+    CD(cudnnSetConvolution2dDescriptor(tc, 0, 0, 1, 1, 1, 1, CUDNN_CROSS_CORRELATION, CUDNN_DATA_FLOAT));
+    CD(cudnnSetTensor4dDescriptor(ty, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, 1, 1, 3, 3));
+    std::vector<float> tin(16), tfilter(4, 1.0f);
+    for (int i = 0; i < 16; ++i) tin[i] = float(i);
+    float tout[9];
+    float* tdx = to_dev(tin);
+    float* tdw = to_dev(tfilter);
+    float* tdy = nullptr;
+    CK(cudaMalloc(&tdy, sizeof tout));
+    size_t tws = 0;
+    const auto talgo = CUDNN_CONVOLUTION_FWD_ALGO_IMPLICIT_GEMM;
+    CD(cudnnGetConvolutionForwardWorkspaceSize(h, tx, tw, tc, ty, talgo, &tws));
+    void* tworkspace = nullptr;
+    if (tws) CK(cudaMalloc(&tworkspace, tws));
+    CD(cudnnConvolutionForward(h, &one, tx, tdx, tw, tdw, tc, talgo, tworkspace, tws, &zero, ty, tdy));
+    CK(cudaMemcpy(tout, tdy, sizeof tout, cudaMemcpyDeviceToHost));
+    for (int y = 0; y < 3; ++y)
+      for (int x = 0; x < 3; ++x) {
+        const float want = tin[y * 4 + x] + tin[y * 4 + x + 1] + tin[(y + 1) * 4 + x] + tin[(y + 1) * 4 + x + 1];
+        if (std::fabs(tout[y * 3 + x] - want) > 1e-5f)
+          CUDX_FAIL("2x2 avg-by-ones conv (%d,%d) = %g, expected %g", x, y, tout[y * 3 + x], want);
+      }
+    if (tworkspace) CK(cudaFree(tworkspace));
+    CK(cudaFree(tdx)); CK(cudaFree(tdw)); CK(cudaFree(tdy));
+    CD(cudnnDestroyConvolutionDescriptor(tc)); CD(cudnnDestroyFilterDescriptor(tw));
+    CD(cudnnDestroyTensorDescriptor(ty)); CD(cudnnDestroyTensorDescriptor(tx));
+    cudx_info("small-kernel convolution on a 4x4 map ok");
+  }
+
   CK(cudaFree(dx)); CK(cudaFree(dy)); CK(cudaFree(dax)); CK(cudaFree(day)); CK(cudaFree(dpx)); CK(cudaFree(dpy));
   CK(cudaFree(dbx)); CK(cudaFree(dby)); CK(cudaFree(dsc)); CK(cudaFree(dbi)); CK(cudaFree(dme)); CK(cudaFree(dva));
   CD(cudnnDestroyPoolingDescriptor(pool)); CD(cudnnDestroyActivationDescriptor(act));
   CD(cudnnDestroyTensorDescriptor(p1)); CD(cudnnDestroyTensorDescriptor(y)); CD(cudnnDestroyTensorDescriptor(x));
   CD(cudnnDestroy(h));
-  cudx_result("PASS", "cuDNN %zu softmax/relu/sigmoid/tanh/avg+max pooling/inference batchnorm match the CPU reference", cudnnGetVersion());
+  cudx_result("PASS", "cuDNN %zu softmax/relu/sigmoid/tanh/avg+max pooling/inference batchnorm/grouped+dilated+small conv match the CPU reference", cudnnGetVersion());
   return 0;
 }

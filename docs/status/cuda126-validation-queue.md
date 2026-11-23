@@ -301,15 +301,23 @@ returned (185 ms) after a display wake. CUDX-21 now wakes the output or SKIPs wi
 
 ### ONNX Runtime and OpenCV CUDA (2026-11-23)
 
-The official `onnxruntime-gpu` 1.32.0 aarch64 wheel installs (Python 3.14 venv) and lists `CUDAExecutionProvider`, but the
-provider library cannot load: it requires CUDA 13 (`libcublasLt.so.13`), and CUDA 13 dropped `sm_72`; no CUDA-12 aarch64
-wheel is published. An ORT build against CUDA 12.6 is therefore required before ORT can run on the GPU here; until then the
-CPU provider is the only one (`run_ort_cuda_ep.py` reports SKIP, never a false PASS).
+The official `onnxruntime-gpu` 1.32.0 aarch64 wheel installs into a Python 3.14 venv and
+`get_available_providers()` lists `CUDAExecutionProvider`, but creating a session with it fails:
+`libcublasLt.so.13: cannot open shared object file`. The provider is built for CUDA 13, and CUDA 13 dropped
+`sm_72`, so it can never run on this GPU. There is no cp314 wheel of a CUDA-12 build (1.20/1.21/1.22 predate
+Python 3.14), and the source build is blocked because the upstream repository is unreachable here
+(`github.com/microsoft/onnxruntime` answers 404 from both the board and the workstation while
+`opencv/opencv`, `pytorch/pytorch` and `microsoft/vcpkg` answer 200). CU24 is therefore BLOCKED with that
+evidence; `run_ort_cuda_ep.py` stays as the reproducible check (it SKIPs when no working CUDA provider
+exists, and would PASS if one appears).
 
-OpenCV 4.11.0 is built from source with `-DWITH_CUDA=ON -DWITH_CUDNN=ON -DCUDA_ARCH_BIN=7.2` against
-`/usr/local/cuda-12.6` and `opencv_contrib` (the CUDA path needs `cudev`), installed under `/opt/opencv-cuda-4.11`;
-`xavier_os/validate/opencv/run_opencv_cuda_check.sh` compiles and runs `t_opencv_cuda.cpp` (cv::cuda add/GaussianBlur/resize
-and the dnn CUDA backend against the CPU backend on the same ONNX graph).
+OpenCV 4.11.0 was configured on the board with `-DWITH_CUDA=ON -DWITH_CUDNN=ON -DCUDA_ARCH_BIN=7.2`
+(found CUDA 12.6 and cuDNN 9.10.2; the CUDA path pulls the `cudev` module from opencv_contrib, without
+which `saturate_cast`/`__shfl` device helpers do not compile). `t_opencv_cuda.cpp` runs `cv::cuda::add`,
+`GaussianBlur`, `resize`, `warpAffine` and `cv::dnn` with the CUDA backend on the same ONNX graph
+(conv -> relu -> global average pool -> flatten -> matmul -> add -> softmax) and compares both against the CPU
+backend. The check is `run_opencv_cuda_check.sh` (it builds the test against the installed prefix and reuses
+the model written by `run_ort_cuda_ep.py --model-only`).
 
 ## 8. Native Xavier FlashAttention
 

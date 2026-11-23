@@ -260,6 +260,14 @@ xavier-cuda-12.6-env nsys stats --report cuda_gpu_kern_sum /tmp/xavier-trace.nsy
 
 This particular CUDA trace was verified without root. GUI and other tracing features remain untested.
 
+**Builder note (glibc >= 2.41).** CUDA 12.6's `crt/math_functions.h` declares `rsqrt`, `rsqrtf`, `sinpi`,
+`sinpif`, `cospi` and `cospif` without an exception specification, while current glibc declares the C23 versions
+`noexcept(true)`; every `.cu` file that includes both fails with *"exception specification is incompatible with
+that of previous function"*. `xavier_os/validate/opencv/fix_cuda_glibc_mathhdr.sh` adds `__THROW` to exactly
+those six declarations (idempotent, `--check` mode, refuses to touch an already-patched header);
+`scripts/post-install/install_cuda126.sh` applies it after installing the toolkit. This board has the fix
+applied (2026-11-23) and OpenCV 4.11.0 with `-DWITH_CUDA=ON` then compiles its `.cu` sources.
+
 ## Evidence files ([`cuda-evidence/`](./cuda-evidence/))
 
 `run3-full-suite-final.{log,json,tsv}` (23 PASS / 1 WARN) · `run3-raw-program-outputs.txt` (every program's RESULT/INFO lines, sanitizer output, llama-bench table, the expected nvgpu line) ·
