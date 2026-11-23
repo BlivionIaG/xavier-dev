@@ -299,3 +299,26 @@ Baseline for the comparison, measured on the running 4 KiB L4 kernel (`6.18.63-x
 `/var/tmp/page-size-xavier3-gpu`, `xavier_os/validate/page-size/collect.sh`): host page size **4096**,
 `Slab 2275788 kB`, `PageTables 13104 kB`, `CmaTotal 524288 kB`, `CmaFree 445180 kB` before **and** after
 `sync; drop_caches` (no clean cache held). The 64 KiB boot is compared against exactly these fields.
+
+### 6.7 The L5 acceptance run (method, to be filled in with results)
+
+Exact sequence; every step is a repo tool or a recorded command. Nothing here is a result.
+
+1. **Build** (build-host): `VARIANT=gds64k XAVIER_LOCALVERSION=-xavier4k ./build.sh all && … oot && OOT_DISPLAY=1 … ootpackage`
+   → `out/6.18.63-gpu-gds64k/{boot,modules,oot-modules,oot-modules-display}-6.18.63-xavier4k-gpu.tar.zst`.
+2. **nvfs** (build-host): `KREL=6.18.63-xavier4k-gpu TAG=6.18.63-gpu-gds64k ./nvfs-build.sh` → `nvidia-fs.ko`
+   compiled against the 64 KiB headers (`PAGE_SIZE` = 65536), signed with the same key.
+3. **Stage** (board, still on L4): `stage_mainline_e4.sh stage --build xavier4k --dir <tarballs>` then the
+   `nvidia-fs.ko` + `nvidia-p2p.ko` install into `/usr/lib/modules/6.18.63-xavier4k-gpu`; label via
+   `apply_extlinux_label.sh add --target mainline-l5 --krel 6.18.63-xavier4k-gpu --kdir
+   /boot/omarchy/mainline-6.18.63-xavier4k-gpu --extra-args 'video=HDMI-A-1:e'` (dry-run already verified, §6.6).
+4. **Boot**: serial capture armed (`e1_serial.sh pick 7`), cold power cycle, key `7` at the extlinux menu;
+   `sudo nvbootctrl verify` as root right after login so the retry counter returns to 3 (guard with
+   `retry_counter_read.sh`).
+5. **GDS**: `xavier_os/validate/gds/run_gds_check.sh --expect-krel 6.18.63-xavier4k-gpu` (exit 0 = data
+   identical **and** kprobe > 0; exit 3 = POSIX fallback, GDS not native).
+6. **Parity**: `make -C xavier_os validate` (tier 1), `make -C xavier_os validate-cuda`,
+   `xavier_os/validate/page-size/collect.sh` on the 64 KiB boot, `grim` + idle CPU from the session, and the
+   dmesg diff against `pre-64k-l5-20261123.txt` / the 4 KiB baseline in §6.6.
+7. **Rollback**: `apply_extlinux_label.sh --target mainline-l5 remove` (+ unstage the modules); L4 and DEFAULT
+   are never touched by any step above.
