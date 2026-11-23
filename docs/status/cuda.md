@@ -67,6 +67,9 @@ and `.tsv`, written by `run.sh --profile mainline-l4 --out`.
 CUDX-28 passes on the shipped 12.2 stack: `cudaMemcpy2D`, `cudaMemsetAsync`, a texture object read by a kernel,
 `cudaGraphExecUpdate` of a kernel parameter, four host threads with their own streams and a clean `cudaDeviceReset` +
 re-init. CUDX-27 also passes on 4 KiB pages (VMM allocation shared by POSIX fd + interprocess event).
+`CUDX-30` (driver API) passes on the same stack: two primary-context retains return one context, a second thread pushes it and
+allocates, `cuMemAllocPitch` + `cuMemcpy2D` round trip, `cuMemsetD32Async`, `cuStreamWriteValue32`/`WaitValue32` ordering, an
+explicit memory pool with an attribute round trip, and `cuGetProcAddress` resolves `cuMemAlloc` (driver API reports 12060).
 
 The 2026-11-12 `CUDX-21` failure in the pre-promotion run (report 30 §9) has the same signature and the same explanation:
 the session had blanked its output, and a screencopy probe cannot complete on a DPMS-off output. It was not a compositor
