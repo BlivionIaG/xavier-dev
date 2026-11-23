@@ -573,3 +573,24 @@ baseline rows are the same boot):
 The gate ("within 10 % of the 1.51 GiB/s copy-free baseline") is met at 4 MiB (+8 %) and 16 MiB (+11..15 %), i.e. the
 GDS path reads at the raw device rate - 1.64 GiB/s = 1.76 GB/s against `dd`'s 1.8 GB/s. 1 MiB chunks lose ~22 % to
 per-IO overhead (one syscall + one DMA mapping + one nvfs request per call), so the documented default is 4 MiB.
+
+### 10.6 M5: the replay gate
+
+One command, on the board from a checkout (or a copy of the two trees):
+
+```
+xavier_os/validate/gds/run_gds_check.sh [FILE]
+```
+
+It refuses a 4 KiB kernel (the nvfs/nv-p2p pair only works with 64 KiB host pages), loads `nvidia_p2p` + `nvidia_fs`,
+requires `nvfs_blk_rq_dma_map_iter_start` in `/proc/kallsyms` (the 0409 build), builds the library and both checks, creates
+a 64 MiB file if needed, disables and removes the existing nvfs kprobes, arms `nvfs_blk_rq_dma_map_iter_start` and
+`nvfs_is_gpu_page`, then runs: 1 MiB read at buffer offset 4096, 4 MiB read, 4 MiB write (checked by `pread` and by
+`cuFileRead`), 100 register/read/deregister cycles, a bench clamped to the file size at 4 MiB chunks, and finally the
+kprobe counters plus a dmesg window. Exit 0 PASS, 2 setup, 3 data matched but no nvfs mapping (POSIX path), 4 a check
+failed.
+
+First full run (2026-11-23, L5): PASS, `nvfs_blk_rq_dma_map_iter_start` 140, `nvfs_is_gpu_page` 739, 0 dmesg errors,
+1.57 GiB/s on the 64 MiB file. Three runner bugs were found and fixed by that run: `-:<name>` does not remove a probe
+(use the `group/name` form, after disabling it), the kprobe must be armed before the trace buffer is cleared, and the bench
+size must be clamped to the test file or the read ends short at EOF.
