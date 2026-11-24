@@ -80,7 +80,7 @@ attempts when debugging (reset-button/warm resets burn the retry budget).
 
 Plan and gates: `docs/research/omarchy-port/00-master-plan.md`; charter, milestones M0-M5 and the mainline ladder L1-L6: `docs/projects/omarchy-xavier.md`; ADRs 0005 (accepted), 0006 (Phase C, accepted), 0007 (ext4 feature, accepted), 0008 (mainline 6.18 LTS + out-of-tree nvgpu, accepted), 0009 (mainline boot ladder and method, accepted), 0010 (native open GPU stack, direction accepted).
 
-Feature matrix (single source of truth for what works / is broken / is untested) and CUDA status: `docs/status/FEATURES.md` (2026-11-24 counts: 62 WORKS / 51 WORKS-WITH-CAVEAT / 4 BROKEN / 1 BLOCKED / 32 NOT-TESTED / 16 NOT-PLANNED = 166 rows, counted by grep), `docs/status/cuda.md`, dashboard `docs/status/CURRENT.md`; replayable CUDA tests: `xavier_os/validate/cuda-extended/` (`README.md`); update the matrix in the same commit as any status change.
+Feature matrix (single source of truth for what works / is broken / is untested) and CUDA status: `docs/status/FEATURES.md` (2026-11-24 counts: 62 WORKS / 52 WORKS-WITH-CAVEAT / 4 BROKEN / 0 BLOCKED / 32 NOT-TESTED / 16 NOT-PLANNED = 166 rows, counted by grep), `docs/status/cuda.md`, dashboard `docs/status/CURRENT.md`; replayable CUDA tests: `xavier_os/validate/cuda-extended/` (`README.md`); update the matrix in the same commit as any status change.
 
 | Phase | Status | Evidence |
 |---|---|---|

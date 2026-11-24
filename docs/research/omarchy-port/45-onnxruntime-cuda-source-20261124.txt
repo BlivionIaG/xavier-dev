@@ -1,0 +1,84 @@
+ONNX Runtime 1.22.0 with the CUDA execution provider, Jetson AGX Xavier (sm_72), 2026-11-24
+================================================================================
+Result: PASS. The whole graph executed on the GV11B through the CUDA EP with the CPU fallback disabled:
+        providers "CUDAExecutionProvider CPUExecutionProvider"; CUDA-only session init 251-267 ms, run 416-419 ms,
+        device memory 251-279 MiB; max |CUDA - CPU| = 2.98e-08 over 4 values (first value 0.232736 both).
+        Replay: xavier_os/validate/ort/verify.sh (exit 0).
+
+Why there is no wheel (all four checked, not assumed)
+  PyPI onnxruntime-gpu 1.32.0 aarch64 : installs, lists CUDAExecutionProvider, then fails at session creation on
+                                       libcublasLt.so.13 - the provider is built for CUDA 13, which dropped sm_72.
+  PyPI onnxruntime-gpu 1.29.0 aarch64 : same; readelf -d of libonnxruntime_providers_cuda.so shows NEEDED libcublasLt.so.13.
+                                       The aarch64 py3-none-manylinux wheel (cp314 is what this board would take) is not
+                                       a CUDA-12 build at all.
+  jetson-containers wheels             : built for Orin (sm_87) against CUDA 12.x, no sm_72 fatbin.
+  github.com/microsoft/onnxruntime    : removed from GitHub on 2026-11-17. HTTP 404 for the repository, /releases, raw
+                                       and the API from the board and from the workstation; the GitHub mirror root
+                                       (gitlab.com/eigen/eigen, microsoft/onnxruntime mirrors) is the same. Software
+                                       Heritage still holds the tree.
+
+Source recovery
+  SWH id      : swh:1:dir:edc8b6174f009f9919aed0a3920624688325275d - the directory the archived snapshot for
+                ref v1.22.0 points at (resolved through the SWH API, visit 2026-11-23).
+  fetch       : SWH vault flat tarball, 240 MB, sha256
+                0ba3e50e32556b28009671ee1cc8779f9ab03e4801e13733cf859d3dc321e214
+                (ort-1.22.0.tar.gz; unpacked to /var/tmp/ort-src/src).
+  patch       : the Eigen download hash in cmake/deps.txt. Eigen's archive is fetched from gitlab.com and for commit
+                1d8b82b0740839c0de7f1242a3585e3390ff5f33 the zip gitlab serves now hashes to
+                51982be81bbe52572b54180454df11a3ece9a934, not to the pinned 5ea4d05e62d7f954a46b3213f9b2535bdd866803.
+                The extracted trees are identical: diff -r between the gitlab zip and the github mirror zip
+                (eigen-mirror/eigen, same commit) is clean (1891 files), so only the archive bytes changed.
+                Patch: xavier_os/validate/ort/patches/0001-eigen-archive-sha1.patch.
+
+Build (on the board, no containers)
+  configure   : build.py --config Release --parallel 4 --build_shared_lib --skip_submodule_sync
+                --cuda_home /usr/local/cuda-12.6 --cudnn_home /usr/local/cuda-12.6
+                --cmake_extra_defines CMAKE_DISABLE_FIND_PACKAGE_absl=TRUE CMAKE_DISABLE_FIND_PACKAGE_re2=TRUE
+                                      CMAKE_CXX_STANDARD_LIBRARIES=-lgcc CMAKE_CUDA_STANDARD_LIBRARIES=-lgcc
+  compiler    : /usr/bin/g++-12 as CXX and CUDAHOSTCXX (CUDA 12.6 rejects gcc 16), nvcc 12.6.85, cuDNN 9.10.2
+  time        : 08:45:03Z -> 15:20:27Z = 6 h 35 min at -j4 (flash-attention sm80 templates and MoE GEMM kernels
+                dominate; MODE_15W_DESKTOP, 4 cores, ~59 C peak)
+  installed   : /opt/ort-1.22-cuda (293 MB)
+                lib/libonnxruntime.so.1.22.0 (23 185 936 B) + .so.1/.so links
+                lib/libonnxruntime_providers_cuda.so (282 870 968 B)
+                lib/libonnxruntime_providers_shared.so
+                include/onnxruntime_c_api.h, onnxruntime_cxx_api.h, onnxruntime_cxx_inline.h,
+                onnxruntime_float16.h, onnxruntime_session_options_config_keys.h, cuda_provider_options.h
+                bin/t_ort_cuda (the C-API check, rpath to lib/)
+
+Two toolchain defects found and fixed in the build (both would silently produce a broken library)
+  1. libonnxruntime.so failed to link: ~40 undefined __aarch64_cas4_acq / __aarch64_swp4_rel / __aarch64_ldadd4_relax
+     from the bundled abseil objects. Cause: Arch's g++-12 driver does not add the outline-atomics helpers that live
+     in libgcc.a for a -shared link. Fix: -lgcc at the end of every C++ link (CMAKE_CXX_STANDARD_LIBRARIES).
+  2. libonnxruntime_providers_cuda.so linked (no -Wl,--no-undefined on that target) but failed to dlopen at session
+     creation: "undefined symbol: __aarch64_swp4_sync" - the same root cause on the CUDA link rule. Fix:
+     CMAKE_CUDA_STANDARD_LIBRARIES=-lgcc as well. Check: nm -D --undefined-only reports 0 aarch64 symbols in both.
+
+Two API facts that cost a round each (documented so the next port does not repeat them)
+  - CUDA is a shared provider: OrtApi::SessionOptionsAppendExecutionProvider only dispatches the EPs compiled into
+    libonnxruntime.so and answers "Unknown provider name 'CUDAExecutionProvider'" while GetAvailableProviders lists it.
+    The CUDA EP is appended with CreateCUDAProviderOptions + SessionOptionsAppendExecutionProvider_CUDA_V2, and
+    libonnxruntime_providers_shared.so must be next to libonnxruntime_providers_cuda.so.
+  - The CPU EP is the default: appending "CPUExecutionProvider" through the generic API is also rejected.
+
+Verification (xavier_os/validate/ort/t_ort_cuda.cpp, model: conv 3->8 3x3 -> relu -> global average pool -> matmul
+-> softmax on a 1x3x32x32 input)
+  INFO providers: CUDAExecutionProvider CPUExecutionProvider
+  INFO CUDA-only session: init 251.4 ms, run 418.82 ms, device memory 251.0 MiB
+  INFO CPU session: init 8.4 ms, run 0.54 ms
+  INFO max |CUDA - CPU| = 2.980e-08 over 4 values; first value CUDA 0.232736 CPU 0.232736
+  PASS onnxruntime CUDAExecutionProvider ran the whole graph on the GPU (no CPU fallback) and matched the CPU EP
+  The session is created with session.disable_cpu_ep_fallback=1, so a session that fell back to CPU would not be
+  created at all; the device-memory delta (251-279 MiB, measured with cudaMemGetInfo around the session) shows the
+  provider allocated. Run twice on the installed prefix (before and after the rpath relink), both PASS.
+
+Replay
+  xavier_os/validate/ort/build.sh --prefix /opt/ort-1.22-cuda --jobs 4     # fetch, patch, build, install, build the check
+  xavier_os/validate/ort/verify.sh                                        # model when absent, then the check; exit 0 = PASS
+
+Not done / limits
+  - Python bindings: not built. ORT 1.22 pins pybind11 2.13.6 (supports CPython <= 3.13) and this board runs 3.14, so
+    the wheel path is closed until pybind11 3.x is ported into the ORT build. The C API is complete for C/C++ users.
+  - One graph shape and one operator class (float Add via the conv/relu/pool/matmul/softmax graph) verified; contrib and
+    custom ops are not exercised. TensorRT EP was not built (no TensorRT on this board).
+  - No timing reference vs the CPU EP beyond the small graph; a real model benchmark (llama/whisper ONNX) is open.

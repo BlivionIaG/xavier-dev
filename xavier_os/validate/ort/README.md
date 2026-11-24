@@ -31,21 +31,29 @@ xavier_os/validate/ort/build.sh --prefix /opt/ort-1.22-cuda --jobs 4
 
 What it does: fetch the SWH tarball, verify its SHA-256, extract, patch, run
 `tools/ci_build/build.py --build_shared_lib --cuda_home /usr/local/cuda-12.6 --cudnn_home ...`, then
-install `libonnxruntime.so.1.22.0` plus the C/C++ headers under the prefix. The CUDA host compiler is
-`/usr/bin/g++-12` (CUDA 12.6 refuses gcc 16); the system absl and re2 are excluded from the CMake search so
-the bundled copies are used. Build directory default `/var/tmp/ort-build-1.22`.
+install under the prefix: `libonnxruntime.so.1.22.0` (+ soname links), `libonnxruntime_providers_cuda.so`,
+`libonnxruntime_providers_shared.so`, the C/C++ headers, and `bin/t_ort_cuda` built against the install.
+The CUDA host compiler is `/usr/bin/g++-12` (CUDA 12.6 refuses gcc 16); the system absl and re2 are excluded
+from the CMake search so the bundled copies are used; `-lgcc` is appended to every C++ and CUDA link, because
+Arch's g++-12 driver does not pull the outline-atomics helpers out of `libgcc.a` for the shared libraries
+(without it the `libonnxruntime.so` link fails on `__aarch64_cas4_acq` and `libonnxruntime_providers_cuda.so`
+loads with an undefined `__aarch64_swp4_sync`). Build directory default `/var/tmp/ort-build-1.22`. Measured on
+the board: 6 h 35 min of `build.py` at `-j4` (the flash-attention and MoE templates dominate), 293 MB installed.
+
+CUDA is a *shared* provider: `libonnxruntime_providers_cuda.so` is dlopen()ed when the provider is appended
+and needs `libonnxruntime_providers_shared.so` beside it. `OrtApi::SessionOptionsAppendExecutionProvider` only
+knows the EPs compiled into `libonnxruntime.so` itself (it rejects `CUDAExecutionProvider`); append CUDA through
+`CreateCUDAProviderOptions` + `SessionOptionsAppendExecutionProvider_CUDA_V2`.
 
 ## Verify
 
 ```bash
-# 1. C API: whole graph on the CUDA EP only (no CPU fallback), output vs the CPU EP
-g++ -O2 -std=c++17 -I/opt/ort-1.22-cuda/include t_ort_cuda.cpp \
-    -L/opt/ort-1.22-cuda/lib -lonnxruntime -lcudart -o t_ort_cuda
-LD_LIBRARY_PATH=/opt/ort-1.22-cuda/lib:/usr/local/cuda-12.6/lib64 ./t_ort_cuda /var/tmp/ort-cuda-ep/ort-cuda-ep.onnx
-
-# 2. Python bindings (optional; the C++ build above does not produce them)
-python3 run_ort_cuda_ep.py
+xavier_os/validate/ort/verify.sh            # builds the model when absent, runs t_ort_cuda, exit 0 = PASS
 ```
+
+`verify.sh` sets `LD_LIBRARY_PATH` to the install's `lib` and the CUDA 12.6 `lib64` (the binary carries an
+rpath for the install only; `libcudnn.so.9`/`libcudart.so.12` still come from the CUDA environment), generates
+`/var/tmp/ort-cuda-ep/ort-cuda-ep.onnx` when it is missing, and runs `t_ort_cuda`.
 
 `t_ort_cuda` is the load-bearing check: it creates the session with
 `session.disable_cpu_ep_fallback=1`, so every node must be assigned to the CUDA provider. It prints the
@@ -54,5 +62,8 @@ CPU EP. `run_ort_cuda_ep.py` compares against a NumPy reference instead and need
 
 ## Status
 
-Build and verification results are recorded in `docs/status/cuda.md` (ONNX Runtime row) and
+**PASS, 2026-11-24** (board, mainline L4 `6.18.63-xavier3-gpu`): `GetAvailableProviders` lists
+`CUDAExecutionProvider CPUExecutionProvider`; the CUDA-only session (CPU fallback disabled) is created,
+takes 251-279 MiB of device memory and agrees with the CPU EP to 2.98e-08 over 4 values.
+Build and verification details: `docs/status/cuda.md` (ONNX Runtime row) and
 `docs/research/omarchy-port/45-onnxruntime-cuda-source-20261124.txt`.

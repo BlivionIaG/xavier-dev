@@ -6,6 +6,12 @@
 # from Software Heritage instead (same tree, flat tarball cooked from the SWH vault), one patch moves the
 # Eigen download hash to the value the current Eigen tarball hashes to, and the rest is a plain build.py run.
 #
+# Two Arch toolchain quirks: the system absl/re2 headers do not match the bundled sources, so the bundled copies
+# are used (CMAKE_DISABLE_FIND_PACKAGE_*); and Arch's g++-12 driver does not pull the outline-atomics helpers out of
+# libgcc.a for the shared libraries, so -lgcc is appended to every C++ and CUDA link (providers_cuda.so is linked by
+# the CUDA rule). Without that, the libonnxruntime link fails on __aarch64_cas4_acq and
+# libonnxruntime_providers_cuda.so loads with an undefined __aarch64_swp4_sync.
+#
 # Usage: build.sh [--prefix DIR] [--jobs N] [--clean] [--source DIR]
 #   --prefix  install prefix for libonnxruntime + headers (default /opt/ort-1.22-cuda)
 #   --jobs    parallel jobs (default 4; the board runs MODE_15W_DESKTOP)
@@ -17,6 +23,7 @@ set -euo pipefail
 PREFIX=/opt/ort-1.22-cuda
 JOBS=4
 CLEAN=0
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=""
 SWH_URL="https://archive.softwareheritage.org/api/1/vault/flat/swh:1:dir:edc8b6174f009f9919aed0a3920624688325275d/raw/"
 TARBALL_SHA256=0ba3e50e32556b28009671ee1cc8779f9ab03e4801e13733cf859d3dc321e214
@@ -72,13 +79,14 @@ python3 tools/ci_build/build.py \
   --cuda_home "$CUDA_HOME" \
   --cudnn_home "$CUDA_HOME" \
   --cmake_extra_defines CMAKE_DISABLE_FIND_PACKAGE_absl=TRUE CMAKE_DISABLE_FIND_PACKAGE_re2=TRUE \
+                        CMAKE_CXX_STANDARD_LIBRARIES=-lgcc CMAKE_CUDA_STANDARD_LIBRARIES=-lgcc \
   --update --build
 
 LIB=$(find "$BUILD" -name 'libonnxruntime.so.1.22.0' | head -1)
 [ -n "$LIB" ] || { echo "build finished but libonnxruntime.so.1.22.0 was not found" >&2; exit 1; }
 
 log "installing to $PREFIX"
-install -d "$PREFIX/lib" "$PREFIX/include"
+install -d "$PREFIX/lib" "$PREFIX/include" "$PREFIX/bin"
 install -m 0644 "$LIB" "$PREFIX/lib/"
 ln -sf libonnxruntime.so.1.22.0 "$PREFIX/lib/libonnxruntime.so.1"
 ln -sf libonnxruntime.so.1 "$PREFIX/lib/libonnxruntime.so"
@@ -88,4 +96,19 @@ install -m 0644 "$SRC/include/onnxruntime/core/session/onnxruntime_float16.h" "$
 install -m 0644 "$SRC/include/onnxruntime/core/session/onnxruntime_cxx_inline.h" "$PREFIX/include/"
 install -m 0644 "$SRC/include/onnxruntime/core/session/onnxruntime_session_options_config_keys.h" "$PREFIX/include/"
 install -m 0644 "$SRC/include/onnxruntime/core/providers/cuda/cuda_provider_options.h" "$PREFIX/include/"
-log "done: $PREFIX/lib/libonnxruntime.so.1.22.0"
+# CUDA is a shared provider: libonnxruntime_providers_cuda.so is dlopen()ed at session creation and needs
+# libonnxruntime_providers_shared.so beside it. Both must be installed with the library.
+for l in libonnxruntime_providers_cuda.so libonnxruntime_providers_shared.so; do
+  f=$(find "$BUILD" -name "$l" | head -1)
+  [ -n "$f" ] || { echo "build finished without $l" >&2; exit 1; }
+  install -m 0755 "$f" "$PREFIX/lib/"
+done
+
+# The C-API check that proves the whole graph runs on the CUDA provider (t_ort_cuda.cpp): build it against the install.
+log "building the C-API check into $PREFIX/bin/t_ort_cuda"
+"$HOST_CXX" -O2 -std=c++17 -I"$PREFIX/include" -I"$CUDA_HOME/include" "$HERE/t_ort_cuda.cpp" \
+  "$PREFIX/lib/libonnxruntime.so.1.22.0" -L"$CUDA_HOME/lib64" -lcudart -lgcc \
+  -Wl,-rpath,"$PREFIX/lib" -o "$PREFIX/bin/t_ort_cuda"
+
+log "done: $PREFIX/lib/libonnxruntime.so.1.22.0 and $PREFIX/bin/t_ort_cuda"
+log "verify with: $HERE/verify.sh"

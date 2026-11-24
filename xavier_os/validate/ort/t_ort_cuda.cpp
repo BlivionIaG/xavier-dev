@@ -69,9 +69,22 @@ static bool run_session(const char* model, const char* provider, bool cuda_only,
     // Every node must be assigned to CUDA or session creation fails.
     ORT_CHECK_RET(g_ort->AddSessionConfigEntry(opts, "session.disable_cpu_ep_fallback", "1"), false);
   }
-  const char* keys[] = {"device_id"};
-  const char* values[] = {"0"};
-  ORT_CHECK_RET(g_ort->SessionOptionsAppendExecutionProvider(opts, provider, keys, values, 1), false);
+  // The generic OrtApi::SessionOptionsAppendExecutionProvider only dispatches the providers compiled into
+  // libonnxruntime itself. CUDA is a separate shared provider library (libonnxruntime_providers_cuda.so), so it
+  // must be appended through the CUDA API, which loads the provider and reports a real error if it cannot.
+  if (std::strcmp(provider, "CUDAExecutionProvider") == 0) {
+    OrtCUDAProviderOptionsV2* cuda_opts = nullptr;
+    ORT_CHECK_RET(g_ort->CreateCUDAProviderOptions(&cuda_opts), false);
+    char device_id[] = "0";
+    ORT_CHECK_RET(g_ort->UpdateCUDAProviderOptionsWithValue(cuda_opts, "device_id", device_id), false);
+    OrtStatus* st = g_ort->SessionOptionsAppendExecutionProvider_CUDA_V2(opts, cuda_opts);
+    g_ort->ReleaseCUDAProviderOptions(cuda_opts);
+    ORT_CHECK_RET(st, false);
+  } else if (std::strcmp(provider, "CPUExecutionProvider") != 0) {
+    const char* keys[] = {"device_id"};
+    const char* values[] = {"0"};
+    ORT_CHECK_RET(g_ort->SessionOptionsAppendExecutionProvider(opts, provider, keys, values, 1), false);
+  }
   ORT_CHECK_RET(g_ort->CreateSession(env, model, opts, &session), false);
   out.init_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
