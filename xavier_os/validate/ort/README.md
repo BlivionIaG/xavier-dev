@@ -127,8 +127,8 @@ The BERT row is launch-bound (7 tokens); full-graph placement and speed are diff
   source snapshot and a rebuild.
 - **No fused int8 kernels**: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm, so QDQ models dequantize
   and run the float kernels; there is no int8 speedup. int32-bias DequantizeLinear is not registered on CUDA.
-- **TensorRT EP**: not built and not reachable (ORT 1.22's TRT EP targets TensorRT 10.x; TensorRT 10 is not usable
-  on Xavier, and the working 8.5.2 is not compatible with this ORT).
+- **TensorRT EP**: not built — no TensorRT is installed, TensorRT 10.4 cannot create a builder config on T194
+  (CU11), and the working 8.5.2 is a CUDA 11.4 JetPack 5 build that does not match this CUDA 12.6 ORT.
 - **Dynamic shapes** keep their shape subgraph on the CPU by design; freeze them for full-CUDA placement.
 - **ai.onnx.ml ops** (TreeEnsemble*, ZipMap, LabelEncoder, ...) have no CUDA kernels upstream.
 - The wheel is cp314 only; another interpreter needs a rebuild. onnxruntime-extensions and ORT Training are not built.

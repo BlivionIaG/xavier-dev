@@ -19,7 +19,7 @@
 #   --source    reuse an extracted source tree instead of downloading (patches are not applied then)
 #   --work      work directory for the tarball and the extracted source (default /var/tmp/ort-src)
 #   --build-dir CMake build directory (default /var/tmp/ort-build); a second run reuses it incrementally
-#   --venv      a Python venv to pip-install the built wheel into (needs numpy and onnx in that venv)
+#   --venv      a Python venv to pip-install the built wheel into (needs numpy and onnx; sympy + coloredlogs are added)
 # A source tree whose patches already match is reused instead of re-extracted, so a rerun only rebuilds what
 # changed. The build interpreter is the venv's python when --venv is given (the wheel must match its CPython).
 # Owner: OrtCuda.
@@ -154,6 +154,9 @@ if [ -n "$VENV" ]; then
   log "installing $(basename "$WHEEL") into $VENV"
   "$VENV/bin/pip" uninstall -y onnxruntime onnxruntime-gpu >/dev/null 2>&1 || true
   "$VENV/bin/pip" install --force-reinstall --no-deps "$PREFIX/wheels/$(basename "$WHEEL")"
+  # The wheel is installed with --no-deps so a PyPI onnxruntime-gpu cannot sneak back in; add the two runtime
+  # dependencies the board's venv lacked (sympy also backs the transformers/quantization tools).
+  "$VENV/bin/pip" install --quiet sympy coloredlogs
   # Run the import from a neutral directory: the source tree's own onnxruntime/__init__.py would shadow the installed
   # package when the cwd is the source root (python -c puts the cwd on sys.path).
   ( cd /tmp && "$VENV/bin/python" -c "import onnxruntime as o; print('onnxruntime', o.__version__, o.get_available_providers())" )

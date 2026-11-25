@@ -146,8 +146,8 @@ Not done / limits
   - No fused int8 kernels: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm (grep of the CUDA provider
     finds none). QDQ models dequantize and run the float kernels; there is no int8 speedup. DequantizeLinear of int32
     bias initializers is not registered (uint8/int8 only), so those nodes stay on the CPU.
-  - TensorRT EP is not built and is not reachable: ORT 1.22's TRT EP targets TensorRT 10.x, and TensorRT 10 is not
-    usable on Xavier (report 42); the 8.5.2 build that works on sm_72 is not compatible with this ORT.
+  - TensorRT EP is not built: no TensorRT is installed; TensorRT 10.4 cannot create a builder config on T194 (CU11,
+    report 37 §TensorRT), and the working 8.5.2 is a CUDA 11.4 JetPack 5 build that does not match this CUDA 12.6 ORT.
   - Dynamic-shape models keep their shape subgraph on the CPU by design; freeze the dims for full-CUDA placement.
   - ai.onnx.ml ops (TreeEnsemble*, ZipMap, LabelEncoder, ...) have no CUDA kernels upstream.
   - The wheel is cp314 only; another interpreter needs a rebuild. onnxruntime-extensions and ORT Training are not built.
