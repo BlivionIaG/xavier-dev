@@ -82,7 +82,7 @@ if [ -z "$SRC" ]; then
     rm -rf "$SRC"
     mkdir -p "$SRC"
     tar -xzf "$WORK/ort-$ORT_VERSION.tar.gz" -C "$SRC" --strip-components=1
-    log "applying the patches (Eigen archive hash, pybind11 3 for CPython 3.14)"
+    log "applying the patches (Eigen archive hash, pybind11 3 for CPython 3.14, CUDA int32 DequantizeLinear)"
     for p in "$HERE"/patches/*.patch; do patch -p1 -d "$SRC" < "$p"; done
     echo "$PATCH_HASH" > "$STAMP"
   fi
@@ -101,21 +101,38 @@ export CUDACXX=$CUDA_HOME/bin/nvcc
 
 log "configuring and building with $JOBS jobs ($BUILD_PYTHON)"
 cd "$SRC"
-"$BUILD_PYTHON" tools/ci_build/build.py \
-  --build_dir "$BUILD" \
-  --config Release \
-  --parallel "$JOBS" \
-  --build_shared_lib \
-  --skip_submodule_sync \
-  --cuda_home "$CUDA_HOME" \
-  --cudnn_home "$CUDA_HOME" \
-  --cmake_extra_defines CMAKE_DISABLE_FIND_PACKAGE_absl=TRUE CMAKE_DISABLE_FIND_PACKAGE_re2=TRUE \
-                        CMAKE_CXX_STANDARD_LIBRARIES=-lgcc CMAKE_CUDA_STANDARD_LIBRARIES=-lgcc \
-                        CMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  --enable_pybind --build_wheel --skip_tests \
-  --update --build
+build_ort() {
+  "$BUILD_PYTHON" tools/ci_build/build.py \
+    --build_dir "$BUILD" \
+    --config Release \
+    --parallel "$JOBS" \
+    --build_shared_lib \
+    --skip_submodule_sync \
+    --cuda_home "$CUDA_HOME" \
+    --cudnn_home "$CUDA_HOME" \
+    --cmake_extra_defines CMAKE_DISABLE_FIND_PACKAGE_absl=TRUE CMAKE_DISABLE_FIND_PACKAGE_re2=TRUE \
+                          CMAKE_CXX_STANDARD_LIBRARIES=-lgcc CMAKE_CUDA_STANDARD_LIBRARIES=-lgcc \
+                          CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    --enable_pybind --build_wheel --skip_tests \
+    --update --build
+}
+build_ort
 
-LIB=$(find "$BUILD" -name 'libonnxruntime.so.1.22.0' | head -1)
+# The wheel is packaged from $BUILD/Release/onnxruntime/capi, which only the onnxruntime_pybind11_state
+# POST_BUILD copy (onnxruntime_python.cmake) refreshes. When a provider library relinks but pybind11_state does
+# not, that copy keeps the previous build, and both the installed CUDA provider and the wheel ship stale code
+# (the int32 DequantizeLinear and int8 kernel work hit this). Sync the fresh artifacts, then repackage; the
+# second pass is an incremental no-op build plus the wheel step.
+CAPI_DIR=$BUILD/Release/onnxruntime/capi
+for l in libonnxruntime.so.1.22.0 libonnxruntime_providers_cuda.so libonnxruntime_providers_shared.so; do
+  if [ -d "$CAPI_DIR" ] && [ -f "$BUILD/Release/$l" ]; then
+    install -m 0755 "$BUILD/Release/$l" "$CAPI_DIR/$l"
+  fi
+done
+build_ort
+
+LIB=$BUILD/Release/libonnxruntime.so.1.22.0
+[ -f "$LIB" ] || LIB=$(find "$BUILD" -name 'libonnxruntime.so.1.22.0' | head -1)
 [ -n "$LIB" ] || { echo "build finished but libonnxruntime.so.1.22.0 was not found" >&2; exit 1; }
 
 log "installing to $PREFIX"
@@ -132,16 +149,20 @@ install -m 0644 "$SRC/include/onnxruntime/core/providers/cuda/cuda_provider_opti
 # CUDA is a shared provider: libonnxruntime_providers_cuda.so is dlopen()ed at session creation and needs
 # libonnxruntime_providers_shared.so beside it. Both must be installed with the library.
 for l in libonnxruntime_providers_cuda.so libonnxruntime_providers_shared.so; do
-  f=$(find "$BUILD" -name "$l" | head -1)
+  f=$BUILD/Release/$l
+  [ -f "$f" ] || f=$(find "$BUILD" -name "$l" | head -1)
   [ -n "$f" ] || { echo "build finished without $l" >&2; exit 1; }
   install -m 0755 "$f" "$PREFIX/lib/"
 done
 
-# The C-API check that proves the whole graph runs on the CUDA provider (t_ort_cuda.cpp): build it against the install.
-log "building the C-API check into $PREFIX/bin/t_ort_cuda"
-"$HOST_CXX" -O2 -std=c++17 -I"$PREFIX/include" -I"$CUDA_HOME/include" "$HERE/t_ort_cuda.cpp" \
-  "$PREFIX/lib/libonnxruntime.so.1.22.0" -L"$CUDA_HOME/lib64" -lcudart -lgcc \
-  -Wl,-rpath,"$PREFIX/lib" -o "$PREFIX/bin/t_ort_cuda"
+# The C-API checks, built against the install with the same flags: t_ort_cuda.cpp proves the built-in graph runs
+# entirely on the CUDA provider, t_ort_model.cpp does the same for any fixed-shape model (argv[1]) against the CPU EP.
+for t in t_ort_cuda t_ort_model; do
+  log "building the C-API check into $PREFIX/bin/$t"
+  "$HOST_CXX" -O2 -std=c++17 -I"$PREFIX/include" -I"$CUDA_HOME/include" "$HERE/$t.cpp" \
+    "$PREFIX/lib/libonnxruntime.so.1.22.0" -L"$CUDA_HOME/lib64" -lcudart -lgcc \
+    -Wl,-rpath,"$PREFIX/lib" -o "$PREFIX/bin/$t"
+done
 
 # The Python wheel (built with pybind11 3.1.0 so CPython 3.14 is supported) and, optionally, its installation.
 WHEEL=$(ls "$BUILD"/Release/dist/*.whl 2>/dev/null | head -1)
@@ -162,5 +183,5 @@ if [ -n "$VENV" ]; then
   ( cd /tmp && "$VENV/bin/python" -c "import onnxruntime as o; print('onnxruntime', o.__version__, o.get_available_providers())" )
 fi
 
-log "done: $PREFIX/lib/libonnxruntime.so.1.22.0, $PREFIX/bin/t_ort_cuda, $PREFIX/wheels/$(basename "$WHEEL")"
+log "done: $PREFIX/lib/libonnxruntime.so.1.22.0, $PREFIX/bin/{t_ort_cuda,t_ort_model}, $PREFIX/wheels/$(basename "$WHEEL")"
 log "verify with: $HERE/verify.sh"

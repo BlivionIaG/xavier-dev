@@ -38,8 +38,8 @@ What it does: fetch the SWH tarball, verify its SHA-256, extract, apply both pat
 `tools/ci_build/build.py --build_shared_lib --cuda_home /usr/local/cuda-12.6 --cudnn_home ... --enable_pybind
 --build_wheel`, then install under the prefix: `libonnxruntime.so.1.22.0` (+ soname links),
 `libonnxruntime_providers_cuda.so`, `libonnxruntime_providers_shared.so`, the C/C++ headers,
-`bin/t_ort_cuda` built against the install, and the wheel in `wheels/`. With `--venv` it also uninstalls any
-`onnxruntime`/`onnxruntime-gpu` from that venv and pip-installs the built wheel.
+`bin/t_ort_cuda` and `bin/t_ort_model` built against the install, and the wheel in `wheels/`. With `--venv` it
+also uninstalls any `onnxruntime`/`onnxruntime-gpu` from that venv and pip-installs the built wheel.
 
 The CUDA host compiler is `/usr/bin/g++-12` (CUDA 12.6 refuses gcc 16); the system absl and re2 are excluded
 from the CMake search so the bundled copies are used; `-lgcc` is appended to every C++ and CUDA link, because
@@ -99,16 +99,32 @@ PY=/var/tmp/ort-venv/bin/python       # needs numpy, onnx, onnxruntime; sympy + 
 "$PY" xavier_os/validate/ort/run_ort_model.py --model out.onnx
 # or both through verify.sh (built-in C-API + bindings checks, then the model)
 xavier_os/validate/ort/verify.sh --model out.onnx
+# the same check through the C API, without Python
+LD_LIBRARY_PATH=/opt/ort-1.22-cuda/lib:/usr/local/cuda-12.6/lib64 /opt/ort-1.22-cuda/bin/t_ort_model out.onnx [ITERS]
 ```
 
 The Python helpers check their imports and stop with the venv hint if they are run with another interpreter;
 `verify.sh` invokes them with `$PYTHON`. `freeze_shapes.py` also re-stamps the model to IR version 10 (ORT 1.22's
 maximum) and refuses opset > 22 with the `onnx.version_converter` command to run.
 
+`t_ort_model` (`t_ort_model.cpp`) creates a CPU-only and a CUDA-only session (`session.disable_cpu_ep_fallback=1`,
+CUDA appended with `SessionOptionsAppendExecutionProvider_CUDA_V2`), feeds deterministic inputs (float: LCG in
+[-1, 1); int8/uint8: LCG bytes; int32/int64/bool: zeros), and compares every float output (rtol = atol = 1e-3). It
+rejects symbolic input dimensions and other input types, prints session init, first-run and median run times
+(10 runs by default), and exits 1 when the CUDA-only session cannot be created (a node on the CPU EP) or the outputs
+differ. Measured on the board (2026-11-25, two runs): squeezenet PASS, CPU 33.8/37.3 ms vs CUDA 7.4/5.9 ms
+(4.6-6.4x), max abs 3.9e-07; TFBert frozen PASS, 8.2-9.8 vs 28.6-30.7 ms, 1.5e-08; coreml ResNet50 QDQ fixed FAIL
+(exit 1) with "This session contains graph nodes that are assigned to the default CPU EP, but fallback to CPU EP has
+been explicitly disabled by the user."
+
 Measured on the board (2026-11-25): of the 807 `.onnx` files in the ORT source tree, 88 are invalid fixtures; of
 the 719 valid models **609 (84.7%) load with every node on the CUDA EP**, and the other 110 load with CPU nodes
-(2316 nodes, zero missing kernels). 53% of those CPU nodes are TFBertForQuestionAnswering's shape subgraph
-(1235 nodes); freezing its dynamic batch to 1 takes it to **0 CPU nodes**.
+(2316 nodes). 53% of those CPU nodes are TFBertForQuestionAnswering's shape subgraph (1235 nodes); freezing its
+dynamic batch to 1 takes it to **0 CPU nodes**. The remaining CPU nodes are ops with no CUDA kernel
+(DynamicQuantizeLinear, ai.onnx.ml), type gaps inside existing kernels (uint8 MatMulInteger, int32 QuantizeLinear),
+and int32-bias DequantizeLinear (patch 0003 builds, but the CUDA EP still does not place it; open). 15 models have
+only {DynamicQuantizeLinear, MatMulInteger} on the CPU, 15 only {DequantizeLinear}; fixing those two groups is the
+biggest coverage lever.
 
 | model | nodes | CPU nodes | CPU | CUDA | speedup | max abs diff |
 |---|---|---|---|---|---|---|
@@ -118,7 +134,9 @@ the 719 valid models **609 (84.7%) load with every node on the CUDA EP**, and th
 | TFBert-QA, batch 1, seq 7 | 3836 | 1235 | 11.1 ms | 34.7 ms | 0.32x | 1.5e-08 |
 | TFBert-QA frozen to batch 1 | 3836 | 0 | 7.4 ms | 26.8 ms | 0.28x | 1.5e-08 |
 
-The BERT row is launch-bound (7 tokens); full-graph placement and speed are different questions.
+The BERT row is launch-bound (7 tokens); full-graph placement and speed are different questions. With
+`enable_cuda_graph=1` (fixed shapes, after 3 warm-ups) the frozen TFBert run drops from 28.91 ms to 6.33 ms
+(1.36x the CPU EP), so CUDA graphs repay the per-launch cost on a 3836-node graph.
 
 ## Not done / limits
 
@@ -126,7 +144,11 @@ The BERT row is launch-bound (7 tokens); full-graph placement and speed are diff
   (`freeze_shapes.py` does) and convert opset > 22 with `onnx.version_converter`. Newer ORT (1.23+) needs a new
   source snapshot and a rebuild.
 - **No fused int8 kernels**: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm, so QDQ models dequantize
-  and run the float kernels; there is no int8 speedup. int32-bias DequantizeLinear is not registered on CUDA.
+  and run the float kernels; there is no int8 speedup. On sm_72 the only fast cuDNN int8 path is engine 44
+  (NCHW_VECT_C x32, per-tensor scale, int8 output; the heuristics never return it and int8+int32 output is silently
+  wrong), so a general QLinearConv is not worth it; QLinearMatMul via cublasLt IMMA is the viable addition.
+  int32-bias DequantizeLinear is added by patch 0003; the installed provider was stale (build.sh installed the capi
+  copy), fixed in build.sh, re-check pending.
 - **TensorRT EP**: not built — no TensorRT is installed, TensorRT 10.4 cannot create a builder config on T194
   (CU11), and the working 8.5.2 is a CUDA 11.4 JetPack 5 build that does not match this CUDA 12.6 ORT.
 - **Dynamic shapes** keep their shape subgraph on the CPU by design; freeze them for full-CUDA placement.

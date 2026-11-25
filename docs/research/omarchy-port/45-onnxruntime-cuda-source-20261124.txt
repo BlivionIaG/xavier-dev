@@ -85,6 +85,17 @@ Verification (xavier_os/validate/ort/t_ort_cuda.cpp, model: conv 3->8 3x3 -> rel
   provider allocated. Run twice on the installed prefix (before and after the rpath relink), both PASS; the final
   verify.sh run (2026-11-25 00:06Z) printed init 283.1 ms, run 435.7 ms, device memory 207.3 MiB.
 
+Arbitrary-model C-API runner (xavier_os/validate/ort/t_ort_model.cpp, 2026-11-25)
+  t_ort_model MODEL.onnx [ITERS] runs a CPU session, then a CUDA session with session.disable_cpu_ep_fallback=1,
+  and checks every float output (|cuda - cpu| <= 1e-3 + 1e-3|cpu|); it fails on symbolic input dimensions and on
+  non-tensor inputs. It is built by build.sh into $PREFIX/bin/t_ort_model next to t_ort_cuda.
+  squeezenet (csharp/testdata)      : 0 CPU, 66 nodes,  CPU 37.32 ms / CUDA  5.87 ms (6.36x), max abs 3.9e-07, PASS
+  TFBertForQuestionAnswering frozen : 0 CPU, 3836 nodes, CPU  8.19 ms / CUDA 30.71 ms (0.27x), max abs 1.5e-08, PASS
+  coreml ResNet50 QDQ               : FAIL at session creation, 56 nodes on the default CPU EP (int32-bias DQ +
+                                      ai.onnx.ml) -- the expected result until those kernels exist.
+  The same runner also passes a six-input model (float, uint8, int8, bool, int32, int64) and rejects a symbolic
+  dimension with the freeze_shapes.py hint.
+
 Python bindings (same graph, same CUDA-only session option, NumPy reference)
   INFO python bindings: running the same graph through onnxruntime 1.22.0 in /var/tmp/ort-venv/bin/python
   INFO onnxruntime 1.22.0 providers=['CUDAExecutionProvider', 'CPUExecutionProvider']
@@ -114,12 +125,25 @@ Full-graph coverage (2026-11-25, same board)
                 parse the "Node(s) placed on [CPUExecutionProvider]" block.
   Result      : 88 files are invalid fixtures (the CPU EP refuses them too); 719 valid models.
                 609 (84.7%) load with every node on CUDAExecutionProvider.
-                110 (15.3%) load with fallback and have 2316 CPU nodes; 0 valid models have a missing kernel.
-  CPU nodes   : 53% are TFBertForQuestionAnswering (1235 shape nodes: Cast/Concat/Gather/ReduceProd/Slice/Squeeze/
-                Unsqueeze); gpt2_past 352 (Add/Concat/Gather/Slice/Squeeze/Sub/Unsqueeze); coreml ResNet50 QDQ 56
-                (DequantizeLinear of int32 bias + ArrayFeatureExtractor/ZipMap); the rest are Q/DQ int32-bias nodes,
-                int64 shape ops, and ai.onnx.ml ops (TreeEnsemble*, ZipMap, LabelEncoder, Normalizer, OneHotEncoder,
-                LinearClassifier, ArrayFeatureExtractor), which have no CUDA kernel by design.
+                110 (15.3%) load with fallback and have 2316 CPU nodes. (The earlier "0 valid models have a
+                missing kernel" was wrong: it counted only models that fail even with fallback. The CPU nodes
+                include ops with no CUDA kernel, type gaps inside existing kernels, and data-dependent shape
+                subgraphs.) The first sweep log (ort-sweep.log) is invalid: libcudnn.so.9 was not on the library
+                path, so the CUDA EP never loaded; ort-sweep2.tsv is the authoritative run.
+  CPU nodes   : 2316 total, from the per-node placement parse (ort-pass2.log / ort-cpu-ops.tsv):
+                TFBertForQuestionAnswering 1235 (shape: Cast/Concat/Gather/Unsqueeze/Slice/Squeeze); gpt2_past 352;
+                coreml ResNet50 QDQ 56 (int32-bias DQ + ai.onnx.ml); the rest: DequantizeLinear 233 nodes/27 models,
+                Gather 361, Concat 389, Unsqueeze 434, Slice 103, MatMulInteger 19 nodes/17 models, Squeeze 99,
+                QuantizeLinear 38, DynamicQuantizeLinear 10, Cast 353, and ai.onnx.ml ops
+                (TreeEnsemble*, ZipMap, LabelEncoder, ...), which have no CUDA kernel by design.
+  Missing ops : DynamicQuantizeLinear has no CUDA kernel (10 models); MatMulInteger is registered for int8xint8 only
+                (17 models feed it uint8 activations); QuantizeLinear has no int32 output kernel; int32 DequantizeLinear
+                (bias) is added by patch 0003 but the CUDA EP still does not place it (open, see Not done).
+  Biggest lever: 15 models have only {DequantizeLinear} on the CPU; 15 have only {DynamicQuantizeLinear, MatMulInteger}.
+                uint8 MatMulInteger + DynamicQuantizeLinear flips all 15 of the second set.
+  QDQ fusion  : the runtime QDQ->QLinearConv/MatMul rules are provider-gated to {CPU, DML, ACL} and {CPU, DML}, so a
+                CUDA QLinearConv kernel alone would not change placement; the offline quantizer with
+                QuantFormat.QOperator emits QLinearConv/MatMul, which this CUDA EP has no kernel for.
   Shape fix   : freezing the dynamic batch dimension (batch_size -> 1, onnx.shape_inference) takes TFBert from 1235
                 CPU nodes to 0; the graph then passes the CUDA-only session. Replay: freeze_shapes.py --check.
 
@@ -130,6 +154,32 @@ Real models (CPU vs CUDA EP, fallback allowed, 4 intra-op threads, median of 3-5
   TFBert-QA         3836 nodes,1235 CPU: 11.1 ms -> 34.7 ms at batch 1, seq 7 (GPU slower: tiny tensors + 1235 CPU
                 shape nodes); frozen to batch 1: 0 CPU nodes, 26.8-28.5 ms, still slower than CPU at this size.
   Interpretation: the CUDA path wins on compute-bound graphs; a 7-token BERT is launch-bound, not a GPU workload.
+
+CUDA graphs (TFBert frozen, batch 1, seq 7, 20 timed runs after 3 warm-ups, EnableCudaGraph)
+  CPU                 8.62 ms
+  CUDA, no graph     28.91 ms (0.30x CPU)
+  CUDA + graph        6.33 ms (1.36x CPU, 4.6x the non-graph CUDA); 0 CPU nodes required, fixed shapes required
+  The graph removes ~2.6k dispatch/launch costs from a 3836-node graph; ORT's runtime LayerNorm fusion does not
+  match the TF/Keras pattern (Pow/Div only), so no transformer fusion fires there. ORT's Python transformer
+  optimizer (BERT) rewrites the TF LayerNorm and then Attention/Embed/SkipLN; that is the next step for TFBert.
+
+int8 on sm_72: cuBLAS/cuDNN probe (GV11B, 675.75 MHz cap, CUDA 12.6.1 / cuDNN 9.10.2, median CUDA-event timings)
+  Int8 tensor cores exist (IMMA): the int8 peak is ~11 TOPS vs ~5.5 TFLOPS fp16 at this clock, but only the IMMA
+  path uses them; plain cublasGemmEx int8 (2.4-2.7 TOPS) is ~2x slower than fp16.
+  GEMM 1024^3                    : cublasLt IMMA int8 0.273 ms (7.9 TOPS, fused per-row scale+bias) vs fp16 0.499 ms
+  GEMM 4096^3                    : 13.27 ms (10.4 TOPS) vs 26.98 ms (5.1 TFLOPS)
+  conv as GEMM 64x25088x576      : int8 IMMA 0.530 ms vs fp16 0.767 ms
+  conv 64x56x56x64 3x3 pad 1     : fp16 NHWC backend 0.127 ms (N=1) / 0.606 ms (N=8); int8 NHWC backend engine 43
+                                   0.178 / 0.844 ms; the only fast int8 path is engine 44 (NCHW_VECT_C, vectors
+                                   of 32) at 0.100 / 0.331 ms, and the heuristics never return it.
+  Constraints: cuDNN int8 needs NCHW_VECT_C for the fast path (C and K multiples of 32), a per-tensor scale and an
+  int8 output; int8 with int32 output is silently wrong (max error 2.15e9); no fused int8 conv+scale+bias+relu
+  graph exists; the legacy API is 9-16x slower than the backend API and adds ~0.33 ms host cost. cublasLt IMMA
+  needs COL32 / COL4_4R2_8C layouts (reorders of 0.05-1.33 ms per call) and symmetric int8; non-zero zero points
+  need an int32 output plus a correction pass. Verdict: QLinearMatMul via cublasLt IMMA is worth implementing;
+  QLinearConv via cuDNN is not worth it in general (engine-44 constraints).
+  The earlier probe (int8 NHWC 0.689 ms, INT8_EXT 0.672, int8x4 0.324, int8x32 0.794) matches the legacy/backend
+  mix above; it did not pin engine 44, which is why those numbers were slower.
 
 Replay
   xavier_os/validate/ort/verify.sh --model /path/model.onnx   # built-in C-API + bindings checks, then the model
@@ -144,8 +194,19 @@ Not done / limits
     10 (freeze_shapes.py does) and convert opset > 22 with onnx.version_converter. Newer ORT (1.23+) needs a new
     source snapshot and a ~7 h rebuild.
   - No fused int8 kernels: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm (grep of the CUDA provider
-    finds none). QDQ models dequantize and run the float kernels; there is no int8 speedup. DequantizeLinear of int32
-    bias initializers is not registered (uint8/int8 only), so those nodes stay on the CPU.
+    finds none). QDQ models dequantize and run the float kernels; there is no int8 speedup.
+  - int32 DequantizeLinear (bias): patch 0003 adds the int32 overloads, the opset 10-12/13-18/19-20/21 registrations
+    and the explicit instantiations, plus a float-math kernel for the int32->half node (the generic kernel would
+    round in half). Root cause of the runtime "CUDA kernel not found" (2026-11-25): build.sh installed
+    $BUILD/Release/onnxruntime/capi/libonnxruntime_providers_cuda.so, which only the pybind11_state POST_BUILD copy
+    refreshes; that copy was a day old and predates the int32 registration, while the fresh Release lib has it.
+    build.sh now syncs the three artifacts into capi and installs from Release/ explicitly; the end-to-end
+    int32-DQ re-check is pending. The int8 DQ path is upstream and verified.
+  - DynamicQuantizeLinear has no CUDA kernel and MatMulInteger is int8xint8 only (uint8 activations fall back); the
+    intent is to add both (in progress), which flips the 15 DQL+MMI models. For QLinearConv, the probe shows the
+    only fast cuDNN int8 path is engine 44 (NCHW_VECT_C x32, per-tensor scale, int8 output, heuristics never return
+    it) and int8+int32 output is silently wrong, so a general kernel is not worth it; QLinearMatMul via cublasLt
+    IMMA is the viable addition.
   - TensorRT EP is not built: no TensorRT is installed; TensorRT 10.4 cannot create a builder config on T194 (CU11,
     report 37 §TensorRT), and the working 8.5.2 is a CUDA 11.4 JetPack 5 build that does not match this CUDA 12.6 ORT.
   - Dynamic-shape models keep their shape subgraph on the CPU by design; freeze the dims for full-CUDA placement.
