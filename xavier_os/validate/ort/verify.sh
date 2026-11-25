@@ -5,10 +5,12 @@
 # check creates two sessions: CUDA-only (session.disable_cpu_ep_fallback=1, so session creation fails unless every
 # node is assigned to CUDA) and CPU, then compares the outputs. Needs the install that build.sh produces.
 #
-# Usage: verify.sh [--prefix DIR] [--work DIR]
+# Usage: verify.sh [--prefix DIR] [--work DIR] [--python PY]
 #   --prefix  install prefix created by build.sh (default /opt/ort-1.22-cuda)
 #   --work    model directory; the ONNX model is generated there when absent (default /var/tmp/ort-cuda-ep)
-# Exit: 0 PASS, 1 FAIL. Nothing on the system is modified outside --work.
+#   --python  interpreter whose venv has the wheel installed (default $PYTHON or /var/tmp/ort-venv/bin/python)
+# Two checks run: the C-API binary (t_ort_cuda) and, when the interpreter has this build's wheel, the Python
+# bindings on the same graph. Exit: 0 PASS, 1 FAIL. Nothing on the system is modified outside --work.
 # Owner: OrtCuda.
 set -euo pipefail
 
@@ -22,7 +24,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) PREFIX=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --python) PYTHON=$2; shift 2 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -35,4 +38,20 @@ if [ ! -r "$MODEL" ]; then
 fi
 
 export LD_LIBRARY_PATH="$PREFIX/lib:$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$PREFIX/bin/t_ort_cuda" "$MODEL"
+"$PREFIX/bin/t_ort_cuda" "$MODEL" || { echo "FAIL C-API check" >&2; exit 1; }
+
+# The Python bindings: the wheel bundles its own libonnxruntime and providers, so only the CUDA runtime libs
+# (cudnn/cublas) come from the environment. Only run when the interpreter has this build's version installed.
+if [ -x "$PYTHON" ] && "$PYTHON" -c 'import onnxruntime' >/dev/null 2>&1; then
+  VERSION=$("$PYTHON" -c 'import onnxruntime as o; print(o.__version__)' 2>/dev/null || echo unknown)
+  if [ "$VERSION" = "1.22.0" ]; then
+    echo "INFO python bindings: running the same graph through onnxruntime $VERSION in $PYTHON"
+    LD_LIBRARY_PATH="$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+      "$PYTHON" "$HERE/run_ort_cuda_ep.py" --work "$WORK" || { echo "FAIL python bindings" >&2; exit 1; }
+  else
+    echo "SKIP python bindings: onnxruntime $VERSION is installed in $PYTHON (not this build)"
+  fi
+else
+  echo "SKIP python bindings: no onnxruntime in $PYTHON"
+fi
+echo "PASS all checks"

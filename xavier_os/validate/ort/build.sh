@@ -12,11 +12,16 @@
 # the CUDA rule). Without that, the libonnxruntime link fails on __aarch64_cas4_acq and
 # libonnxruntime_providers_cuda.so loads with an undefined __aarch64_swp4_sync.
 #
-# Usage: build.sh [--prefix DIR] [--jobs N] [--clean] [--source DIR]
-#   --prefix  install prefix for libonnxruntime + headers (default /opt/ort-1.22-cuda)
-#   --jobs    parallel jobs (default 4; the board runs MODE_15W_DESKTOP)
-#   --clean   remove the build directory first
-#   --source  reuse an extracted source tree instead of downloading
+# Usage: build.sh [--prefix DIR] [--jobs N] [--clean] [--source DIR] [--work DIR] [--build-dir DIR] [--venv DIR]
+#   --prefix    install prefix for libonnxruntime + headers + the wheel (default /opt/ort-1.22-cuda)
+#   --jobs      parallel jobs (default 4; the board runs MODE_15W_DESKTOP)
+#   --clean     remove the build directory first
+#   --source    reuse an extracted source tree instead of downloading (patches are not applied then)
+#   --work      work directory for the tarball and the extracted source (default /var/tmp/ort-src)
+#   --build-dir CMake build directory (default /var/tmp/ort-build); a second run reuses it incrementally
+#   --venv      a Python venv to pip-install the built wheel into (needs numpy and onnx in that venv)
+# A source tree whose patches already match is reused instead of re-extracted, so a rerun only rebuilds what
+# changed. The build interpreter is the venv's python when --venv is given (the wheel must match its CPython).
 # Owner: OrtCuda.
 set -euo pipefail
 
@@ -30,7 +35,9 @@ TARBALL_SHA256=0ba3e50e32556b28009671ee1cc8779f9ab03e4801e13733cf859d3dc321e214
 ORT_VERSION=1.22.0
 CUDA_HOME=${CUDA_HOME:-/usr/local/cuda-12.6}
 HOST_CXX=${HOST_CXX:-/usr/bin/g++-12}
-WORK=${WORK:-/var/tmp/ort-build-1.22}
+WORK=${WORK:-/var/tmp/ort-src}
+BUILD_DIR=${BUILD_DIR:-/var/tmp/ort-build}
+VENV=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,39 +45,63 @@ while [ $# -gt 0 ]; do
     --jobs) JOBS=$2; shift 2 ;;
     --clean) CLEAN=1; shift ;;
     --source) SRC=$2; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    --work) WORK=$2; shift 2 ;;
+    --build-dir) BUILD_DIR=$2; shift 2 ;;
+    --venv) VENV=$2; shift 2 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 
+# The install prefix must be writable by the invoking user: /opt is root-owned on Arch, so create the prefix once
+# with sudo (e.g. sudo install -d -o "$(id -un)" -g "$(id -gn)" /opt/ort-1.22-cuda) or pass --prefix.
+if [ "$(id -u)" -ne 0 ]; then
+  if [ -e "$PREFIX" ]; then
+    [ -w "$PREFIX" ] || { echo "build.sh: $PREFIX is not writable by $(id -un); create it with: sudo install -d -o $(id -un) -g $(id -gn) $PREFIX" >&2; exit 1; }
+  else
+    [ -w "$(dirname "$PREFIX")" ] || { echo "build.sh: cannot create $PREFIX (parent not writable); create it with: sudo install -d -o $(id -un) -g $(id -gn) $PREFIX" >&2; exit 1; }
+  fi
+fi
+
+# A source tree with the current patch set is reused; only a missing tree or a changed patch set re-extracts.
+PATCH_HASH=$(cat "$HERE"/patches/*.patch | sha256sum | cut -d' ' -f1)
 if [ -z "$SRC" ]; then
   SRC=$WORK/src
   mkdir -p "$WORK"
-  if [ ! -f "$WORK/ort-$ORT_VERSION.tar.gz" ]; then
-    log "downloading the Software Heritage flat tarball"
-    curl -fLsS -o "$WORK/ort-$ORT_VERSION.tar.gz" "$SWH_URL"
+  STAMP=$SRC/.xavier-ort-patches
+  if [ -f "$STAMP" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$PATCH_HASH" ]; then
+    log "reusing the patched source tree at $SRC"
+  else
+    if [ ! -f "$WORK/ort-$ORT_VERSION.tar.gz" ]; then
+      log "downloading the Software Heritage flat tarball"
+      curl -fLsS -o "$WORK/ort-$ORT_VERSION.tar.gz" "$SWH_URL"
+    fi
+    echo "$TARBALL_SHA256  $WORK/ort-$ORT_VERSION.tar.gz" | sha256sum -c -
+    rm -rf "$SRC"
+    mkdir -p "$SRC"
+    tar -xzf "$WORK/ort-$ORT_VERSION.tar.gz" -C "$SRC" --strip-components=1
+    log "applying the patches (Eigen archive hash, pybind11 3 for CPython 3.14)"
+    for p in "$HERE"/patches/*.patch; do patch -p1 -d "$SRC" < "$p"; done
+    echo "$PATCH_HASH" > "$STAMP"
   fi
-  echo "$TARBALL_SHA256  $WORK/ort-$ORT_VERSION.tar.gz" | sha256sum -c -
-  rm -rf "$SRC"
-  mkdir -p "$SRC"
-  tar -xzf "$WORK/ort-$ORT_VERSION.tar.gz" -C "$SRC" --strip-components=1
-  log "applying the Eigen hash patch"
-  patch -p1 -d "$SRC" < "$(dirname "$0")/patches/0001-eigen-archive-sha1.patch"
 fi
 
-[ "$CLEAN" = 1 ] && rm -rf "$WORK/build"
-BUILD=$WORK/build
+[ "$CLEAN" = 1 ] && rm -rf "$BUILD_DIR"
+BUILD=$BUILD_DIR
+
+BUILD_PYTHON=$VENV/bin/python
+[ -x "$BUILD_PYTHON" ] || BUILD_PYTHON=python3
 
 export CC=/usr/bin/gcc-12
 export CXX=$HOST_CXX
 export CUDAHOSTCXX=$HOST_CXX
 export CUDACXX=$CUDA_HOME/bin/nvcc
 
-log "configuring and building with $JOBS jobs"
+log "configuring and building with $JOBS jobs ($BUILD_PYTHON)"
 cd "$SRC"
-python3 tools/ci_build/build.py \
+"$BUILD_PYTHON" tools/ci_build/build.py \
   --build_dir "$BUILD" \
   --config Release \
   --parallel "$JOBS" \
@@ -80,6 +111,8 @@ python3 tools/ci_build/build.py \
   --cudnn_home "$CUDA_HOME" \
   --cmake_extra_defines CMAKE_DISABLE_FIND_PACKAGE_absl=TRUE CMAKE_DISABLE_FIND_PACKAGE_re2=TRUE \
                         CMAKE_CXX_STANDARD_LIBRARIES=-lgcc CMAKE_CUDA_STANDARD_LIBRARIES=-lgcc \
+                        CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+  --enable_pybind --build_wheel --skip_tests \
   --update --build
 
 LIB=$(find "$BUILD" -name 'libonnxruntime.so.1.22.0' | head -1)
@@ -110,5 +143,21 @@ log "building the C-API check into $PREFIX/bin/t_ort_cuda"
   "$PREFIX/lib/libonnxruntime.so.1.22.0" -L"$CUDA_HOME/lib64" -lcudart -lgcc \
   -Wl,-rpath,"$PREFIX/lib" -o "$PREFIX/bin/t_ort_cuda"
 
-log "done: $PREFIX/lib/libonnxruntime.so.1.22.0 and $PREFIX/bin/t_ort_cuda"
+# The Python wheel (built with pybind11 3.1.0 so CPython 3.14 is supported) and, optionally, its installation.
+WHEEL=$(ls "$BUILD"/Release/dist/*.whl 2>/dev/null | head -1)
+[ -n "$WHEEL" ] || { echo "no wheel in $BUILD/Release/dist (the pybind build failed?)" >&2; exit 1; }
+install -d "$PREFIX/wheels"
+install -m 0644 "$WHEEL" "$PREFIX/wheels/"
+if [ -n "$VENV" ]; then
+  # onnxruntime and onnxruntime-gpu install the same `onnxruntime` package: remove both before the local wheel,
+  # otherwise pip leaves a mix of two builds (the PyPI aarch64 wheels are CUDA 13 and cannot work here anyway).
+  log "installing $(basename "$WHEEL") into $VENV"
+  "$VENV/bin/pip" uninstall -y onnxruntime onnxruntime-gpu >/dev/null 2>&1 || true
+  "$VENV/bin/pip" install --force-reinstall --no-deps "$PREFIX/wheels/$(basename "$WHEEL")"
+  # Run the import from a neutral directory: the source tree's own onnxruntime/__init__.py would shadow the installed
+  # package when the cwd is the source root (python -c puts the cwd on sys.path).
+  ( cd /tmp && "$VENV/bin/python" -c "import onnxruntime as o; print('onnxruntime', o.__version__, o.get_available_providers())" )
+fi
+
+log "done: $PREFIX/lib/libonnxruntime.so.1.22.0, $PREFIX/bin/t_ort_cuda, $PREFIX/wheels/$(basename "$WHEEL")"
 log "verify with: $HERE/verify.sh"

@@ -102,11 +102,18 @@ def main():
         t0 = time.monotonic()
         so = ort.SessionOptions()
         so.log_severity_level = 3
+        if name == "CUDA":
+            # ONNX Runtime always registers the CPU EP as the fallback; this makes session creation fail unless
+            # every node was assigned to the CUDA provider, so a "working" session cannot be a silent CPU run.
+            so.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
         sess = ort.InferenceSession(path, sess_options=so, providers=provs)
         t_init = time.monotonic() - t0
-        if sess.get_providers() != provs:
-            print(f"FAIL {name}: session providers {sess.get_providers()} != {provs}")
+        if not sess.get_providers() or sess.get_providers()[0] != provs[0]:
+            print(f"FAIL {name}: first session provider in {sess.get_providers()} is not {provs[0]}")
             return 1
+        if name == "CUDA" and "CPUExecutionProvider" in sess.get_providers():
+            print("INFO the CPU EP stays registered as the fallback; disable_cpu_ep_fallback=1 would have failed "
+                  "session creation if any node had been assigned to it")
         t0 = time.monotonic()
         out[name] = np.asarray(sess.run(None, {"x": x})[0])
         t_run = time.monotonic() - t0
@@ -120,7 +127,7 @@ def main():
     if diff_gpu > 1e-4:
         print("FAIL the CUDA execution provider output disagrees with the NumPy reference")
         return 1
-    print("PASS onnxruntime CUDA execution provider ran the graph, providers list has no CPU fallback, output matches NumPy")
+    print("PASS onnxruntime CUDA execution provider ran the whole graph (CPU fallback disabled) and matches NumPy")
     return 0
 
 

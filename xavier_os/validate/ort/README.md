@@ -1,9 +1,10 @@
 # ONNX Runtime with the CUDA execution provider on Xavier (sm_72)
 
 Goal: run an ONNX model on the GV11B through ONNX Runtime's CUDA EP on the mainline `6.18.63-xavier3-gpu`
-kernel, from source, because no usable wheel exists for this board.
+kernel, from source, because no usable wheel exists for this board. The build produces both the C/C++ library
+and a CPython 3.14 wheel with the Python bindings.
 
-## Why there is no wheel
+## Why there is no usable wheel
 
 | option | result |
 |---|---|
@@ -13,9 +14,9 @@ kernel, from source, because no usable wheel exists for this board.
 
 So the source comes from Software Heritage: `swh:1:dir:edc8b6174f009f9919aed0a3920624688325275d`
 (the archived `v1.22.0` tag tree, 2026-11-23 visit). `build.sh` fetches that flat tarball, checks its
-SHA-256, applies one patch, and builds.
+SHA-256, applies the patches, and builds.
 
-## The patch
+## The patches
 
 `patches/0001-eigen-archive-sha1.patch` moves the Eigen download hash in `cmake/deps.txt` to the value the
 current gitlab.com tarball for commit `1d8b82b0` actually hashes to. The content is identical: the gitlab
@@ -23,22 +24,36 @@ tarball and the github mirror tarball for the same commit extract to identical t
 1891 files); only the zip envelope changed. Without the patch the configure step stops with
 "Each download failed!".
 
+`patches/0002-pybind11-3.patch` moves the pybind11 pin from 2.13.6 to v3.1.0. ONNX Runtime 1.22's pin stops at
+CPython 3.13 and this board runs 3.14.9, so the Python extension cannot be built against it. The patch changes
+only the header-only binding library; the C++ core is unchanged.
+
 ## Build
 
 ```bash
-xavier_os/validate/ort/build.sh --prefix /opt/ort-1.22-cuda --jobs 4
+xavier_os/validate/ort/build.sh --prefix /opt/ort-1.22-cuda --jobs 4 --venv /var/tmp/ort-venv
 ```
 
-What it does: fetch the SWH tarball, verify its SHA-256, extract, patch, run
-`tools/ci_build/build.py --build_shared_lib --cuda_home /usr/local/cuda-12.6 --cudnn_home ...`, then
-install under the prefix: `libonnxruntime.so.1.22.0` (+ soname links), `libonnxruntime_providers_cuda.so`,
-`libonnxruntime_providers_shared.so`, the C/C++ headers, and `bin/t_ort_cuda` built against the install.
+What it does: fetch the SWH tarball, verify its SHA-256, extract, apply both patches, run
+`tools/ci_build/build.py --build_shared_lib --cuda_home /usr/local/cuda-12.6 --cudnn_home ... --enable_pybind
+--build_wheel`, then install under the prefix: `libonnxruntime.so.1.22.0` (+ soname links),
+`libonnxruntime_providers_cuda.so`, `libonnxruntime_providers_shared.so`, the C/C++ headers,
+`bin/t_ort_cuda` built against the install, and the wheel in `wheels/`. With `--venv` it also uninstalls any
+`onnxruntime`/`onnxruntime-gpu` from that venv and pip-installs the built wheel.
+
 The CUDA host compiler is `/usr/bin/g++-12` (CUDA 12.6 refuses gcc 16); the system absl and re2 are excluded
 from the CMake search so the bundled copies are used; `-lgcc` is appended to every C++ and CUDA link, because
 Arch's g++-12 driver does not pull the outline-atomics helpers out of `libgcc.a` for the shared libraries
 (without it the `libonnxruntime.so` link fails on `__aarch64_cas4_acq` and `libonnxruntime_providers_cuda.so`
-loads with an undefined `__aarch64_swp4_sync`). Build directory default `/var/tmp/ort-build-1.22`. Measured on
-the board: 6 h 35 min of `build.py` at `-j4` (the flash-attention and MoE templates dominate), 293 MB installed.
+loads with an undefined `__aarch64_swp4_sync`). Source tree default `/var/tmp/ort-src`, build directory
+`/var/tmp/ort-build`; a source tree whose patches match is reused and the build directory is incremental
+(`--clean` starts over). The install prefix must be writable by the invoking user: the script stops early with
+the `install -d` command to run when it is not (the board's `/opt/ort-1.22-cuda` was chowned to `user`).
+
+Measured on the board: 6 h 35 min for the C-API-only build and 7 h 15 min for the wheel build (the pybind
+switch changes compile definitions, so the core objects recompile), both at `-j4` in `MODE_15W_DESKTOP`
+(the flash-attention and MoE templates dominate). The wheel is 184 MB and bundles the CUDA provider
+(`libonnxruntime_providers_cuda.so` is 283 MB unpacked).
 
 CUDA is a *shared* provider: `libonnxruntime_providers_cuda.so` is dlopen()ed when the provider is appended
 and needs `libonnxruntime_providers_shared.so` beside it. `OrtApi::SessionOptionsAppendExecutionProvider` only
@@ -48,22 +63,35 @@ knows the EPs compiled into `libonnxruntime.so` itself (it rejects `CUDAExecutio
 ## Verify
 
 ```bash
-xavier_os/validate/ort/verify.sh            # builds the model when absent, runs t_ort_cuda, exit 0 = PASS
+xavier_os/validate/ort/verify.sh            # model when absent, C-API check, Python bindings check; exit 0 = PASS
 ```
 
 `verify.sh` sets `LD_LIBRARY_PATH` to the install's `lib` and the CUDA 12.6 `lib64` (the binary carries an
 rpath for the install only; `libcudnn.so.9`/`libcudart.so.12` still come from the CUDA environment), generates
-`/var/tmp/ort-cuda-ep/ort-cuda-ep.onnx` when it is missing, and runs `t_ort_cuda`.
+`/var/tmp/ort-cuda-ep/ort-cuda-ep.onnx` when it is missing, and runs `t_ort_cuda`. When the venv interpreter
+has this build's wheel (`onnxruntime 1.22.0`), it also runs `run_ort_cuda_ep.py`, which compares against a
+NumPy reference.
 
-`t_ort_cuda` is the load-bearing check: it creates the session with
-`session.disable_cpu_ep_fallback=1`, so every node must be assigned to the CUDA provider. It prints the
-provider list, the CUDA-only session time, the CUDA device memory delta, and the max difference against the
-CPU EP. `run_ort_cuda_ep.py` compares against a NumPy reference instead and needs Python bindings.
+Both checks create the session with `session.disable_cpu_ep_fallback=1`, so every node must be assigned to the
+CUDA provider; a session that silently fell back to CPU would not be created. They print the provider list,
+the CUDA-only session time, the CUDA device memory delta, and the max difference against the CPU EP/NumPy.
 
 ## Status
 
-**PASS, 2026-11-24** (board, mainline L4 `6.18.63-xavier3-gpu`): `GetAvailableProviders` lists
-`CUDAExecutionProvider CPUExecutionProvider`; the CUDA-only session (CPU fallback disabled) is created,
-takes 251-279 MiB of device memory and agrees with the CPU EP to 2.98e-08 over 4 values.
+**PASS, 2026-11-24/25** (board, mainline L4 `6.18.63-xavier3-gpu`):
+- C API: `GetAvailableProviders` lists `CUDAExecutionProvider CPUExecutionProvider`; the CUDA-only session
+  (CPU fallback disabled) takes 207-261 MiB of device memory, init 283 ms, run 436 ms, and agrees with the
+  CPU EP to 2.98e-08 over 4 values.
+- Python bindings: `onnxruntime 1.22.0` from the wheel, providers `CUDAExecutionProvider
+  CPUExecutionProvider`; CUDA session init 352 ms, run 412 ms; 9.07e-09 vs the NumPy reference and 1.49e-08
+  vs the CPU EP. `verify.sh` exit 0.
+
 Build and verification details: `docs/status/cuda.md` (ONNX Runtime row) and
 `docs/research/omarchy-port/45-onnxruntime-cuda-source-20261124.txt`.
+
+## Not done / limits
+
+- TensorRT EP is not built (no TensorRT on this board).
+- One graph shape (conv -> relu -> global average pool -> matmul -> softmax) and one operator class; contrib
+  and custom ops are not exercised. A real-model benchmark (whisper/llama ONNX) is open.
+- The wheel is cp314 only: it is tied to the board's CPython 3.14. A different Python needs a rebuild.
