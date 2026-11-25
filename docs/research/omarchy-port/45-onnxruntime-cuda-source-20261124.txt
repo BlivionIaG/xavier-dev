@@ -10,7 +10,7 @@ Result: PASS. The whole graph executed on the GV11B through the CUDA EP with the
 
 Why there is no wheel (all four checked, not assumed)
   PyPI onnxruntime-gpu 1.32.0 aarch64 : installs, lists CUDAExecutionProvider, then fails at session creation on
-                                       libcublasLt.so.13 - the provider is built for CUDA 13, which dropped sm_72.
+                                       libcublasLt.so.13 - the provider is built for CUDA 13, which dropped sm_72 (and sm_70, the V100).
   PyPI onnxruntime-gpu 1.29.0 aarch64 : same; readelf -d of libonnxruntime_providers_cuda.so shows NEEDED libcublasLt.so.13.
                                        The aarch64 py3-none-manylinux wheel (cp314 is what this board would take) is not
                                        a CUDA-12 build at all.

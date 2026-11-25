@@ -8,7 +8,7 @@ and a CPython 3.14 wheel with the Python bindings.
 
 | option | result |
 |---|---|
-| `onnxruntime-gpu` from PyPI, aarch64 | The newest aarch64 wheel is 1.32.0 and links `libcublasLt.so.13`; CUDA 13 dropped sm_72. 1.29.0 is the same: its CUDA provider needs `libcublasLt.so.13`. |
+| `onnxruntime-gpu` from PyPI, aarch64 | The newest aarch64 wheel is 1.32.0 and links `libcublasLt.so.13`; CUDA 13 dropped Volta (sm_70 V100 and sm_72 Xavier). 1.29.0 is the same: its CUDA provider needs `libcublasLt.so.13`. |
 | `onnxruntime-gpu` 1.18/1.19 from jetson-containers | Built for Orin (sm_87) against CUDA 12.x; no sm_72 fatbin, and the old wheels are not reproducible from here. |
 | source from GitHub | `github.com/microsoft/onnxruntime` returns 404 since 2026-11-17 (the repository was removed from GitHub; the same 404 is seen from the board and from the workstation). |
 
