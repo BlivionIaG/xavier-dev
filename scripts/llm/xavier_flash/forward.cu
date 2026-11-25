@@ -229,6 +229,13 @@ xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
 
     __syncthreads();  // previous bh iteration finished with smem
     load_tile<DP, kBr, kThreads>(sm.q, qb, rows_valid_q, dim, vec != 0, tid);
+    __syncthreads();  // Q staging complete for all warps
+    // Q is invariant across the key-tile loop: load its fragments once into registers instead of
+    // re-reading shared memory for every tile.
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fq[kKSteps];
+#pragma unroll
+    for (int dk = 0; dk < kKSteps; ++dk)
+      wmma::load_matrix_sync(fq[dk], sm.q + warp * 16 * ldq + dk * 16, ldq);
 
     float m = -INFINITY;  // running max in scaled log2 domain
     float l = 0.f;        // running softmax denominator
@@ -254,13 +261,11 @@ xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
       for (int nb = 0; nb < kNBlocks; ++nb) wmma::fill_fragment(sacc[nb], 0.f);
 #pragma unroll
       for (int dk = 0; dk < kKSteps; ++dk) {
-        wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fa;
-        wmma::load_matrix_sync(fa, sm.q + warp * 16 * ldq + dk * 16, ldq);
 #pragma unroll
         for (int nb = 0; nb < kNBlocks; ++nb) {
           wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> fb;
           wmma::load_matrix_sync(fb, sm.k + nb * 16 * ldq + dk * 16, ldq);
-          wmma::mma_sync(sacc[nb], fa, fb, sacc[nb]);
+          wmma::mma_sync(sacc[nb], fq[dk], fb, sacc[nb]);
         }
       }
 #pragma unroll

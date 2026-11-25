@@ -62,6 +62,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -1428,6 +1429,61 @@ struct PerfCfg {
   int B, H, Sq, Sk, D, causal;
 };
 
+// The nvhost_podgov starts at the minimum GPU OPP (318.75 MHz) and only ramps under sustained load, so a cold
+// first measurement is biased by up to ~2x. Burn the SMs until the GPU devfreq reaches its top OPP (or a time
+// budget expires) before timing. Reads sysfs only; nothing is set.
+static long read_sysfs_long(const char* path) {
+  FILE* f = fopen(path, "r");
+  if (!f) return -1;
+  long v = -1;
+  if (fscanf(f, "%ld", &v) != 1) v = -1;
+  fclose(f);
+  return v;
+}
+
+static long gpu_devfreq(const char* attr) {
+  DIR* d = opendir("/sys/class/devfreq");
+  if (!d) return -1;
+  long v = -1;
+  while (struct dirent* e = readdir(d)) {
+    if (strstr(e->d_name, "gpu") == nullptr) continue;
+    const std::string p = std::string("/sys/class/devfreq/") + e->d_name + "/" + attr;
+    v = read_sysfs_long(p.c_str());
+    if (v >= 0) break;
+  }
+  closedir(d);
+  return v;
+}
+
+__global__ void clock_burn_kernel(float* sink, int iters) {
+  float a = threadIdx.x * 1e-6f + 1.0f, b = 1.0000001f, c = 0.9999999f, d = 1.0000002f;
+  for (int i = 0; i < iters; ++i) {
+    a = fmaf(a, b, 0.5f);
+    b = fmaf(b, c, 0.25f);
+    c = fmaf(c, d, 0.125f);
+    d = fmaf(d, a, 0.0625f);
+  }
+  if (a + b + c + d == 123456.0f) sink[0] = a;  // never true; keeps the chains alive
+}
+
+// Returns the observed clock in Hz. burn_ms > 0 enables the ramp; the caller prints the result.
+static long warm_gpu_clock(cudaStream_t st, double budget_s = 10.0, int burn_ms = 25) {
+  const long top = gpu_devfreq("max_freq");
+  long cur = gpu_devfreq("cur_freq");
+  if (top <= 0 || cur < 0 || cur >= top) return cur;
+  float* sink = nullptr;
+  if (cudaMalloc(&sink, sizeof(float)) != cudaSuccess) return cur;
+  const int iters = burn_ms * 1000 * 40;  // ~25 ms per launch at ~1 FMA/cycle/thread, 2048 threads
+  const auto t0 = std::chrono::steady_clock::now();
+  while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < budget_s) {
+    clock_burn_kernel<<<8, 256, 0, st>>>(sink, iters);
+    cudaStreamSynchronize(st);
+    cur = gpu_devfreq("cur_freq");
+    if (cur >= top) break;
+  }
+  cudaFree(sink);
+  return cur;
+}
 
 template <class F>
 static void time_calls(cudaStream_t st, int iters, F f, double& med_ms, double& min_ms) {
@@ -1481,6 +1537,9 @@ static Status run_perf(const PerfCfg& p, int iters, uint64_t base_seed, cudaStre
     g.k.upload(hk.data(), st);
     g.v.upload(hv.data(), st);
     g.dO.upload(hdo.data(), st);
+
+    const long clk_hz = warm_gpu_clock(st);
+    printf("  gpu clock %ld MHz (top %ld MHz)\n", clk_hz / 1000000, gpu_devfreq("max_freq") / 1000000);
 
     cudaError_t e = g.fwd();  // warm-up / support probe
     if (e != cudaSuccess) {
