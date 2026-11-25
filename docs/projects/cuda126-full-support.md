@@ -78,6 +78,7 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
    `extended` and `opencv`/`ort` pass, `portability` is INCOMPLETE only on the known VMM partial-map skip and the
    unprivileged `ncu` check, `gds` is skipped by design on L4. TOOL-14 needs the packaged debugger launcher:
    `CUDX_CUDA_GDB=$(command -v xavier-cuda-12.6-gdb)` (the plain toolkit binary cannot find its backend).
+   Result and logs: [acceptance evidence](../research/omarchy-port/30-evidence/cuda126-acceptance-20261125.txt).
 2. Write the boundary notes for G4, G6, G7, G9, G10 with the exact error text and the vendor documentation link.
    Acceptance: each row in FEATURES/cuda.md points to a retained log, not a claim.
 3. Extend the replay matrix where a cheap gap exists (sanitizer modes, NPP/nvJPEG subsets, ORT model coverage).

@@ -3,7 +3,7 @@
 Scope: one Jetson AGX Xavier, `sm_72`, native CUDA 12.6 on the R36 userland. A passing test applies only to the tested board, kernel, inputs and configuration. No second board is available. Record commands, source and tool versions, input hashes, board snapshots, results and cleanup for each run. Do not substitute a fallback or mask unsupported errors. Serialize resource-intensive GPU/CPU and Docker tests with any future PyTorch build.
 
 Gap matrix and phases for "full support": [`docs/projects/cuda126-full-support.md`](../projects/cuda126-full-support.md).
-One-command acceptance gate: [`xavier_os/validate/cuda126/run_acceptance.sh`](../../xavier_os/validate/cuda126/run_acceptance.sh) (extended + portability + ORT + OpenCV + GDS, one summary).
+One-command acceptance gate: [`xavier_os/validate/cuda126/run_acceptance.sh`](../../xavier_os/validate/cuda126/run_acceptance.sh) (extended + portability + ORT + OpenCV + GDS, one summary). Gate result 2026-11-25: extended PASS, portability INCOMPLETE (known VMM partial-map skip + unprivileged `ncu`), ORT/OpenCV PASS, GDS SKIP on L4 — [evidence](../research/omarchy-port/30-evidence/cuda126-acceptance-20261125.txt).
 
 Read-only DLA preflight on 2026-11-16: the live tree has no DLA node, the matching kernel module is not installed or loaded, no DLA platform devices or device nodes are present, and `cudlaDeviceGetCount` reports 0. The R35 firmware file is present, but compatibility with the candidate R36 driver is untested. Exit 2 indicates incomplete prerequisites; no load, boot or inference was attempted. [Output](../research/omarchy-port/30-evidence/cuda126-dla-preflight-20261116.txt).
 
