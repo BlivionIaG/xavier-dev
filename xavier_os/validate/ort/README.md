@@ -89,9 +89,46 @@ the CUDA-only session time, the CUDA device memory delta, and the max difference
 Build and verification details: `docs/status/cuda.md` (ONNX Runtime row) and
 `docs/research/omarchy-port/45-onnxruntime-cuda-source-20261124.txt`.
 
+## Full-graph support
+
+`verify.sh` proves the built-in graph. For an arbitrary model, freeze its dimensions and run it:
+
+```bash
+PY=/var/tmp/ort-venv/bin/python       # needs numpy, onnx, onnxruntime; sympy + coloredlogs for the tools
+"$PY" xavier_os/validate/ort/freeze_shapes.py --model in.onnx --output out.onnx --check
+"$PY" xavier_os/validate/ort/run_ort_model.py --model out.onnx
+# or both through verify.sh (built-in C-API + bindings checks, then the model)
+xavier_os/validate/ort/verify.sh --model out.onnx
+```
+
+The Python helpers check their imports and stop with the venv hint if they are run with another interpreter;
+`verify.sh` invokes them with `$PYTHON`. `freeze_shapes.py` also re-stamps the model to IR version 10 (ORT 1.22's
+maximum) and refuses opset > 22 with the `onnx.version_converter` command to run.
+
+Measured on the board (2026-11-25): of the 807 `.onnx` files in the ORT source tree, 88 are invalid fixtures; of
+the 719 valid models **609 (84.7%) load with every node on the CUDA EP**, and the other 110 load with CPU nodes
+(2316 nodes, zero missing kernels). 53% of those CPU nodes are TFBertForQuestionAnswering's shape subgraph
+(1235 nodes); freezing its dynamic batch to 1 takes it to **0 CPU nodes**.
+
+| model | nodes | CPU nodes | CPU | CUDA | speedup | max abs diff |
+|---|---|---|---|---|---|---|
+| squeezenet | 66 | 0 | 35.5 ms | 7.5 ms | 4.8x | 2.2e-07 |
+| bart_tiny | 537 | 0 | 1244.8 ms | 133.1 ms | 9.4x | 1.95e-03 (rel 1.0e-07) |
+| coreml ResNet50 QDQ | 237 | 56 | 511.4 ms | 275.2 ms | 1.86x | (string outputs) |
+| TFBert-QA, batch 1, seq 7 | 3836 | 1235 | 11.1 ms | 34.7 ms | 0.32x | 1.5e-08 |
+| TFBert-QA frozen to batch 1 | 3836 | 0 | 7.4 ms | 26.8 ms | 0.28x | 1.5e-08 |
+
+The BERT row is launch-bound (7 tokens); full-graph placement and speed are different questions.
+
 ## Not done / limits
 
-- TensorRT EP is not built (no TensorRT on this board).
-- One graph shape (conv -> relu -> global average pool -> matmul -> softmax) and one operator class; contrib
-  and custom ops are not exercised. A real-model benchmark (whisper/llama ONNX) is open.
-- The wheel is cp314 only: it is tied to the board's CPython 3.14. A different Python needs a rebuild.
+- **IR/opset ceiling**: IR <= 10 and opset <= 22 (ONNX 1.17). onnx 1.23.2 writes IR 14; set `model.ir_version = 10`
+  (`freeze_shapes.py` does) and convert opset > 22 with `onnx.version_converter`. Newer ORT (1.23+) needs a new
+  source snapshot and a rebuild.
+- **No fused int8 kernels**: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm, so QDQ models dequantize
+  and run the float kernels; there is no int8 speedup. int32-bias DequantizeLinear is not registered on CUDA.
+- **TensorRT EP**: not built and not reachable (ORT 1.22's TRT EP targets TensorRT 10.x; TensorRT 10 is not usable
+  on Xavier, and the working 8.5.2 is not compatible with this ORT).
+- **Dynamic shapes** keep their shape subgraph on the CPU by design; freeze them for full-CUDA placement.
+- **ai.onnx.ml ops** (TreeEnsemble*, ZipMap, LabelEncoder, ...) have no CUDA kernels upstream.
+- The wheel is cp314 only; another interpreter needs a rebuild. onnxruntime-extensions and ORT Training are not built.

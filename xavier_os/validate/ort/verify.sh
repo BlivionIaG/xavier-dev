@@ -5,12 +5,13 @@
 # check creates two sessions: CUDA-only (session.disable_cpu_ep_fallback=1, so session creation fails unless every
 # node is assigned to CUDA) and CPU, then compares the outputs. Needs the install that build.sh produces.
 #
-# Usage: verify.sh [--prefix DIR] [--work DIR] [--python PY]
+# Usage: verify.sh [--prefix DIR] [--work DIR] [--python PY] [--model PATH]
 #   --prefix  install prefix created by build.sh (default /opt/ort-1.22-cuda)
 #   --work    model directory; the ONNX model is generated there when absent (default /var/tmp/ort-cuda-ep)
 #   --python  interpreter whose venv has the wheel installed (default $PYTHON or /var/tmp/ort-venv/bin/python)
-# Two checks run: the C-API binary (t_ort_cuda) and, when the interpreter has this build's wheel, the Python
-# bindings on the same graph. Exit: 0 PASS, 1 FAIL. Nothing on the system is modified outside --work.
+#   --model   also run this ONNX model with CUDA only vs the CPU EP (fixed shapes; freeze_shapes.py first)
+# Checks: the C-API binary (t_ort_cuda), the Python bindings on the same graph when the interpreter has this
+# build's wheel, and with --model an arbitrary full graph. Exit: 0 PASS, 1 FAIL. Nothing outside --work changes.
 # Owner: OrtCuda.
 set -euo pipefail
 

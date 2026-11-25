@@ -107,9 +107,47 @@ Replay
   Incremental: a source tree whose patches match is reused (stamp .xavier-ort-patches) and the build directory is
   reused; --clean starts over. Source tree /var/tmp/ort-src, build directory /var/tmp/ort-build.
 
+Full-graph coverage (2026-11-25, same board)
+  Test corpus : the 807 .onnx files in the ORT 1.22 source tree (onnxruntime/test, csharp, java, js, winml, ...).
+  Method      : for every file, create a CPU session (validity), then a CUDA session with
+                session.disable_cpu_ep_fallback=1; on failure, re-run with fallback enabled and verbose logging and
+                parse the "Node(s) placed on [CPUExecutionProvider]" block.
+  Result      : 88 files are invalid fixtures (the CPU EP refuses them too); 719 valid models.
+                609 (84.7%) load with every node on CUDAExecutionProvider.
+                110 (15.3%) load with fallback and have 2316 CPU nodes; 0 valid models have a missing kernel.
+  CPU nodes   : 53% are TFBertForQuestionAnswering (1235 shape nodes: Cast/Concat/Gather/ReduceProd/Slice/Squeeze/
+                Unsqueeze); gpt2_past 352 (Add/Concat/Gather/Slice/Squeeze/Sub/Unsqueeze); coreml ResNet50 QDQ 56
+                (DequantizeLinear of int32 bias + ArrayFeatureExtractor/ZipMap); the rest are Q/DQ int32-bias nodes,
+                int64 shape ops, and ai.onnx.ml ops (TreeEnsemble*, ZipMap, LabelEncoder, Normalizer, OneHotEncoder,
+                LinearClassifier, ArrayFeatureExtractor), which have no CUDA kernel by design.
+  Shape fix   : freezing the dynamic batch dimension (batch_size -> 1, onnx.shape_inference) takes TFBert from 1235
+                CPU nodes to 0; the graph then passes the CUDA-only session. Replay: freeze_shapes.py --check.
+
+Real models (CPU vs CUDA EP, fallback allowed, 4 intra-op threads, median of 3-5 runs, outputs match the CPU EP)
+  squeezenet          66 nodes,   0 CPU : 35.5 ms -> 7.5 ms (4.8x),  max abs 2.2e-07
+  bart_tiny          537 nodes,   0 CPU : 1244.8 ms -> 133.1 ms (9.4x), max abs 1.95e-03 (rel 1.0e-07; it is a loss)
+  coreml ResNet50    237 nodes,  56 CPU : 511.4 ms -> 275.2 ms (1.86x), QDQ int32-bias DQ + ML ops on CPU
+  TFBert-QA         3836 nodes,1235 CPU: 11.1 ms -> 34.7 ms at batch 1, seq 7 (GPU slower: tiny tensors + 1235 CPU
+                shape nodes); frozen to batch 1: 0 CPU nodes, 26.8-28.5 ms, still slower than CPU at this size.
+  Interpretation: the CUDA path wins on compute-bound graphs; a 7-token BERT is launch-bound, not a GPU workload.
+
+Replay
+  xavier_os/validate/ort/verify.sh --model /path/model.onnx   # built-in C-API + bindings checks, then the model
+  xavier_os/validate/ort/freeze_shapes.py --model in.onnx --output out.onnx --check
+  xavier_os/validate/ort/run_ort_model.py --model out.onnx
+  The venv needs sympy (transformers/quantization tools) and coloredlogs (the wheel's declared dependency):
+  pip install sympy coloredlogs.
+
 Not done / limits
-  - The wheel is cp314 only (tied to the board's CPython 3.14.9); another interpreter needs a rebuild. The Python
-    package carries the CUDA provider (283 MB unpacked), so the wheel is 184 MB.
-  - One graph shape and one operator class (float Add via the conv/relu/pool/matmul/softmax graph) verified; contrib and
-    custom ops are not exercised. TensorRT EP was not built (no TensorRT on this board).
-  - No timing reference vs the CPU EP beyond the small graph; a real model benchmark (llama/whisper ONNX) is open.
+  - IR/opset ceiling: this build (ONNX 1.17) accepts IR <= 10 and opset <= 22. Models written by onnx 1.23.2 carry
+    IR 14 and are refused ("Unsupported model IR version: 14, max supported IR version: 10"); set model.ir_version =
+    10 (freeze_shapes.py does) and convert opset > 22 with onnx.version_converter. Newer ORT (1.23+) needs a new
+    source snapshot and a ~7 h rebuild.
+  - No fused int8 kernels: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm (grep of the CUDA provider
+    finds none). QDQ models dequantize and run the float kernels; there is no int8 speedup. DequantizeLinear of int32
+    bias initializers is not registered (uint8/int8 only), so those nodes stay on the CPU.
+  - TensorRT EP is not built and is not reachable: ORT 1.22's TRT EP targets TensorRT 10.x, and TensorRT 10 is not
+    usable on Xavier (report 42); the 8.5.2 build that works on sm_72 is not compatible with this ORT.
+  - Dynamic-shape models keep their shape subgraph on the CPU by design; freeze the dims for full-CUDA placement.
+  - ai.onnx.ml ops (TreeEnsemble*, ZipMap, LabelEncoder, ...) have no CUDA kernels upstream.
+  - The wheel is cp314 only; another interpreter needs a rebuild. onnxruntime-extensions and ORT Training are not built.
