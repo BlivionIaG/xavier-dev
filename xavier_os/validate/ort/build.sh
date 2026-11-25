@@ -82,7 +82,7 @@ if [ -z "$SRC" ]; then
     rm -rf "$SRC"
     mkdir -p "$SRC"
     tar -xzf "$WORK/ort-$ORT_VERSION.tar.gz" -C "$SRC" --strip-components=1
-    log "applying the patches (Eigen archive hash, pybind11 3 for CPython 3.14, CUDA int32 DequantizeLinear, DynamicQuantizeLinear + uint8 MatMulInteger)"
+    log "applying the patches (Eigen archive hash, pybind11 3 for CPython 3.14, CUDA int32 DequantizeLinear, DynamicQuantizeLinear + uint8 MatMulInteger, QLinearMatMul)"
     for p in "$HERE"/patches/*.patch; do patch -p1 -d "$SRC" < "$p"; done
     echo "$PATCH_HASH" > "$STAMP"
   fi

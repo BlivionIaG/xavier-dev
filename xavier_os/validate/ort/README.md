@@ -37,13 +37,19 @@ uint8/int8 only. Verified on the board (opset 10/13/19-21/axis, CUDA-only, exact
 path is unchanged. 82/82 bit-exact checks on the board; it also rewrites ReduceColSumOnMatrixB
 (297.7 -> 45.3 us at 768x768).
 
+`patches/0005-qlinear-matmul.patch` adds QLinearMatMul (opset 10-20, all 8 int8/uint8 T1/T2/T3 combinations):
+shift -> row/col sums -> GemmInt8 -> requantize (round-half-to-even, zero point, clamp). Per-row `a` and per-column
+`b` parameters work because the zero points are applied in the requantize kernel. 440/440 byte-exact vs the CPU EP
+in CUDA-only sessions (108 direct, 332 through exact rewrites the CPU EP accepts); 64x768x768 is 1.8-2.2x the
+CPU EP (u8u8u8 2319.8 -> 1133.2 us, 606.2 us with the inputs already on the GPU).
+
 ## Build
 
 ```bash
 xavier_os/validate/ort/build.sh --prefix /opt/ort-1.22-cuda --jobs 4 --venv /var/tmp/ort-venv
 ```
 
-What it does: fetch the SWH tarball, verify its SHA-256, extract, apply the four patches, run
+What it does: fetch the SWH tarball, verify its SHA-256, extract, apply the five patches, run
 `tools/ci_build/build.py --build_shared_lib --cuda_home /usr/local/cuda-12.6 --cudnn_home ... --enable_pybind
 --build_wheel`, then install under the prefix: `libonnxruntime.so.1.22.0` (+ soname links),
 `libonnxruntime_providers_cuda.so`, `libonnxruntime_providers_shared.so`, the C/C++ headers,
@@ -152,13 +158,15 @@ bart_tiny 138.6 to 133.3 ms; `cudnn_conv_algo_search` and `cudnn_conv_use_max_wo
 - **IR/opset ceiling**: IR <= 10 and opset <= 22 (ONNX 1.17). onnx 1.23.2 writes IR 14; set `model.ir_version = 10`
   (`freeze_shapes.py` does) and convert opset > 22 with `onnx.version_converter`. Newer ORT (1.23+) needs a new
   source snapshot and a rebuild.
-- **No fused int8 kernels**: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm, so QDQ models dequantize
-  and run the float kernels; there is no int8 speedup. On sm_72 the only fast cuDNN int8 path is engine 44
-  (NCHW_VECT_C x32, per-tensor scale, int8 output; the heuristics never return it and int8+int32 output is silently
-  wrong), so a general QLinearConv is not worth it; QLinearMatMul via cublasLt IMMA is the viable addition.
+- **Few fused int8 kernels**: QLinearMatMul (patch 0005) and MatMulInteger (patch 0004) run on CUDA now; QLinearConv,
+  QAttention and QGemm still do not, so QDQ models that dequantize run float kernels with no int8 speedup. On sm_72
+  the only fast cuDNN int8 path is engine 44 (NCHW_VECT_C x32, per-tensor scale, int8 output; the heuristics never
+  return it and int8+int32 output is silently wrong), so a general QLinearConv is not worth it.
   int32-bias DequantizeLinear (patch 0003) is verified on the fixed install (opset 10/13/19-21/axis, CUDA-only,
   exact); the earlier failure was the stale capi provider that build.sh installed, now fixed.
-- **Quantized kernel limits**: DynamicQuantizeLinear and uint8 MatMulInteger are in patch 0004 (82/82 bit-exact).
+- **Quantized kernel limits**: DynamicQuantizeLinear and uint8 MatMulInteger are in patch 0004 (82/82 bit-exact);
+  QLinearMatMul is in patch 0005 (440/440 byte-exact, per-row/col params included; per-row parameters on 3-D
+  inputs use one value per A row shared across the batch, opset 21+ is not registered).
   Per-column B / per-row A zero points are valid ONNX but the CUDA kernel rejects them at Run (scalar or 1D size 1
   only); `y_zero_point` is still read on the host, so DQL->MMI inserts a MemcpyToHost and a stream sync (CUDA
   graphs cannot span it).

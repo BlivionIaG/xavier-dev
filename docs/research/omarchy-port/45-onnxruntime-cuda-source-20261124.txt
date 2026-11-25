@@ -176,6 +176,28 @@ Int8 kernels added (2026-11-25, patch 0004; provider md5 8874f005, 0 compiler wa
           validated by applying 0001-0004 to the pristine SWH tree and diffing the provider dir against the built
           tree (identical).
 
+QLinearMatMul added (2026-11-25, patch 0005; 0 compiler warnings)
+  Files : math/qlinear_matmul.{h,cc}, math/qlinear_matmul_impl.{h,cu}; cuda_execution_provider.cc gains two class
+          lines and two table entries (opset 10-20, T1 uint8/int8; T2 and T3 are resolved per node, all 8 combos).
+  Path  : ShiftUint8ToInt8 -> ReduceRowSumOnMatrixA/ReduceColSumOnMatrixB -> GemmInt8 -> requantize
+          (scale = a_scale*b_scale/y_scale, round-half-to-even, + zero point, clamp to T3). The zero points are
+          applied in the requantize kernel, so per-row a_zp and per-column b_zp work (the CPU EP rejects them).
+          One GEMM per batch; K==0 clears the product instead of calling the GEMM.
+  Tests : 440/440 byte-exact vs the CPU EP in CUDA-only sessions. The CPU EP has only 3 of the 8 combos and rejects
+          per-row parameters, so 108 cases ran it directly and 332 after exact rewrites it accepts; a numpy model of
+          the CPU arithmetic matched all 440. Shapes 2x8x4, 5x7x3, 64x768x768, 1x4096x1, 3-D x 2-D and batched
+          [4,6,36]x[4,36,10]; zp 0/128/-128/random; scalar and per-row/col params; both clamp ends; an exact .5-tie
+          case; Reshape->QLinearMatMul->Reshape places all 3 nodes on CUDA.
+  Times : 64x768x768 (median of 20, input copies included) 1.8-2.2x the CPU EP, e.g. u8u8u8 2319.8 -> 1133.2 us
+          (606.2 us with the inputs already on the GPU), s8s8u8 1705.4 -> 853.0; nsys: cuBLAS int8 GEMM 193 us +
+          split-K 37, shift <=50, colsum 47, requantize 30, rowsum 15.
+  Limits: per-row a_scale/a_zp/y_scale/y_zp on 3-D inputs use one value per A row shared across the batch (ONNX
+          leaves it undefined); opset 21+ (float16 scales) is not registered; accumulator int32 (K > ~131k can
+          overflow); NaN scales rely on the documented GPU conversion and were not tested; zero points always cost
+          the two reductions.
+  Patch : xavier_os/validate/ort/patches/0005-qlinear-matmul.patch (400 lines), applies to 0001-0004 and reproduces
+          the built tree (5/5 files identical).
+
 Real models (CPU vs CUDA EP, fallback allowed, 4 intra-op threads, median of 3-5 runs, outputs match the CPU EP)
   squeezenet          66 nodes,   0 CPU : 35.5 ms -> 7.5 ms (4.8x),  max abs 2.2e-07
   bart_tiny          537 nodes,   0 CPU : 1244.8 ms -> 133.1 ms (9.4x), max abs 1.95e-03 (rel 1.0e-07; it is a loss)
@@ -231,8 +253,10 @@ Not done / limits
     IR 14 and are refused ("Unsupported model IR version: 14, max supported IR version: 10"); set model.ir_version =
     10 (freeze_shapes.py does) and convert opset > 22 with onnx.version_converter. Newer ORT (1.23+) needs a new
     source snapshot and a ~7 h rebuild.
-  - No fused int8 kernels: the CUDA EP has no QLinearConv/QLinearMatMul/QAttention/QGemm (grep of the CUDA provider
-    finds none). QDQ models dequantize and run the float kernels; there is no int8 speedup.
+  - Fused int8 kernels: QLinearMatMul and MatMulInteger are now in the CUDA EP (patches 0005/0004); QLinearConv,
+    QAttention and QGemm still have no kernel, so QDQ models that dequantize get no int8 speedup. The probe shows
+    the only fast cuDNN int8 path is engine 44 (NCHW_VECT_C x32, per-tensor scale, int8 output, heuristics never
+    return it) and int8+int32 output is silently wrong, so a general QLinearConv is not worth it.
   - int32 DequantizeLinear (bias): patch 0003 adds the int32 overloads, the opset 10-12/13-18/19-20/21 registrations
     and the explicit instantiations, plus a float-math kernel for the int32->half node (the generic kernel would
     round in half). VERIFIED 2026-11-25 on the fixed install: opsets 10, 13, 19-20, 21 and the axis variant all
