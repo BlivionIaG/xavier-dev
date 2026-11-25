@@ -138,9 +138,11 @@ Full-graph coverage (2026-11-25, same board)
                 (TreeEnsemble*, ZipMap, LabelEncoder, ...), which have no CUDA kernel by design.
   Missing ops : DynamicQuantizeLinear has no CUDA kernel (10 models); MatMulInteger is registered for int8xint8 only
                 (17 models feed it uint8 activations); QuantizeLinear has no int32 output kernel; int32 DequantizeLinear
-                (bias) is added by patch 0003 but the CUDA EP still does not place it (open, see Not done).
-  Biggest lever: 15 models have only {DequantizeLinear} on the CPU; 15 have only {DynamicQuantizeLinear, MatMulInteger}.
-                uint8 MatMulInteger + DynamicQuantizeLinear flips all 15 of the second set.
+                (bias, patch 0003) now places on CUDA (verified at opsets 10/13/19-21/axis); this sweep predates the
+                fresh provider install, so its DQ-int32 CPU nodes are stale.
+  Biggest lever: the 15 models that had only {DequantizeLinear} on the CPU are addressed by patch 0003 (re-measure
+                after the fresh install); 15 have only {DynamicQuantizeLinear, MatMulInteger}, and uint8 MMI + DQL
+                flips that set.
   QDQ fusion  : the runtime QDQ->QLinearConv/MatMul rules are provider-gated to {CPU, DML, ACL} and {CPU, DML}, so a
                 CUDA QLinearConv kernel alone would not change placement; the offline quantizer with
                 QuantFormat.QOperator emits QLinearConv/MatMul, which this CUDA EP has no kernel for.
@@ -197,11 +199,10 @@ Not done / limits
     finds none). QDQ models dequantize and run the float kernels; there is no int8 speedup.
   - int32 DequantizeLinear (bias): patch 0003 adds the int32 overloads, the opset 10-12/13-18/19-20/21 registrations
     and the explicit instantiations, plus a float-math kernel for the int32->half node (the generic kernel would
-    round in half). Root cause of the runtime "CUDA kernel not found" (2026-11-25): build.sh installed
-    $BUILD/Release/onnxruntime/capi/libonnxruntime_providers_cuda.so, which only the pybind11_state POST_BUILD copy
-    refreshes; that copy was a day old and predates the int32 registration, while the fresh Release lib has it.
-    build.sh now syncs the three artifacts into capi and installs from Release/ explicitly; the end-to-end
-    int32-DQ re-check is pending. The int8 DQ path is upstream and verified.
+    round in half). VERIFIED 2026-11-25 on the fixed install: opsets 10, 13, 19-20, 21 and the axis variant all
+    create a CUDA-only session with an exact CPU match (1x4/2x3 tensors are launch-bound at 0.01-0.07x CPU, but no
+    CPU fallback). The earlier "CUDA kernel not found" was the stale capi provider: build.sh installed the day-old
+    capi copy (only the pybind11_state POST_BUILD refreshes it); build.sh now syncs and installs the fresh libs.
   - DynamicQuantizeLinear has no CUDA kernel and MatMulInteger is int8xint8 only (uint8 activations fall back); the
     intent is to add both (in progress), which flips the 15 DQL+MMI models. For QLinearConv, the probe shows the
     only fast cuDNN int8 path is engine 44 (NCHW_VECT_C x32, per-tensor scale, int8 output, heuristics never return

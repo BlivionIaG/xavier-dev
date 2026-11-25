@@ -147,8 +147,8 @@ The BERT row is launch-bound (7 tokens); full-graph placement and speed are diff
   and run the float kernels; there is no int8 speedup. On sm_72 the only fast cuDNN int8 path is engine 44
   (NCHW_VECT_C x32, per-tensor scale, int8 output; the heuristics never return it and int8+int32 output is silently
   wrong), so a general QLinearConv is not worth it; QLinearMatMul via cublasLt IMMA is the viable addition.
-  int32-bias DequantizeLinear is added by patch 0003; the installed provider was stale (build.sh installed the capi
-  copy), fixed in build.sh, re-check pending.
+  int32-bias DequantizeLinear (patch 0003) is verified on the fixed install (opset 10/13/19-21/axis, CUDA-only,
+  exact); the earlier failure was the stale capi provider that build.sh installed, now fixed.
 - **TensorRT EP**: not built — no TensorRT is installed, TensorRT 10.4 cannot create a builder config on T194
   (CU11), and the working 8.5.2 is a CUDA 11.4 JetPack 5 build that does not match this CUDA 12.6 ORT.
 - **Dynamic shapes** keep their shape subgraph on the CPU by design; freeze them for full-CUDA placement.
