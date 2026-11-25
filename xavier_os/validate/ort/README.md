@@ -117,14 +117,13 @@ differ. Measured on the board (2026-11-25, two runs): squeezenet PASS, CPU 33.8/
 (exit 1) with "This session contains graph nodes that are assigned to the default CPU EP, but fallback to CPU EP has
 been explicitly disabled by the user."
 
-Measured on the board (2026-11-25): of the 807 `.onnx` files in the ORT source tree, 88 are invalid fixtures; of
-the 719 valid models **609 (84.7%) load with every node on the CUDA EP**, and the other 110 load with CPU nodes
-(2316 nodes). 53% of those CPU nodes are TFBertForQuestionAnswering's shape subgraph (1235 nodes); freezing its
-dynamic batch to 1 takes it to **0 CPU nodes**. The remaining CPU nodes are ops with no CUDA kernel
-(DynamicQuantizeLinear, ai.onnx.ml), type gaps inside existing kernels (uint8 MatMulInteger, int32 QuantizeLinear),
-and int32-bias DequantizeLinear (patch 0003 builds, but the CUDA EP still does not place it; open). 15 models have
-only {DynamicQuantizeLinear, MatMulInteger} on the CPU, 15 only {DequantizeLinear}; fixing those two groups is the
-biggest coverage lever.
+Measured on the board (2026-11-25, fresh provider): of the 807 `.onnx` files in the ORT source tree, 88 are invalid
+fixtures; of the 719 valid models **639 (88.9%) load with every node on the CUDA EP**, and the other 80 load with
+CPU nodes (2197 nodes). 56% are TFBertForQuestionAnswering's shape subgraph (1235 nodes); freezing its dynamic
+batch to 1 takes it to **0 CPU nodes**. The rest: gpt2 shape (352), the 16-bit QDQ test models (uint16 DQ/QL), one
+opset-8 uint8 DQ model (coreml ResNet50; the registration starts at opset 10), QuantizeLinear type gaps and
+ai.onnx.ml ops. The int32-DQ patch plus the DynamicQuantizeLinear/uint8-MatMulInteger kernels flipped 30 models
+from the earlier 609/110/2316 sweep; no MatMulInteger, DQL or int8/int32-DQ nodes remain on the CPU.
 
 | model | nodes | CPU nodes | CPU | CUDA | speedup | max abs diff |
 |---|---|---|---|---|---|---|

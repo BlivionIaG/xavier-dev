@@ -124,25 +124,29 @@ Full-graph coverage (2026-11-25, same board)
                 session.disable_cpu_ep_fallback=1; on failure, re-run with fallback enabled and verbose logging and
                 parse the "Node(s) placed on [CPUExecutionProvider]" block.
   Result      : 88 files are invalid fixtures (the CPU EP refuses them too); 719 valid models.
-                609 (84.7%) load with every node on CUDAExecutionProvider.
-                110 (15.3%) load with fallback and have 2316 CPU nodes. (The earlier "0 valid models have a
-                missing kernel" was wrong: it counted only models that fail even with fallback. The CPU nodes
-                include ops with no CUDA kernel, type gaps inside existing kernels, and data-dependent shape
-                subgraphs.) The first sweep log (ort-sweep.log) is invalid: libcudnn.so.9 was not on the library
-                path, so the CUDA EP never loaded; ort-sweep2.tsv is the authoritative run.
-  CPU nodes   : 2316 total, from the per-node placement parse (ort-pass2.log / ort-cpu-ops.tsv):
+                639 (88.9%) load with every node on CUDAExecutionProvider.
+                80 (11.1%) load with fallback and have 2197 CPU nodes.
+                Same-day history: the first valid sweep (stale provider, no int32 DQ / DQL / uint8 MMI) had
+                609 / 110 / 2316; the int32-DQ patch (0003, verified above) plus the DynamicQuantizeLinear and
+                uint8-MatMulInteger kernels flipped 30 models to full CUDA (2316 -> 2197 nodes). The earlier
+                "0 valid models have a missing kernel" claim was wrong; it counted only models that fail even with
+                fallback. The first sweep log (ort-sweep.log) is invalid: libcudnn.so.9 was not on the library path,
+                so the CUDA EP never loaded; ort-sweep2.tsv is the authoritative run.
+  CPU nodes   : 2197 total, from the per-node placement parse (ort-pass3.log / ort-cpu-ops.tsv):
                 TFBertForQuestionAnswering 1235 (shape: Cast/Concat/Gather/Unsqueeze/Slice/Squeeze); gpt2_past 352;
-                coreml ResNet50 QDQ 56 (int32-bias DQ + ai.onnx.ml); the rest: DequantizeLinear 233 nodes/27 models,
-                Gather 361, Concat 389, Unsqueeze 434, Slice 103, MatMulInteger 19 nodes/17 models, Squeeze 99,
-                QuantizeLinear 38, DynamicQuantizeLinear 10, Cast 353, and ai.onnx.ml ops
-                (TreeEnsemble*, ZipMap, LabelEncoder, ...), which have no CUDA kernel by design.
-  Missing ops : DynamicQuantizeLinear has no CUDA kernel (10 models); MatMulInteger is registered for int8xint8 only
-                (17 models feed it uint8 activations); QuantizeLinear has no int32 output kernel; int32 DequantizeLinear
-                (bias, patch 0003) now places on CUDA (verified at opsets 10/13/19-21/axis); this sweep predates the
-                fresh provider install, so its DQ-int32 CPU nodes are stale.
-  Biggest lever: the 15 models that had only {DequantizeLinear} on the CPU are addressed by patch 0003 (re-measure
-                after the fresh install); 15 have only {DynamicQuantizeLinear, MatMulInteger}, and uint8 MMI + DQL
-                flips that set.
+                coreml ResNet50 56 (54 DequantizeLinear at opset 8, uint8: the kernel exists but the registration
+                starts at opset 10, plus ArrayFeatureExtractor/ZipMap); the 16-bit QDQ test models (uint16
+                DequantizeLinear and QuantizeLinear->uint16; no CUDA kernel); the rest are shape ops (Gather 361,
+                Concat 389, Unsqueeze 434, Slice 103, Squeeze 99, Cast 353, Sub) and ai.onnx.ml ops (TreeEnsemble*,
+                ZipMap, ArrayFeatureExtractor, ...), which have no CUDA kernel by design. No MatMulInteger,
+                DynamicQuantizeLinear or int8/int32-DQ nodes are left on the CPU.
+  Missing ops : uint16 DequantizeLinear/QuantizeLinear (16-bit quantization; no CUDA kernel); DequantizeLinear below
+                opset 10 (the coreml R50 model is opset 8, uint8: the kernel exists but the registration starts at
+                10); QuantizeLinear with an int32/uint16 output; ai.onnx.ml (TreeEnsemble*, ZipMap, ...). int32 DQ,
+                DynamicQuantizeLinear and uint8 MatMulInteger are placed now (30 models flipped).
+  Biggest lever: the data-dependent shape subgraphs (TFBert 1235 -> 0 after freezing the batch); the quantized
+                remainder is 16-bit QDQ and one opset-8 DQ model, not int8 production models. 30 of the previous
+                110 fallback models flipped with int32 DQ + DQL + uint8 MMI.
   QDQ fusion  : the runtime QDQ->QLinearConv/MatMul rules are provider-gated to {CPU, DML, ACL} and {CPU, DML}, so a
                 CUDA QLinearConv kernel alone would not change placement; the offline quantizer with
                 QuantFormat.QOperator emits QLinearConv/MatMul, which this CUDA EP has no kernel for.
@@ -152,7 +156,7 @@ Full-graph coverage (2026-11-25, same board)
 Real models (CPU vs CUDA EP, fallback allowed, 4 intra-op threads, median of 3-5 runs, outputs match the CPU EP)
   squeezenet          66 nodes,   0 CPU : 35.5 ms -> 7.5 ms (4.8x),  max abs 2.2e-07
   bart_tiny          537 nodes,   0 CPU : 1244.8 ms -> 133.1 ms (9.4x), max abs 1.95e-03 (rel 1.0e-07; it is a loss)
-  coreml ResNet50    237 nodes,  56 CPU : 511.4 ms -> 275.2 ms (1.86x), QDQ int32-bias DQ + ML ops on CPU
+  coreml ResNet50    237 nodes,  56 CPU : 511.4 ms -> 275.2 ms (1.86x), 54 opset-8 uint8 DQ + ML ops on CPU
   TFBert-QA         3836 nodes,1235 CPU: 11.1 ms -> 34.7 ms at batch 1, seq 7 (GPU slower: tiny tensors + 1235 CPU
                 shape nodes); frozen to batch 1: 0 CPU nodes, 26.8-28.5 ms, still slower than CPU at this size.
   Interpretation: the CUDA path wins on compute-bound graphs; a 7-token BERT is launch-bound, not a GPU workload.
