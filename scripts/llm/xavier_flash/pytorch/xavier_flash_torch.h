@@ -1,3 +1,11 @@
+// Xavier sm_72 experimental attention: ATen glue for PyTorch commit 5c4886908584029761b579af026dcfb627c84070.
+// Staged to aten/src/ATen/native/transformers/cuda/xavier_flash/ by apply_pytorch_integration.sh; compiled only with USE_XAVIER_FLASH.
+//
+// Both functions return false (touching no output) when the call is not exactly covered by the xavier kernels, so the caller
+// continues into the unmodified CUTLASS dispatch. They return true only after a real kernel launch on the current CUDA stream.
+// Tensor arguments use the layouts of _efficient_attention_forward/_efficient_attention_backward: [batch, seq, heads, dim].
+// custom_mask_type 0 = no mask, 1 = top-left causal (j <= i, SDPA is_causal for any Sq/Sk), 2 = bottom-right causal
+// (j <= i + Sk - Sq, CausalBias LOWER_RIGHT). FP16 only, head dim 1..256, sm_72 only.
 //
 // Dropout (0 < dropout_p < 1 as a float32; fp16 only): the Philox stream of the stock memory-efficient op. The stock op has
 // ALREADY taken its generator reservation (B * Hq * Sq * Sk values) and allocated seed_t / offset_t when try_forward runs; neither
@@ -18,7 +26,18 @@
 // the call is routed to the stock op (which wraps modulo 2^64).
 // dropout_p == 0 never reads or writes RNG state and is the unchanged no-dropout call; dropout_p outside (0, 1) (negative, >= 1,
 // NaN, or underflowing float32) is routed to the stock op.
+#pragma once
+
+#include <ATen/core/Tensor.h>
 #include <ATen/cuda/PhiloxCudaState.h>
+
+#include <cstdint>
+#include <optional>
+
+namespace at::native::xavier_flash {
+
+// query [B, M, Hq, K]; key/value [B, N, Hkv, K] with Hq a positive multiple of Hkv (GQA/MQA; Hkv == Hq is plain MHA).
+// res: [B, M, Hq, Kv] view over a contiguous [B, Hq, M, Kv] allocation. logsumexp: [B, Hq, ceil32(M)] (padding = +inf) when
 // compute_logsumexp, else [B, Hq, 0] -- the shape contract of the stock kernel. With dropout, logsumexp is that of the undropped
 // scores. philox_state / seed_t / offset_t are the values the stock op prepared for this call (see above); seed_t / offset_t are
 // written only in graph capture.

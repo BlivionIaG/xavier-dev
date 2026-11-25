@@ -32,7 +32,7 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
 |---|---|---|---|---|
 | G1 | 12.6 is opt-in; default remains 12.2 (ADR 0018) | OPEN (decision) | ADR 0018 chose 12.2 as default | P4: keep 12.2 default until P1/P2 gates are green; then an ADR decides the flip. A `cuda126` profile in the validation suite is the gate. |
 | G2 | PyTorch reproducibility | OPEN | Private wheel built incrementally; a clean second build matching hashes is not established | P2: clean rebuild from pinned inputs on the board, compare wheel/library hashes; keep the artifact and the recipe. |
-| G3 | FlashAttention integration | PARTIAL | Standalone sm_72 forward/backward pass; PyTorch glue and dropout/GQA integration incomplete | P2: finish the integration, benchmark against cuDNN/SDPA baselines, keep only measured claims. |
+| G3 | FlashAttention integration | DONE | PyTorch glue integration 4: fp16 BHSD GQA/MQA, dropout RNG, CUDA graph, top-left non-square, head dim <=256; 84 integration checks pass on the temporary linked library and on the packaged wheel (byte-identical results) ([evidence](../research/omarchy-port/30-evidence/pytorch-flash-integration4-20261125.txt)) | P2: measured against the stock Sm70 kernels with paired timing; the FA path is slower for every measured prefill shape (0.37-0.83x) and for backward (0.51-1.03x); decode is parity. Remaining: varlen, fp32, arbitrary masks, bias, strided inputs without copies, torch.compile, performance tuning. |
 | G4 | TensorRT 10.x | VENDOR LIMIT | TRT 10.3/10.4 cannot create a builder config on T194; JetPack 6/TRT 10 targets Orin; current TRT lists 8.0+ | P1: document the boundary and keep TRT 8.5.2 as the only Xavier TRT. Do not binary-patch. |
 | G5 | DLA end-to-end | PARTIAL | DLA engine runs with exact outputs, but placement is unverified and only on the experimental label | P3: validate placement with an inspector/kprobe and numerical runs on representative models; keep the label non-default. |
 | G6 | Managed memory / UVM | PLATFORM LIMIT | `concurrentManagedAccess=0`; hints return 101; no UVM module in the mainline OOT stack | P1: document as unsupported; do not ship a shim. |
@@ -88,8 +88,12 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
 
 1. PyTorch: clean rebuild from the pinned inputs; compare the wheel and `libtorch_cuda.so` hashes; keep the
    artifact and the recipe. Acceptance: two independent builds match or the differences are explained.
-2. FlashAttention: finish the PyTorch integration; validate dropout/GQA/backward; benchmark against the cuDNN/SDPA
-   baseline. Acceptance: consumer-visible correctness and a measured comparison, not a standalone microbenchmark.
+2. FlashAttention: the PyTorch integration is finished (integration 4); dropout/GQA/backward and the top-left
+   non-square/head-dim-256 cases pass 84 integration checks on the temporary library and on the packaged wheel.
+   The benchmark against the stock Sm70 kernels is measured with paired timing: slower for every measured
+   prefill shape and for backward, decode parity. Acceptance: consumer-visible correctness and a measured
+   comparison, not a standalone microbenchmark. Performance tuning is a separate follow-up; varlen/fp32/
+   arbitrary masks remain unsupported.
 3. ONNX Runtime: keep the patch series reproducible; extend coverage only where a consumer needs it.
 
 ### P3 — hardware-dependent ports

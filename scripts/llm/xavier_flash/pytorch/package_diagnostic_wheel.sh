@@ -25,7 +25,7 @@ set -euo pipefail
 work=$1 wheel=$2 lib=$3 cufile=$4 python=$5
 printf '%s  %s\n' \
   9a6a5709125bd62b1db36952b77ddd47a495fd62cfb0c454484196c8e100b4ec "$wheel" \
-  f68c15cebaa776951645e4bc1a6f8e7b0be4cd4eaad48be05dd9fcdca72a9476 "$lib" \
+  3fcec974be5e9a91035541f6b4eb035cd63cc0c3effe4b56af34ac73f2b31505 "$lib" \
   98ce18118307566b66d4a36abe7a1b3a40e1dad51e71c7fd1ae0227fad7ca4b7 "$cufile" \
   e0419cf2419f339ba234cd241b568b7b5a965b100c207673b7b42c4db5bd4d15 "$work/patchelf.pkg.tar.xz" | sha256sum -c -
 [[ -x $python ]] || { echo 'missing build virtualenv Python' >&2; exit 2; }
