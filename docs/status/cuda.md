@@ -90,7 +90,7 @@ stall and not a CUDA side effect.
 | cuRAND | WORKS | L4 | CUDX-10 | 10.3.3.141 |
 | cuSPARSE | WORKS | L4 | CUDX-11 | 12.1.2.141 |
 | cuSOLVER | WORKS | L4 | CUDX-12 | 11.5.2.141 (cuSOLVER Mg, cuSolverRF not tested) |
-| NPP, nvJitLink, CUPTI, nvToolsExt | WORKS-WITH-CAVEAT | L4 | CUDA 12.6 NPP, nvJitLink, CUPTI and NVTX each passed focused checks ([report](../research/omarchy-port/37-cuda-126-native.md)) | Standalone CUPTI activity tracing required root and its sample's NVTX injection setting; Nsight Systems captured NVTX as an ordinary user. Broader APIs and the CUDA 12.2 copies are untested |
+| NPP, nvJitLink, CUPTI, nvToolsExt | WORKS-WITH-CAVEAT | L4 | CUDA 12.6 NPP, nvJitLink, CUPTI and NVTX each passed focused checks ([report](../research/omarchy-port/37-cuda-126-native.md)) | Standalone CUPTI activity tracing required root and its sample's NVTX injection setting; Nsight Systems captured NVTX as an ordinary user. Broader APIs and the CUDA 12.2 copies are untested. nvJPEG: the default backend works, but the hardware decoder backend returns `ARCH_MISMATCH` because the mainline stack has no `/dev/nvjpg` ([probe](../research/omarchy-port/30-evidence/cuda126-nvjpeg-hw-20261125.txt)) |
 | NVRTC | WORKS | L4 | CUDX-07 | 12.2.140; PTX JIT by the R36 driver works |
 | cuDNN | WORKS-WITH-CAVEAT | L4 | Optional cuDNN 9.10.2 on CUDA 12.6: `CUDX-26` forward smoke and [PyTorch grouped training](../research/omarchy-port/30-evidence/cuda126-pytorch-cudnn-trace-fixed-20261121.txt) passed FP32/FP16 forward, input gradients and filter gradients with native backend traces | Absent from the default CUDA 12.2 environment; other shapes, APIs and performance unverified |
 | TensorRT 10.3 / 10.4 | BROKEN | L4 | 10.3 (CUDA 12.5) and 10.4 (CUDA 12.6) fail to create a builder config on L4, GPU-only case included, with 0 and with 2 DLA cores reported | The aarch64 10.x userspace has no working T194 DLA SRAM entry; use the JetPack 5 8.5.2 baseline instead |
@@ -198,6 +198,8 @@ Off-board self-test: `xavier_os/validate/cuda-extended/tests/selftest.sh`. Inter
 ## CUDA 12.6 opt-in
 
 On the L4 R36 userland, `xavier-cuda-12.6-env COMMAND ...` selects the separately installed 12.6 toolkit, native R36 driver and isolated glibc 2.35 host headers. It does not change the default `xavier-cuda-env` (12.2). The optional cuDNN, nvJPEG and NVFatbin packages are also installed in the 12.6 tree; availability of an API is not a claim of full coverage. Do not distribute the NVIDIA-derived packages.
+
+Full-support gap matrix and phases: [`docs/projects/cuda126-full-support.md`](../projects/cuda126-full-support.md). One-command acceptance gate: [`xavier_os/validate/cuda126/run_acceptance.sh`](../../xavier_os/validate/cuda126/run_acceptance.sh) (extended + portability + ONNX Runtime + OpenCV + GDS, one summary).
 
 glibc 2.43 on Arch declares the C23 `rsqrt`/`sinpi`/`cospi` family with `noexcept(true)`; both toolkit headers predate that, so every `.cu` that includes the two fails with "exception specification is incompatible". `xavier_os/validate/opencv/fix_cuda_glibc_mathhdr.sh <CUDA_INCLUDE_DIR>` applies an idempotent `__THROW`/`noexcept` fix to either tree. CUDA 12.6 got it in its installer; on 2026-11-24 the same fix was applied to `/usr/local/cuda-12.2/include` after an Arch upgrade made every 12.2 compile fail (12 declarations; [before](../research/state-snapshots/pre-cuda122-glibc-header-fix-20261124.txt) / [after](../research/state-snapshots/post-cuda122-glibc-header-fix-20261124.txt), CUDX-13 on 12.2 passes again).
 

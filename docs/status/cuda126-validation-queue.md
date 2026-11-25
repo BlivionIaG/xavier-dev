@@ -2,6 +2,9 @@
 
 Scope: one Jetson AGX Xavier, `sm_72`, native CUDA 12.6 on the R36 userland. A passing test applies only to the tested board, kernel, inputs and configuration. No second board is available. Record commands, source and tool versions, input hashes, board snapshots, results and cleanup for each run. Do not substitute a fallback or mask unsupported errors. Serialize resource-intensive GPU/CPU and Docker tests with any future PyTorch build.
 
+Gap matrix and phases for "full support": [`docs/projects/cuda126-full-support.md`](../projects/cuda126-full-support.md).
+One-command acceptance gate: [`xavier_os/validate/cuda126/run_acceptance.sh`](../../xavier_os/validate/cuda126/run_acceptance.sh) (extended + portability + ORT + OpenCV + GDS, one summary).
+
 Read-only DLA preflight on 2026-11-16: the live tree has no DLA node, the matching kernel module is not installed or loaded, no DLA platform devices or device nodes are present, and `cudlaDeviceGetCount` reports 0. The R35 firmware file is present, but compatibility with the candidate R36 driver is untested. Exit 2 indicates incomplete prerequisites; no load, boot or inference was attempted. [Output](../research/omarchy-port/30-evidence/cuda126-dla-preflight-20261116.txt).
 
 CUDA 12.6 portability baseline on 2026-11-16: runtime **13/13** and numerical libraries **19/19** passed; VMM interop returned `CUDA_ERROR_NOT_SUPPORTED` and was skipped. The tools group failed: two `cu++filt` interface/format assumptions in the test were corrected and the focused retest passed **2/2**; CUDA-GDB reported that its debugger backend was unavailable, and Nsight Compute lacked ordinary-user privileges. [Original output](../research/omarchy-port/30-evidence/cuda126-portability-20261116.txt); [focused retest](../research/omarchy-port/30-evidence/cuda126-cufilt-retry-20261116.txt). This is not a full pass.
@@ -244,6 +247,8 @@ CUDX_EXPECT_NVCC_RELEASE=12.6 \
 ```
 
 Use a separate output directory and cache for each toolkit. This is a selected baseline, not all features; include the additional tests and gaps above before drawing a wider conclusion. For 12.9, first establish a verified, isolated toolkit/driver/library selection instead of reusing the 12.6 wrapper.
+
+The portability `TOOL-14` check uses `$CUDA_HOME/bin/cuda-gdb` by default, which fails with "Could not find CUDA Debugger back-end" on this board. Set `CUDX_CUDA_GDB=$(command -v xavier-cuda-12.6-gdb)` (the packaged launcher that supplies the backend) or pass `--cuda-gdb PATH`; the gated acceptance runner sets it automatically.
 
 The complementary `xavier_os/validate/cuda-portability/` examples cover additional runtime, numerical-library, VMM and developer-tool cases. The guarded Xavier GPU run and its limitations are recorded below. The runner also refused to start during an active build in a separate board check:
 
