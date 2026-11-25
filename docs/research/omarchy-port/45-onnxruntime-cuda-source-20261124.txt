@@ -192,6 +192,15 @@ CUDA graphs (TFBert frozen, batch 1, seq 7, 20 timed runs after 3 warm-ups, Enab
   match the TF/Keras pattern (Pow/Div only), so no transformer fusion fires there. ORT's Python transformer
   optimizer (BERT) rewrites the TF LayerNorm and then Attention/Embed/SkipLN; that is the next step for TFBert.
 
+Provider options (same board, 15 runs after 3 warm-ups, repeated 3x)
+  squeezenet      : baseline 7.5 ms; enable_cuda_graph=1 3.9 ms (1.9x); intra_op=1 4.3-7.5 ms (unstable)
+  TFBert frozen   : baseline 30.9 ms; graph 6.4 ms (4.8x); intra_op=1 no change
+  bart_tiny       : baseline 138.6 ms; graph 133.3 ms (~4%)
+  cudnn_conv_algo_search HEURISTIC / EXHAUSTIVE / DEFAULT: 7.4 / 7.5 / 8.0 ms (no win; DEFAULT worst)
+  cudnn_conv_use_max_workspace=0: no change. intra_op=1: no reliable effect.
+  enable_cuda_graph must be a PROVIDER option ({"enable_cuda_graph": "1"}); as a session config entry it is
+  ignored (30.1 ms vs 6.4 ms on TFBert). Graphs need fixed shapes and no CPU nodes; graph+intra=1 is within noise.
+
 int8 on sm_72: cuBLAS/cuDNN probe (GV11B, 675.75 MHz cap, CUDA 12.6.1 / cuDNN 9.10.2, median CUDA-event timings)
   Int8 tensor cores exist (IMMA): the int8 peak is ~11 TOPS vs ~5.5 TFLOPS fp16 at this clock, but only the IMMA
   path uses them; plain cublasGemmEx int8 (2.4-2.7 TOPS) is ~2x slower than fp16.

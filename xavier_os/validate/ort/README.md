@@ -143,8 +143,9 @@ from the earlier 609/110/2316 sweep; no MatMulInteger, DQL or int8/int32-DQ node
 | TFBert-QA frozen to batch 1 | 3836 | 0 | 7.4 ms | 26.8 ms | 0.28x | 1.5e-08 |
 
 The BERT row is launch-bound (7 tokens); full-graph placement and speed are different questions. With
-`enable_cuda_graph=1` (fixed shapes, after 3 warm-ups) the frozen TFBert run drops from 28.91 ms to 6.33 ms
-(1.36x the CPU EP), so CUDA graphs repay the per-launch cost on a 3836-node graph.
+`enable_cuda_graph=1` (a **provider** option, not a session config entry; fixed shapes, after 3 warm-ups) the
+frozen TFBert run drops from 28.91 ms to 6.33 ms (1.36x the CPU EP), squeezenet from 7.5 to 3.9 ms (1.9x) and
+bart_tiny 138.6 to 133.3 ms; `cudnn_conv_algo_search` and `cudnn_conv_use_max_workspace=0` changed nothing.
 
 ## Not done / limits
 
