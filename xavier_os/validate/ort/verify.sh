@@ -19,6 +19,7 @@ PREFIX=${PREFIX:-/opt/ort-1.22-cuda}
 WORK=${WORK:-/var/tmp/ort-cuda-ep}
 CUDA_HOME=${CUDA_HOME:-/usr/local/cuda-12.6}
 PYTHON=${PYTHON:-/var/tmp/ort-venv/bin/python}
+MODEL_CHECK=
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 while [ $# -gt 0 ]; do
@@ -26,7 +27,8 @@ while [ $# -gt 0 ]; do
     --prefix) PREFIX=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
     --python) PYTHON=$2; shift 2 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --model) MODEL_CHECK=$2; shift 2 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -54,5 +56,12 @@ if [ -x "$PYTHON" ] && "$PYTHON" -c 'import onnxruntime' >/dev/null 2>&1; then
   fi
 else
   echo "SKIP python bindings: no onnxruntime in $PYTHON"
+fi
+if [ -n "$MODEL_CHECK" ]; then
+  [ -x "$PYTHON" ] || { echo "no python ($PYTHON) for --model" >&2; exit 1; }
+  "$PYTHON" -c 'import onnxruntime' >/dev/null 2>&1 || { echo "no onnxruntime in $PYTHON for --model" >&2; exit 1; }
+  echo "INFO model check: $MODEL_CHECK"
+  LD_LIBRARY_PATH="$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$PYTHON" "$HERE/run_ort_model.py" --model "$MODEL_CHECK" || { echo "FAIL model check" >&2; exit 1; }
 fi
 echo "PASS all checks"
