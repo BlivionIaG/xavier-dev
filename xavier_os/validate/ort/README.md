@@ -28,13 +28,22 @@ tarball and the github mirror tarball for the same commit extract to identical t
 CPython 3.13 and this board runs 3.14.9, so the Python extension cannot be built against it. The patch changes
 only the header-only binding library; the C++ core is unchanged.
 
+`patches/0003-cuda-int32-dequantize.patch` registers DequantizeLinear for int32 input (QDQ bias initializers)
+at opsets 10-12/13-18/19-20/21, with a float-math kernel for the int32 -> half edge. Upstream registers
+uint8/int8 only. Verified on the board (opset 10/13/19-21/axis, CUDA-only, exact).
+
+`patches/0004-dynamic-quantize-linear-uint8-matmul-integer.patch` adds the DynamicQuantizeLinear kernel
+(opset 11, float -> uint8) and uint8 MatMulInteger (u8s8/u8u8, through an int8 shift scratch); the int8xint8
+path is unchanged. 82/82 bit-exact checks on the board; it also rewrites ReduceColSumOnMatrixB
+(297.7 -> 45.3 us at 768x768).
+
 ## Build
 
 ```bash
 xavier_os/validate/ort/build.sh --prefix /opt/ort-1.22-cuda --jobs 4 --venv /var/tmp/ort-venv
 ```
 
-What it does: fetch the SWH tarball, verify its SHA-256, extract, apply both patches, run
+What it does: fetch the SWH tarball, verify its SHA-256, extract, apply the four patches, run
 `tools/ci_build/build.py --build_shared_lib --cuda_home /usr/local/cuda-12.6 --cudnn_home ... --enable_pybind
 --build_wheel`, then install under the prefix: `libonnxruntime.so.1.22.0` (+ soname links),
 `libonnxruntime_providers_cuda.so`, `libonnxruntime_providers_shared.so`, the C/C++ headers,
@@ -148,6 +157,10 @@ The BERT row is launch-bound (7 tokens); full-graph placement and speed are diff
   wrong), so a general QLinearConv is not worth it; QLinearMatMul via cublasLt IMMA is the viable addition.
   int32-bias DequantizeLinear (patch 0003) is verified on the fixed install (opset 10/13/19-21/axis, CUDA-only,
   exact); the earlier failure was the stale capi provider that build.sh installed, now fixed.
+- **Quantized kernel limits**: DynamicQuantizeLinear and uint8 MatMulInteger are in patch 0004 (82/82 bit-exact).
+  Per-column B / per-row A zero points are valid ONNX but the CUDA kernel rejects them at Run (scalar or 1D size 1
+  only); `y_zero_point` is still read on the host, so DQL->MMI inserts a MemcpyToHost and a stream sync (CUDA
+  graphs cannot span it).
 - **TensorRT EP**: not built — no TensorRT is installed, TensorRT 10.4 cannot create a builder config on T194
   (CU11), and the working 8.5.2 is a CUDA 11.4 JetPack 5 build that does not match this CUDA 12.6 ORT.
 - **Dynamic shapes** keep their shape subgraph on the CPU by design; freeze them for full-CUDA placement.
