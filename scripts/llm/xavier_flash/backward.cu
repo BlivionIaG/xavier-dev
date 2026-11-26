@@ -302,13 +302,30 @@ __device__ __forceinline__ void load_tile(__half* dst, const __half* src, int ro
   constexpr int LD = DPAD + kPad;
   if (vec) {  // dim % 8 == 0 and src 16-byte aligned (host-checked)
     constexpr int kChunks = DPAD / 8;
-    for (int idx = tid; idx < ROWS * kChunks; idx += kThreads) {
-      const int r = idx / kChunks;
-      const int c = (idx - r * kChunks) * 8;
-      const int gr = row0 + r;
-      uint4 val = make_uint4(0u, 0u, 0u, 0u);
-      if (gr < seq && c < dim) val = *reinterpret_cast<const uint4*>(src + static_cast<size_t>(gr) * dim + c);
-      *reinterpret_cast<uint4*>(dst + r * LD + c) = val;
+    constexpr int kChunksTotal = ROWS * kChunks;
+    constexpr int kIters = (kChunksTotal + kThreads - 1) / kThreads;
+    // Issue every load before the first store: an interleaved LDG/STS sequence serialises the
+    // cache latencies (the same pattern measured at ~40% of the forward tile time).
+    uint4 vals[kIters];
+#pragma unroll
+    for (int i = 0; i < kIters; ++i) {
+      const int idx = tid + i * kThreads;
+      vals[i] = make_uint4(0u, 0u, 0u, 0u);
+      if (idx < kChunksTotal) {
+        const int r = idx / kChunks;
+        const int c = (idx - r * kChunks) * 8;
+        const int gr = row0 + r;
+        if (gr < seq && c < dim) vals[i] = *reinterpret_cast<const uint4*>(src + static_cast<size_t>(gr) * dim + c);
+      }
+    }
+#pragma unroll
+    for (int i = 0; i < kIters; ++i) {
+      const int idx = tid + i * kThreads;
+      if (idx < kChunksTotal) {
+        const int r = idx / kChunks;
+        const int c = (idx - r * kChunks) * 8;
+        *reinterpret_cast<uint4*>(dst + r * LD + c) = vals[i];
+      }
     }
   } else {
     for (int idx = tid; idx < ROWS * DPAD; idx += kThreads) {
