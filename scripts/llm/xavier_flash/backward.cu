@@ -258,7 +258,12 @@ struct DkdvLayout {
   static constexpr size_t p_off = do_off + align32(sizeof(__half) * BR * LD);
   static constexpr size_t ds_off = p_off + align32(sizeof(__half) * BR * LDP);
   static constexpr size_t scr_off = ds_off + align32(sizeof(__half) * BR * LDP);
-  static constexpr size_t lse_off = scr_off + sizeof(float) * kWarps * 512;
+  // SPLIT == 1 keeps S/dP in WMMA fragments, so the scratch only stages the dK/dV epilogue (256 floats/warp).
+  // SPLIT > 1 stages the upper k-slice's partial S/dP in the scratch, so every warp needs its full 512-float slot.
+  static constexpr int NB = (BR / 16) * (BC / 16);
+  static constexpr int SPLIT = kWarps / NB;
+  static constexpr int SCR_STEP = SPLIT > 1 ? 512 : 256;
+  static constexpr size_t lse_off = scr_off + sizeof(float) * kWarps * SCR_STEP;
   static constexpr size_t di_off = lse_off + align32(sizeof(float) * BR);
   static constexpr size_t ex_off = di_off + align32(sizeof(float) * BR);
   static constexpr size_t bytes = ex_off + align32(sizeof(int) * 2 * kWarps);
@@ -277,7 +282,12 @@ struct DqLayout {
   static constexpr size_t v_off = k_off + align32(sizeof(__half) * BC * LD);
   static constexpr size_t ds_off = v_off + align32(sizeof(__half) * BC * LD);
   static constexpr size_t scr_off = ds_off + align32(sizeof(__half) * BR * LDP);
-  static constexpr size_t lse_off = scr_off + sizeof(float) * kWarps * 512;
+  // SPLIT == 1 keeps S/dP in WMMA fragments, so the scratch only stages the dQ epilogue (256 floats/warp).
+  // SPLIT > 1 stages the upper k-slice's partial S/dP in the scratch, so every warp needs its full 512-float slot.
+  static constexpr int NB = (BR / 16) * (BC / 16);
+  static constexpr int SPLIT = kWarps / NB;
+  static constexpr int SCR_STEP = SPLIT > 1 ? 512 : 256;
+  static constexpr size_t lse_off = scr_off + sizeof(float) * kWarps * SCR_STEP;
   static constexpr size_t di_off = lse_off + align32(sizeof(float) * BR);
   static constexpr size_t ex_off = di_off + align32(sizeof(float) * BR);
   static constexpr size_t bytes = ex_off + align32(sizeof(int) * 2 * kWarps);
@@ -414,8 +424,8 @@ __device__ __forceinline__ void score_tile(const __half* Qs, const __half* Ks, c
 
   float* s_scr = scr;
   float* dp_scr = scr + 256;
+  FragAcc s_acc, dp_acc;  // SPLIT == 1 keeps S/dP here; SPLIT > 1 stages them through the scratch
   if (live) {
-    FragAcc s_acc, dp_acc;
     wmma::fill_fragment(s_acc, 0.f);
     wmma::fill_fragment(dp_acc, 0.f);
 #pragma unroll
@@ -430,9 +440,12 @@ __device__ __forceinline__ void score_tile(const __half* Qs, const __half* Ks, c
       wmma::mma_sync(s_acc, a_q, b_k, s_acc);
       wmma::mma_sync(dp_acc, a_do, b_v, dp_acc);
     }
-    wmma::store_matrix_sync(s_scr, s_acc, 16, wmma::mem_row_major);
-    wmma::store_matrix_sync(dp_scr, dp_acc, 16, wmma::mem_row_major);
-    __syncwarp();
+    if constexpr (SPLIT > 1) {
+      // The upper k-slice's partials must cross warps; SPLIT == 1 reads the accumulator fragments directly.
+      wmma::store_matrix_sync(s_scr, s_acc, 16, wmma::mem_row_major);
+      wmma::store_matrix_sync(dp_scr, dp_acc, 16, wmma::mem_row_major);
+      __syncwarp();
+    }
   }
   if constexpr (SPLIT > 1) {
     // Every warp reaches this barrier (live is not a barrier condition). It publishes the partial S / dP of the
@@ -442,15 +455,27 @@ __device__ __forceinline__ void score_tile(const __half* Qs, const __half* Ks, c
     if (kslice != 0) return;
   }
 
+  // SPLIT == 1 reads the S/dP accumulator fragments directly: element e of lane 4*g+tg sits at row
+  // rbase + 2*((e>>1)&1), column cbase + (e&1) + 4*(e>>2). SPLIT > 1 reads the row-major scratch staging.
+  const int g = lane >> 2;
+  const int tg = lane & 3;
+  const int rbase = 8 * (g & 1) + 4 * ((g >> 2) & 1) + (tg & 1);
+  const int cbase = 8 * ((g >> 1) & 1) + 2 * (tg >> 1);
   float pv[8];
   float dsv[8];
   float pmax = 0.f;
   float dmax = 0.f;
 #pragma unroll
   for (int e = 0; e < 8; ++e) {
-    const int idx = lane + 32 * e;
-    const int r = idx >> 4;
-    const int c = idx & 15;
+    int r, c;
+    if constexpr (SPLIT == 1) {
+      r = rbase + 2 * ((e >> 1) & 1);
+      c = cbase + (e & 1) + 4 * (e >> 2);
+    } else {
+      const int idx = lane + 32 * e;
+      r = idx >> 4;
+      c = idx & 15;
+    }
     float p = 0.f;
     float ds = 0.f;
     if (live) {
@@ -460,9 +485,14 @@ __device__ __forceinline__ void score_tile(const __half* Qs, const __half* Ks, c
       bool valid = (qi < seq_q) && (kj < seq_k) && (row_lse != -INFINITY);
       if (valid && causal) valid = static_cast<long long>(kj) <= static_cast<long long>(qi) + off;
       if (valid) {
-        float sv = s_scr[idx];
-        float dpv = dp_scr[idx];
-        if constexpr (SPLIT > 1) {
+        float sv, dpv;
+        if constexpr (SPLIT == 1) {
+          sv = s_acc.x[e];
+          dpv = dp_acc.x[e];
+        } else {
+          const int idx = lane + 32 * e;
+          sv = s_scr[idx];
+          dpv = dp_scr[idx];
           sv += s_scr[idx + NB * 512];
           dpv += dp_scr[idx + NB * 512];
         }
@@ -500,9 +530,15 @@ __device__ __forceinline__ void score_tile(const __half* Qs, const __half* Ks, c
   }
 #pragma unroll
   for (int e = 0; e < 8; ++e) {
-    const int idx = lane + 32 * e;
-    const int r = idx >> 4;
-    const int c = idx & 15;
+    int r, c;
+    if constexpr (SPLIT == 1) {
+      r = rbase + 2 * ((e >> 1) & 1);
+      c = cbase + (e & 1) + 4 * (e >> 2);
+    } else {
+      const int idx = lane + 32 * e;
+      r = idx >> 4;
+      c = idx & 15;
+    }
     const int o = (sm * 16 + r) * LDP + sn * 16 + c;
     if (WRITE_P) Ps[o] = __float2half(pv[e] * cp);
     dSs[o] = __float2half(dsv[e] * cd);
@@ -537,7 +573,7 @@ __global__ void __launch_bounds__(kThreads) xavier_fa_bwd_dkdv_kernel(const Para
   const int tid = threadIdx.x;
   const int warp = tid >> 5;
   const int lane = tid & 31;
-  float* scr = reinterpret_cast<float*>(smem_raw + L::scr_off) + warp * 512;
+  float* scr = reinterpret_cast<float*>(smem_raw + L::scr_off) + warp * L::SCR_STEP;
   const int tm = warp / NPART;   // 16-key block owned by this warp for the dK/dV accumulators
   const int part = warp % NPART;  // col blocks part, part + NPART, ... of the head dim
   const bool vec = p.vec != 0;
@@ -680,7 +716,7 @@ __global__ void __launch_bounds__(kThreads) xavier_fa_bwd_dq_kernel(const Params
   const int tid = threadIdx.x;
   const int warp = tid >> 5;
   const int lane = tid & 31;
-  float* scr = reinterpret_cast<float*>(smem_raw + L::scr_off) + warp * 512;
+  float* scr = reinterpret_cast<float*>(smem_raw + L::scr_off) + warp * L::SCR_STEP;
   const int tm = warp / NPART;    // 16-query block owned by this warp for the dQ accumulators
   const int part = warp % NPART;  // col blocks part, part + NPART, ... of the head dim
   const bool vec = p.vec != 0;
