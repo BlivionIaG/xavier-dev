@@ -1,6 +1,6 @@
 # ADR 0024 — CUDA 12.6 as the default toolkit on R36 boots
 
-Status: Proposed (2026-11-26)
+Status: Accepted (2026-11-26)
 Owners: CUDA 12.6 track
 Related: ADR 0018 (native 12.6 side by side), `docs/projects/cuda126-full-support.md` (G1/D1),
 `docs/status/cuda.md`, `docs/status/cuda126-validation-queue.md`, report 37.
@@ -18,6 +18,8 @@ the R36 userland:
   checks; PyTorch (private wheel) passes conv/SDPA/gradient and NCCL same-GPU checks; NCCL 2.30.7 passes a
   7/7 two-rank quick matrix; GDS runs on the 64 KiB L5 kernel; DLA runs on the experimental L4-dla label;
   the cuDSS-compatible shim passes NVIDIA's 0.5 sample (ADR 0023);
+- llama.cpp `b12282` (`aa75ff323`) built against 12.6: pp512 149.53 ± 0.48 / tg128 8.72 ± 0.06, i.e.
+  100.2 % / 100.5 % of the suite's L4 baseline 149.25 / 8.68 (gate >= 95 %);
 - the remaining gaps are named limits, not untested claims: managed-memory hints (platform), VMM partial
   mapping (driver), TensorRT 10.x (vendor), native GDS on the default 4 KiB L4 kernel (page size), nvJPEG
   hardware backend (mainline), and cuDSS coverage beyond the first release.
@@ -42,10 +44,11 @@ because the stock 5.10 `primary` boot cannot run 12.6 (its R35 driver reports CU
    `CUDA_HOME`/`PATH`/`LD_LIBRARY_PATH` and strips the 12.2 compat/lib64 entries. The 12.2 scripts are
    not edited, so the 12.2 package stays byte-identical. `build_rootfs.sh` and the `Makefile` package
    lists include 12.6 and the host headers.
-5. **Validation gate.** Before the ADR is marked Accepted: the board runs the 12.6 acceptance set and the
-   `cuda-default` check (`xavier-cuda-env --print` and `nvcc --version` resolve to 12.6 on L4; 12.2 on
-   `primary`), and a llama.cpp build/benchmark against 12.6 is recorded. The 12.2 default remains
-   recoverable by reinstalling the 12.2 package set or by `xavier-cuda-env --cuda 12.2`.
+5. **Validation gate.** The ADR was marked Accepted after: the board ran the 12.6 acceptance set and the
+   `cuda-default` check (`check_default.sh`: helper, `LD_LIBRARY_PATH`, `/usr/local/cuda`, `nvcc --version`
+   resolve to 12.6 on L4, and `--cuda 12.2` stays 12.2), and a llama.cpp build/benchmark against 12.6 was
+   recorded (149.53 / 8.72). Evidence: `docs/research/omarchy-port/30-evidence/cuda126-default-flip-20261126.txt`.
+   The 12.2 default remains recoverable by reinstalling the 12.2 package set or by `xavier-cuda-env --cuda 12.2`.
 
 ## Consequences
 
