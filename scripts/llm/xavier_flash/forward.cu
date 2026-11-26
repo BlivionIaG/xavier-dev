@@ -27,8 +27,9 @@
 //   * Q tile is staged once in shared memory; K/V are streamed in 32-key tiles.
 //   * S = Q K^T and O += P V use Volta tensor cores (WMMA m16n16k16, half in, FP32 accumulate).
 //   * Online (streaming) softmax in the exp2 domain, FP32 running max / sum / O accumulator.
-//     Per-row statistics and the O accumulator live in registers in a lane-owned layout
-//     (2 lanes per row), independent of the opaque WMMA accumulator layout.
+//     The S scores and the O accumulator stay in the WMMA accumulator fragments across the tile
+//     loop; per-row statistics live in the four lanes that share a row (xor 2 and xor 8 reductions).
+//     Only P is staged through shared memory (as halves) for the matrix_a load.
 //   * P (probabilities, <= 1) is rounded to half for the PV tensor-core product, as in the
 //     reference FlashAttention kernels; the softmax denominator is accumulated in FP32 from
 //     the un-rounded probabilities.
@@ -69,7 +70,6 @@ namespace {
 using namespace nvcuda;
 
 constexpr int kMaxDim = 256;
-constexpr int kLds = 36;                      // floats per S row in smem (multiple of 4); BC <= 32
 constexpr unsigned kFull = 0xffffffffu;
 constexpr float kLog2e = 1.4426950408889634f;
 constexpr float kLn2 = 0.6931471805599453f;
@@ -124,8 +124,8 @@ struct Smem {
   __half q[WARPS * 16 * ldq];
   __half k[BC * ldq];
   __half v[BC * ldq];
-  // per-warp 16 x kLds floats: S scores in cols [0,BC), P halves in place, PV scratch in cols [16,32)
-  float s[WARPS * 16 * kLds];
+  // P probabilities (16 x BC halves per warp) reuse the Q rows: Q is in fragments for the whole tile loop,
+  // so its staging area is dead until the epilogue stages the output over it. Row stride ldq.
 };
 static_assert(sizeof(Smem<128, 4, 32>) <= 48 * 1024, "static shared memory must fit in 48 KB");
 static_assert(sizeof(Smem<192, 2, 16>) <= 48 * 1024, "static shared memory must fit in 48 KB");
@@ -164,7 +164,7 @@ __device__ __forceinline__ void load_tile(__half* dst, const __half* __restrict_
 }
 
 template <int DP, int WARPS, int BC, bool DROP>
-__global__ void __launch_bounds__(WARPS * 32, 2)
+__global__ void __launch_bounds__(WARPS * 32, DP <= 64 ? 3 : 2)
 xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
                      const __half* __restrict__ v, __half* __restrict__ out,
                      float* __restrict__ lse, long long bh_count, int heads, int heads_k, int group, int seq_q,
@@ -181,8 +181,14 @@ xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
   const int tid = threadIdx.x;
   const int warp = tid >> 5;
   const int lane = tid & 31;
-  const int row = lane >> 1;  // row within the warp's 16 rows owned by this lane pair
-  const int half_id = lane & 1;
+  // WMMA m16n16k16 accumulator element mapping (probe-verified on this board): lane l = 4*g + tg owns
+  // element e at row rbase + 2*((e>>1)&1) and column cbase + (e&1) + 4*(e>>2), where
+  // rbase = 8*(g&1) + 4*((g>>2)&1) + (tg&1), cbase = 8*((g>>1)&1) + 2*(tg>>1).
+  // The four lanes sharing a row are lane, lane^2, lane^8, lane^10.
+  const int g = lane >> 2;
+  const int tg = lane & 3;
+  const int rbase = 8 * (g & 1) + 4 * ((g >> 2) & 1) + (tg & 1);
+  const int cbase = 8 * ((g >> 1) & 1) + 2 * (tg >> 1);
 
   // Heaviest causal tiles first.
   const int q_tile = static_cast<int>(gridDim.x) - 1 - static_cast<int>(blockIdx.x);
@@ -211,14 +217,9 @@ xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
   }
   const int n_tiles = kv_end / kBc + ((kv_end % kBc) != 0 ? 1 : 0);  // no int overflow near INT_MAX
 
-  const long long my_row = static_cast<long long>(q0) + warp * 16 + row;  // global query row of this lane pair
-  const bool row_ok = my_row < seq_q;
-  const long long row_lim = static_cast<long long>(my_row) + diff;  // causal: j <= row_lim
-
-  float* s_w = sm.s + warp * 16 * kLds;
-  __half* p_w = reinterpret_cast<__half*>(s_w);  // P overwrites S in place (row stride 2*kLds halves)
-  constexpr int ldp = 2 * kLds;
-  float* scr_w = s_w + 16;  // PV scratch: columns [16,32) of each S row, disjoint from P halves [0,32)
+  // Global query row of this lane's element e: q0 + warp*16 + rbase + 2*((e>>1)&1).
+  const long long row_base = static_cast<long long>(q0) + warp * 16 + rbase;
+  __half* p_w = sm.q + warp * 16 * ldq;  // P halves for the matrix_a load, reusing this warp's Q rows (row stride ldq)
 
   for (long long bh = blockIdx.y; bh < bh_count; bh += gridDim.y) {
     const __half* qb = q + (bh * seq_q + q0) * dim;
@@ -237,13 +238,11 @@ xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
     for (int dk = 0; dk < kKSteps; ++dk)
       wmma::load_matrix_sync(fq[dk], sm.q + warp * 16 * ldq + dk * 16, ldq);
 
-    float m = -INFINITY;  // running max in scaled log2 domain
-    float l = 0.f;        // running softmax denominator
-    float o[kKSteps][8];
+    float m[2] = {-INFINITY, -INFINITY};  // running max per owned row (rbase, rbase+2)
+    float l[2] = {0.f, 0.f};              // running softmax denominator per owned row
+    wmma::fragment<wmma::accumulator, 16, 16, 16, float> o[kKSteps];
 #pragma unroll
-    for (int i = 0; i < kKSteps; ++i)
-#pragma unroll
-      for (int e = 0; e < 8; ++e) o[i][e] = 0.f;
+    for (int i = 0; i < kKSteps; ++i) wmma::fill_fragment(o[i], 0.f);
 
     for (int t = 0; t < n_tiles; ++t) {
       const int kv0 = t * kBc;
@@ -255,7 +254,7 @@ xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
       load_tile<DP, kBc, kThreads>(sm.v, vt, rows_valid_k, dim, vec != 0, tid);
       __syncthreads();
 
-      // ---- S = Q K^T (16 x kBc per warp), FP32 accumulate ----
+      // ---- S = Q K^T (16 x kBc per warp), FP32 accumulate; stays in registers ----
       wmma::fragment<wmma::accumulator, 16, 16, 16, float> sacc[kNBlocks];
 #pragma unroll
       for (int nb = 0; nb < kNBlocks; ++nb) wmma::fill_fragment(sacc[nb], 0.f);
@@ -268,94 +267,119 @@ xavier_fa_fwd_kernel(const __half* __restrict__ q, const __half* __restrict__ k,
           wmma::mma_sync(sacc[nb], fq[dk], fb, sacc[nb]);
         }
       }
+
+      // ---- online softmax in the accumulator layout: element e of fragment nb is row
+      // rbase + 2*((e>>1)&1), column nb*16 + cbase + (e&1) + 4*(e>>2); the four lanes sharing
+      // a row reduce with xor 2 and xor 8 ----
+      float mx[2] = {-INFINITY, -INFINITY};
 #pragma unroll
       for (int nb = 0; nb < kNBlocks; ++nb)
-        wmma::store_matrix_sync(s_w + nb * 16, sacc[nb], kLds, wmma::mem_row_major);
-      __syncwarp();
-
-      // ---- online softmax: lane pair (2r, 2r+1) owns row r; lane h takes columns h + 2*c ----
-      constexpr int kCols = kBc / 2;
-      float sc[kCols];
-      float mx = -INFINITY;
 #pragma unroll
-      for (int c = 0; c < kCols; ++c) {
-        const int col = half_id + 2 * c;
-        const long long j = static_cast<long long>(kv0) + col;
-        const bool valid = row_ok && j < seq_k && (!causal || j <= row_lim);
-        const float val = valid ? s_w[row * kLds + col] * sl2 : -INFINITY;
-        sc[c] = val;
-        mx = fmaxf(mx, val);
-      }
-      mx = fmaxf(mx, __shfl_xor_sync(kFull, mx, 1));
-      const float m_new = fmaxf(m, mx);
-      const float m_use = (m_new == -INFINITY) ? 0.f : m_new;  // avoid (-inf) - (-inf)
-      const float alpha = exp2f(m - m_use);                    // m = -inf -> 0
-      float psum = 0.f;
-#pragma unroll
-      for (int c = 0; c < kCols; ++c) {
-        sc[c] = exp2f(sc[c] - m_use);  // masked (-inf) -> 0
-        psum += sc[c];
-      }
-      psum += __shfl_xor_sync(kFull, psum, 1);
-      l = l * alpha + psum;
-      m = m_new;
-      __syncwarp();  // both lanes of every pair finished reading S before P overwrites it
-#pragma unroll
-      for (int c = 0; c < kCols; ++c) {
-        float pv = sc[c];
-        if constexpr (DROP) {
-          // Only positive probabilities can survive; masked / padded / underflowed entries are 0 and need no draw.
-          if (pv > 0.f) {
-            const unsigned long long col_abs = static_cast<unsigned long long>(kv0 + half_id + 2 * c);
-            const unsigned long long n =
-                drop.offset +
-                (static_cast<unsigned long long>(bh) * static_cast<unsigned long long>(seq_q) +
-                 static_cast<unsigned long long>(my_row)) *
-                    static_cast<unsigned long long>(seq_k) +
-                col_abs;
-            if (!dropout_keep(drop, n)) pv = 0.f;
-          }
+        for (int e = 0; e < 8; ++e) {
+          const int r = (e >> 1) & 1;
+          const long long grow = row_base + 2 * r;
+          const long long j = static_cast<long long>(kv0) + nb * 16 + cbase + (e & 1) + 4 * (e >> 2);
+          const bool valid = grow < seq_q && j < seq_k && (!causal || j <= grow + diff);
+          const float val = valid ? sacc[nb].x[e] * sl2 : -INFINITY;
+          sacc[nb].x[e] = val;  // masked/scaled score, consumed by the exponent step below
+          mx[r] = fmaxf(mx[r], val);
         }
-        p_w[row * ldp + half_id + 2 * c] = __float2half(pv);
+#pragma unroll
+      for (int r = 0; r < 2; ++r) {
+        mx[r] = fmaxf(mx[r], __shfl_xor_sync(kFull, mx[r], 2));
+        mx[r] = fmaxf(mx[r], __shfl_xor_sync(kFull, mx[r], 8));
       }
+      float m_use[2], alpha[2];
+#pragma unroll
+      for (int r = 0; r < 2; ++r) {
+        const float m_new = fmaxf(m[r], mx[r]);
+        m_use[r] = (m_new == -INFINITY) ? 0.f : m_new;  // avoid (-inf) - (-inf)
+        alpha[r] = exp2f(m[r] - m_use[r]);              // m = -inf -> 0
+        m[r] = m_new;
+      }
+      float psum[2] = {0.f, 0.f};
+#pragma unroll
+      for (int nb = 0; nb < kNBlocks; ++nb)
+#pragma unroll
+        for (int e = 0; e < 8; ++e) {
+          const int r = (e >> 1) & 1;
+          const float p = exp2f(sacc[nb].x[e] - m_use[r]);  // masked (-inf) -> 0
+          sacc[nb].x[e] = p;
+          psum[r] += p;
+        }
+#pragma unroll
+      for (int r = 0; r < 2; ++r) {
+        psum[r] += __shfl_xor_sync(kFull, psum[r], 2);
+        psum[r] += __shfl_xor_sync(kFull, psum[r], 8);
+        l[r] = l[r] * alpha[r] + psum[r];
+      }
+
+      // ---- P: probabilities into the per-warp staging buffer for the matrix_a load ----
+#pragma unroll
+      for (int nb = 0; nb < kNBlocks; ++nb)
+#pragma unroll
+        for (int e = 0; e < 8; ++e) {
+          float pv = sacc[nb].x[e];
+          if constexpr (DROP) {
+            // Only positive probabilities can survive; masked / padded / underflowed entries are 0 and need no draw.
+            if (pv > 0.f) {
+              const long long grow = row_base + 2 * ((e >> 1) & 1);
+              const unsigned long long col_abs =
+                  static_cast<unsigned long long>(kv0 + nb * 16 + cbase + (e & 1) + 4 * (e >> 2));
+              const unsigned long long n =
+                  drop.offset +
+                  (static_cast<unsigned long long>(bh) * static_cast<unsigned long long>(seq_q) +
+                   static_cast<unsigned long long>(grow)) *
+                      static_cast<unsigned long long>(seq_k) +
+                  col_abs;
+              if (!dropout_keep(drop, n)) pv = 0.f;
+            }
+          }
+          p_w[(rbase + 2 * ((e >> 1) & 1)) * ldq + nb * 16 + cbase + (e & 1) + 4 * (e >> 2)] =
+              __float2half(pv);
+        }
       __syncwarp();
 
-      // ---- O = alpha * O + P V ----
+      // ---- O = alpha * O + P V, all in accumulator fragments ----
       wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fp[kNBlocks];
 #pragma unroll
-      for (int kb2 = 0; kb2 < kNBlocks; ++kb2) wmma::load_matrix_sync(fp[kb2], p_w + kb2 * 16, ldp);
+      for (int kb2 = 0; kb2 < kNBlocks; ++kb2) wmma::load_matrix_sync(fp[kb2], p_w + kb2 * 16, ldq);
 #pragma unroll
       for (int dc = 0; dc < kKSteps; ++dc) {
-        wmma::fragment<wmma::accumulator, 16, 16, 16, float> pv;
-        wmma::fill_fragment(pv, 0.f);
+#pragma unroll
+        for (int e = 0; e < 8; ++e) o[dc].x[e] *= alpha[(e >> 1) & 1];
 #pragma unroll
         for (int kb2 = 0; kb2 < kNBlocks; ++kb2) {
           wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> fv;
           wmma::load_matrix_sync(fv, sm.v + kb2 * 16 * ldq + dc * 16, ldq);
-          wmma::mma_sync(pv, fp[kb2], fv, pv);
+          wmma::mma_sync(o[dc], fp[kb2], fv, o[dc]);
         }
-        wmma::store_matrix_sync(scr_w, pv, kLds, wmma::mem_row_major);
-        __syncwarp();
-#pragma unroll
-        for (int e = 0; e < 8; ++e)
-          o[dc][e] = o[dc][e] * alpha + scr_w[row * kLds + half_id + 2 * e];
-        __syncwarp();  // scratch reads done before the next store
       }
     }
 
     // ---- epilogue: normalise, stage through this warp's own Q rows, coalesced store ----
-    float inv_l = (l > 0.f) ? 1.f / l : 0.f;
-    if constexpr (DROP) inv_l *= drop.scale;  // 1/(1-p) applied once, in FP32
-    __syncthreads();  // Q staging loads by all threads complete (matters when n_tiles == 0)
+    float inv_l[2];
+#pragma unroll
+    for (int r = 0; r < 2; ++r) {
+      inv_l[r] = (l[r] > 0.f) ? 1.f / l[r] : 0.f;
+      if constexpr (DROP) inv_l[r] *= drop.scale;  // 1/(1-p) applied once, in FP32
+    }
+    __syncthreads();  // every warp finished the tile loop, so its P reads from sm.q are done before the output stage reuses those rows
     __half* stage = sm.q + (warp * 16) * ldq;
 #pragma unroll
     for (int dc = 0; dc < kKSteps; ++dc)
 #pragma unroll
       for (int e = 0; e < 8; ++e)
-        stage[row * ldq + dc * 16 + half_id + 2 * e] =
-            __float2half(l > 0.f ? o[dc][e] * inv_l : 0.f);  // fully masked row: exactly 0
-    if (half_id == 0 && row_ok) {
-      lse[bh * seq_q + my_row] = (l > 0.f) ? (m + log2f(l)) * kLn2 : -INFINITY;
+        stage[(rbase + 2 * ((e >> 1) & 1)) * ldq + dc * 16 + cbase + (e & 1) + 4 * (e >> 2)] =
+            __float2half(l[(e >> 1) & 1] > 0.f ? o[dc].x[e] * inv_l[(e >> 1) & 1] : 0.f);  // fully masked row: exactly 0
+    // Exactly one lane per row group owns both LSE entries: bit 1 of g and of tg clear.
+    if ((g & 2) == 0 && (tg & 2) == 0) {
+#pragma unroll
+      for (int r = 0; r < 2; ++r) {
+        const long long grow = row_base + 2 * r;
+        if (grow < seq_q)
+          lse[bh * seq_q + grow] = (l[r] > 0.f) ? (m[r] + log2f(l[r])) * kLn2 : -INFINITY;
+      }
     }
     __syncwarp();
     for (int rr = 0; rr < 16; ++rr) {
