@@ -13,12 +13,12 @@ So E3 boots the new kernel with the R36.5.2 UMD, while `primary` (stock kernel, 
 | `l4t-r36-cuda` | `nvidia-l4t-cuda`: `libcuda.so.1(.1)` (R36.5.2, CUDA 12.6 driver), `libnvcucompat`, `libnvcudla` | `l4t-r36-core l4t-r36-3d-core` |
 | `l4t-r36-3d-core` | the CUDA subset of `nvidia-l4t-3d-core` (`libnvidia-ptxjitcompiler`, `libnvidia-nvvm`, `libnvidia-rtcore`, `libnvidia-gpucomp`); the other ~150 MB (GL/EGL/Vulkan) is not packaged (E4) | `l4t-r36-core l4t-firmware` |
 | `l4t-r36-jetson-cuda-runtime` | meta: the three above + `xavier-userland-select` + the R35 `l4t-firmware` (gv11b blobs) | |
-| `xavier-userland-select` (`xavier-userland-select/`) | per-boot selector (`/etc/ld.so.conf.d/00-xavier-userland.conf` symlink), `xavier-cuda-env`, `/etc/profile.d/xavier-userland.sh`, `/etc/xavier/userland.conf`; since 1.1.0 the GPU clock cap (`xavier-gpu-cap`, `xavier-gpu-cap.service`, udev rule, `/etc/xavier/gpu-cap.conf`) | `glibc sh` |
+| `xavier-userland-select` (`xavier-userland-select/`) | per-boot selector (`/etc/ld.so.conf.d/00-xavier-userland.conf` symlink, `/usr/local/cuda` symlink), `xavier-cuda-env`, `/etc/profile.d/xavier-userland.sh`, `/etc/xavier/userland.conf`; since 1.1.0 the GPU clock cap (`xavier-gpu-cap`, `xavier-gpu-cap.service`, udev rule, `/etc/xavier/gpu-cap.conf`); 1.2.0 makes CUDA 12.6 the default on R36 boots (ADR 0024) | `glibc sh` |
 | `cuda-compat-12-6` (`cuda-compat-12-6/`) | NVIDIA `cuda-compat-12-6` 12.6.36890662 (common apt feed) in `/usr/local/cuda-12.6/compat`: **optional A/B** libcuda for the R36.5.2 libs | `l4t-r36-core` |
 | `cuda-compat-12-9` | the CUDA 12.9 redist `cuda_compat` 12.9.40580548 in `/usr/local/cuda-12.9/compat`: optional A/B | `l4t-r36-core` |
 
 GV11B firmware: reused from the R35 `l4t-firmware` 35.6.5 (t194 feed). The R36.5.2 t234 `nvidia-l4t-firmware` has no `gv11b/`/`tegra19x` blobs (checked). cuBLAS: reused
-from `../cuda` (`cuda-cublas-12-2` 12.2.5.6, the only Jetson build with sm_72 kernels; 12.6/12.9 cuBLAS fail with `ARCH_MISMATCH` on Volta).
+from `../cuda` (`cuda-cublas-12-2` 12.2.5.6). Jetson cuBLAS 12.6.1.4 also contains sm_72 and passed staged tests; 12.6.4.1 fails on Xavier ([report](../../../docs/research/omarchy-port/37-cuda-126-native.md)).
 
 ## How the two userlands coexist
 
@@ -33,12 +33,15 @@ Installing the packages changes nothing for the running system: no `ld.so.conf.d
   (measured in the ALARM aarch64 container with glibc 2.43, report 21 section 5);
 * any other kernel (stock 5.10, `-xavier1` display kernels L1/L2) -> the symlink is removed again, `ldconfig` only if the cache differs; R35 as before;
 * override on the kernel command line: `xavier.userland=r35|r36`; if `l4t-r36-core` is missing the choice falls back to r35; it never fails the boot and never touches a foreign file;
-* state is written to `/run/xavier/userland` (read by `xavier-cuda-env` and the profile snippet).
+* state is written to `/run/xavier/userland` (read by `xavier-cuda-env` and the profile snippet);
+* `/usr/local/cuda` is a convenience symlink owned by the selector: `/usr/local/cuda-12.6` on an R36 boot when 12.6 is installed (ADR 0024),
+  `/usr/local/cuda-12.2` on an R35 boot or when 12.6 is absent. A real directory is never replaced.
 
 `xavier-cuda-env CMD...` replaces `cuda-12.2-env` on R36 boots: `cuda-12.2-env` and `/etc/profile.d/cuda-12.2.sh` (packages `cuda`) prepend the R35-paired `/usr/local/cuda-12.2/compat`
-unconditionally, which would put a libcuda built for R35 on top of the R36 `libnvrm_*`. On R35 boots it just execs `cuda-12.2-env`. `/etc/profile.d/xavier-userland.sh` strips every
-`/usr/local/cuda-*/compat` entry from `LD_LIBRARY_PATH` on an R36 boot (it is a no-op on R35). `R36_CUDA_COMPAT=native|12.6|12.9` in `userland.conf` chooses which libcuda the R36 boot uses
-(`native` = the R36.5.2 one in `nvidia/`).
+unconditionally, which would put a libcuda built for R35 on top of the R36 `libnvrm_*`. On R35 boots it just execs `cuda-12.2-env`. On R36 boots with `cuda-toolkit-12-6` installed the
+default is CUDA 12.6 (ADR 0024): the profile and `xavier-cuda-env` set `CUDA_HOME=/usr/local/cuda-12.6`, `LD_LIBRARY_PATH` to the 12.6 `lib64` and the R36 `nvidia/` driver directory,
+and the 12.6 nvcc host flags; `xavier-cuda-env --cuda 12.2` is the escape hatch. Without 12.6 the 12.2-on-R36 behaviour remains: the profile strips every `/usr/local/cuda-*/compat`
+entry and keeps the 12.2 `lib64`. `R36_CUDA_COMPAT=native|12.6|12.9` in `userland.conf` chooses which libcuda the R36 boot uses (`native` = the R36.5.2 one in `nvidia/`).
 
 ## GPU clock cap (`xavier-userland-select` 1.1.0, report 24)
 

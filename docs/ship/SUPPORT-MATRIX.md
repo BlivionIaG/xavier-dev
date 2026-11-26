@@ -21,7 +21,7 @@ Tags: `[TESTED on our board by <report>]` = exercised by the maintainers on thei
 | Build host | the same Fedora 44 x86_64 machine, 8 cores, docker + qemu-user binfmt; builds capped at 2-4 CPUs, `nice -n 19` | `xavier_os/REPRODUCE.md` section 0, `MANIFEST.md` |
 | Kernel | mainline **6.18.63** LTS, release `6.18.63-xavier3-gpu` (DEFAULT label), `-xavier2-gpu` as previous label; stock `5.10.216-tegra` on `primary` | FEAT K01, K08, B02 |
 | NVIDIA userland | L4T **R36.5.2** user-mode libraries with the out-of-tree R36.5 `host1x/nvmap/nvgpu/tegra-drm` (L4 label); L4T R35.6.5 userland on the stock-kernel label | `xavier_os/packages/l4t-r36/README.md` |
-| CUDA | **12.2.140** toolkit (nvcc, sm_72), cuBLAS 12.2.5.6; driver reports 12060 (R36.5.2 libcuda), runtime 12020 | `docs/status/cuda.md` |
+| CUDA | **12.6.85** toolkit is the default on the R36 (`*-gpu`) boot since 2026-11-26 (ADR 0024); **12.2.140** stays the default on the stock `primary` boot and is the `--cuda 12.2` escape. Individual 12.6 capabilities have focused tests, not a full-support claim | `docs/status/cuda.md`, ADR 0024, `docs/research/omarchy-port/37-cuda-126-native.md` |
 | OS | Arch Linux ARM (rolling, pinned by file at build time), systemd 262, Omarchy **4.5.0** base via our package `omarchy-desktop` 0.1.0-5, Hyprland 0.57.2 on Mesa llvmpipe | `docs/status/CURRENT.md`, FEAT O01 |
 | Containers / firewall | Docker 29.9.3 (iptables backend), ufw active | FEAT C01, C06, X03 |
 
@@ -49,7 +49,7 @@ Tags: `[TESTED on our board by <report>]` = exercised by the maintainers on thei
 - Unattended boot into the GPU kernel from a plain power-on (6/6 unattended DEFAULT boots, ssh in 54-61 s) and cold boot without the rescue key (FEAT B01, B11).
 - Retry-counter model measured on both kernels; `nvbootctrl verify` effective (FEAT B07, R26 section 10).
 - Mainline 6.18.63 LTS with out-of-tree NVIDIA stack, module signing enforced, zram zstd, cgroup v2 (FEAT K01, K03-K05, K08).
-- CUDA 12.2: nvcc sm_72, streams, graphs, cooperative groups, NVRTC, tensor cores, cuBLAS/cuFFT/cuRAND/cuSPARSE/cuSOLVER, compute-sanitizer, 16 GiB device stress, llama.cpp Qwen3-8B Q4_K_M pp512 about 150 / tg128 about 8.8 tok/s at the stock 15 W desktop clocks (FEAT CU01-CU12, CU16, CU17; `docs/status/cuda.md`).
+- CUDA 12.6 (default on the `*-gpu` boot) and 12.2 (stock `primary` boot): nvcc sm_72, streams, graphs, cooperative groups, NVRTC, tensor cores, cuBLAS/cuFFT/cuRAND/cuSPARSE/cuSOLVER, compute-sanitizer, 16 GiB device stress, llama.cpp Qwen3-8B Q4_K_M pp512 about 150 / tg128 about 8.8 tok/s at the stock 15 W desktop clocks (FEAT CU01-CU12, CU16, CU17; `docs/status/cuda.md`; ADR 0024).
 - Omarchy/Hyprland session on the TV through SDDM autologin, screenshots, recording, themes, lock screen, notifications, TUIs, Chromium on the CPU (FEAT O01-O09, D08).
 - Docker 10/10 on the iptables backend, compose, build, published ports (FEAT C01, C02).
 - NVMe, USB 3, Ethernet, HDMI audio sink, thermals/fan via the kernel cooling device, `tegrastats` (FEAT S01, U01, N01, A02, P06, P07).
@@ -68,7 +68,7 @@ Tags: `[TESTED on our board by <report>]` = exercised by the maintainers on thei
 - Docker needs the iptables-compat kernel set of `-xavier2/3-gpu`; the nftables-backend wrapper exists only for kernels without it (FEAT C01, R27).
 
 ### Broken
-- No **cuDNN or TensorRT** for CUDA 12 on JetPack 5, so GPU PyTorch/ONNX convolutions are blocked (FEAT CU11).
+- On the default CUDA 12.6 / R36 stack, **TensorRT 10.3/10.4 builder configuration fails**; no engine has run. cuDNN convolution has passed focused GPU checks, not full library coverage. The older stock-kernel JetPack 5 path has different library availability (FEAT CU11; `docs/status/cuda.md`).
 - **CUDA does not work on the L1/L2 labels** by design (no nvgpu) (FEAT CU22).
 - `xavier_lite` W4A16 server is not functional (FEAT CU26); stock 5.10 security debt (X08).
 - The CPU-rendered desktop (D06) as above.
@@ -94,7 +94,7 @@ Wi-Fi/Bluetooth/NetworkManager panel, suspend/hibernate, snapshots (ext4, no sna
 | Stock kernel (fallback label) | 5.10.216-tegra | FEAT K02 |
 | L4T (flash, UEFI, `primary` userland) | R35.6.5 / JetPack 5.1.7 | `lock/inputs.lock` |
 | GPU userland (default label) | L4T R36.5.2 | `l4t-r36/README.md` |
-| CUDA toolkit | 12.2.140 | `cuda.md` |
+| CUDA toolkit | 12.6.85 default on `*-gpu` boots; 12.2.140 on the stock `primary` boot | `docs/status/cuda.md`, ADR 0024 |
 | Omarchy / Hyprland | 4.5.0 base (`omarchy-desktop` 0.1.0-5) / 0.57.2 | `CURRENT.md` |
 | Docker | 29.9.3 | FEAT C01 |
 | llama.cpp (CUDA 12.2 native build, benchmark tool only) | b12282 (`aa75ff323`); Qwen3-8B Q4_K_M as the benchmark model | `docs/status/cuda.md` section 3 |

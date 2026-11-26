@@ -9,7 +9,7 @@ This file describes that layer for the Jetson AGX Xavier (`sm_72`, Tegra194) and
 | Piece | What it is | Where | Rebuild command |
 |---|---|---|---|
 | Kernel | mainline 6.18 LTS + the out-of-tree NVIDIA R36.5 GPU stack (`arch-mainline-L4`) | `xavier_os/kernel-mainline/` | `make -C xavier_os kernel-mainline-gpu` |
-| Toolkits | stock CUDA 12.2 (default) and the opt-in native CUDA 12.6 stack | `scripts/post-install/install_cuda126.sh` | that script, on the board |
+| Toolkits | CUDA 12.2 (R35/`primary` default) and native CUDA 12.6 (R36/`*-gpu` default since ADR 0024) | `scripts/post-install/install_cuda126.sh` | that script, on the board |
 | Python stack | `sm_72` PyTorch CUDA 12.6 wheel, NCCL 2.30 build, ONNX Runtime findings | `scripts/llm/` | `build_pytorch_cuda126.sh`, `build_nccl230_cuda126.sh` |
 | Media / vision | OpenCV 4.11 with CUDA + cuDNN + contrib CUDA modules | `xavier_os/validate/opencv/` | the recipe in `docs/status/cuda126-validation-queue.md` §7 |
 | Sparse direct solver | independent cuDSS 0.5-compatible library (`libcudss.so.0`, 31 entry points) | `xavier_os/cudss/` | `./build.sh` |

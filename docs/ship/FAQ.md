@@ -8,7 +8,7 @@ Evidence key: `R<NN>` = `docs/research/omarchy-port/<NN>-*.md`, `ADR` = `docs/de
 No. Nothing has been published, pushed, forked or uploaded anywhere; this tree exists only on the maintainers' machines. Going public needs a new explicit decision by the owner (ADR 0017 open question 1, ADR 0015). If you have it, it was handed to you privately.
 
 **What is it, in one sentence?**
-A reproducible recipe that turns a Jetson AGX Xavier devkit into an Arch Linux ARM machine with the Omarchy desktop, a mainline 6.18 LTS kernel plus NVIDIA's out-of-tree R36.5 GPU stack, CUDA 12.2, Docker and a firewall (`docs/status/CURRENT.md`, `docs/projects/omarchy-xavier.md`).
+A reproducible recipe that turns a Jetson AGX Xavier devkit into an Arch Linux ARM machine with the Omarchy desktop, a mainline 6.18 LTS kernel plus NVIDIA's out-of-tree R36.5 GPU stack, CUDA 12.6 (12.2 on the stock-kernel boot), Docker and a firewall (`docs/status/CURRENT.md`, `docs/projects/omarchy-xavier.md`).
 
 **Is it affiliated with Omarchy, NVIDIA or Arch Linux ARM?**
 No. "Omarchy" is a registered mark of its owner (USPTO Reg. 8250209, Omacom Foundation); this project is an unofficial downstream layer and must not be presented as Omarchy (ADR 0015 Risks). NVIDIA, Jetson, L4T and CUDA are NVIDIA's marks; Arch Linux ARM is a separate project. Licences: [LICENSES.md](LICENSES.md).

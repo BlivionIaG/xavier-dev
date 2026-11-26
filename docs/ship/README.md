@@ -19,7 +19,7 @@ Who it is **not** for: anyone who needs a supported product, a stable system, an
 
 ## What you get (on the maintainers' board)
 
-Arch Linux ARM rolling (pinned at build time), Omarchy 4.5.0 with 12 downstream patches, Hyprland 0.57.2 (CPU rendering by default; an experimental GPU-compositing session is opt-in), kernel 6.18.63-xavier3-gpu with signed modules, CUDA 12.2.140 (nvcc, cuBLAS, cuFFT, ...; no cuDNN/TensorRT), Docker 29.9.3, ufw, and a 139-check read-only validation suite plus functional tests. Counts from the feature matrix: 61 WORKS, 49 WORKS-WITH-CAVEAT, 4 BROKEN, 32 NOT-TESTED, 16 NOT-PLANNED (`docs/status/FEATURES.md`, 2026-11-23).
+Arch Linux ARM rolling (pinned at build time), Omarchy 4.5.0 with 12 downstream patches, Hyprland 0.57.2 (CPU rendering by default; an experimental GPU-compositing session is opt-in), kernel 6.18.63-xavier3-gpu with signed modules, CUDA 12.6.85 by default on the GPU boot (12.2.140 stays on the stock-kernel boot; nvcc, cuBLAS, cuFFT, cuDNN 9; no TensorRT), Docker 29.9.3, ufw, and a 139-check read-only validation suite plus functional tests. Counts from the feature matrix: 61 WORKS, 49 WORKS-WITH-CAVEAT, 4 BROKEN, 32 NOT-TESTED, 16 NOT-PLANNED (`docs/status/FEATURES.md`, 2026-11-23).
 
 ## Honest status in five lines
 

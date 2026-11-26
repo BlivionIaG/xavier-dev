@@ -12,6 +12,7 @@ Components:
 
 | name | what it runs | PASS rule |
 |---|---|---|
+| `default` | `check_default.sh` (helper, `LD_LIBRARY_PATH`, `/usr/local/cuda`, `nvcc --version`, the 12.2 escape) | exit 0 (6 checks; ADR 0024) |
 | `extended` | `../cuda-extended/run.sh --no-stress --no-session` under the 12.6 toolkit | exit 0 (WARN/SKIP do not fail) |
 | `portability` | `../cuda-portability/run.sh` under the 12.6 toolkit | exit 0; exit 3 is `INCOMPLETE` |
 | `ort` | `../ort/verify.sh` (C-API + Python bindings + the built-in graph) | exit 0 |

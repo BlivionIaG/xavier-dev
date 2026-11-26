@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Assemble the Xavier Arch Linux ARM rootfs directory (no boot changes, no kernel):
 #   ALARM generic aarch64 tarball -> keyring init/populate (offline) -> pacman -Syu -> our repo
-#   (l4t-jetson-cuda-runtime, cuda-toolkit-12-2, gcc12, ...) -> optional Omarchy-lite hook ->
+#   (l4t-jetson-cuda-runtime, cuda-toolkit-12-2, cuda-toolkit-12-6, gcc12, ...) -> optional Omarchy-lite hook ->
 #   machine configuration (hostname, user, ssh key placeholder). NO secrets are written.
 #
 # Runs in an `xavier-alarm-builder` aarch64 container (docker + qemu-user on x86_64), as root, so file
@@ -77,7 +77,7 @@ done
 
 # Package set: base is in the tarball. Our repo: L4T runtime meta + CUDA toolkit + host compiler.
 # ALARM's own kernel/bootloader/firmware are removed (the L4T kernel + NVIDIA boot chain stay in charge).
-OURS=${OURS:-"l4t-jetson-cuda-runtime cuda-toolkit-12-2 gcc12"}
+OURS=${OURS:-"l4t-jetson-cuda-runtime cuda-toolkit-12-2 cuda-toolkit-12-6 cuda-host-headers-2-35 gcc12"}
 BASE_EXTRA="sudo openssh nano vi htop nvme-cli zram-generator iproute2 less which man-db base-devel cmake ninja git python rsync"   # rsync: the NVMe clone (ADR 0011) and prepare_usb.sh need it on the board
 DROP_RE="^(linux-aarch64|linux-firmware|uboot-|firmware-raspberrypi)"
 

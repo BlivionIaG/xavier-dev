@@ -44,7 +44,7 @@ flowchart LR
         R1["scripts, Makefile, lock/ pins,<br/>PKGBUILDs, kernel fragments and patch series,<br/>Ansible layer, validation suite, docs/ship"]
     end
     subgraph V["Vendors (you download; you accept their licences)"]
-        NV["NVIDIA CDN<br/>BSP, L4T debs, CUDA 12.2 debs<br/>(about 4 GB, sha256 pinned)"]
+        NV["NVIDIA CDN<br/>BSP, L4T debs, CUDA 12.2 + 12.6 debs<br/>(about 6 GB, sha256 pinned)"]
         KO["kernel.org, GitHub, linux-firmware<br/>Ubuntu ports (gcc-12), mise, Omarchy source"]
         AL["Arch Linux ARM mirror<br/>(no archive: pinned files may vanish)"]
     end
@@ -78,7 +78,7 @@ flowchart TB
     subgraph Local["[xavier-os] local repo, /var/lib/xavier-repo<br/>built by you, SigLevel Optional (unsigned)"]
         L35["l4t 35.6.5 userland<br/>(stock-kernel label)"]
         L36["l4t-r36 36.5.2 userland<br/>(mainline -gpu labels)<br/>xavier-userland-select picks one per boot"]
-        CU["CUDA 12.2 toolkit (gcc12 repack),<br/>cuda-compat, xavier-cuda-env"]
+        CU["CUDA 12.2 + 12.6 toolkits (gcc12 repack),<br/>cuda-compat, xavier-cuda-env<br/>(12.6 default on -gpu boots, ADR 0024)"]
         OM["omarchy-desktop, omarchy-jetson-platform<br/>Omarchy 4.5.0 base + 12 downstream patches"]
     end
     subgraph Up["[omarchy] repo, appended LAST"]
@@ -167,7 +167,7 @@ Sources: FEAT sections C, D, G, O, `docs/status/CURRENT.md`, ADR 0016.
 ```mermaid
 flowchart TB
     KL["mainline 6.18.63-xavier3-gpu, module signing enforced"] --> GL["xavier-gpu-load.service<br/>ordered load: host1x, nvmap, nvgpu, tegra-drm<br/>GPU clock cap + EMC pin units"]
-    GL --> CUDA["CUDA 12.2 on R36.5.2 libcuda<br/>(use xavier-cuda-env)"]
+    GL --> CUDA["CUDA 12.6 on R36.5.2 libcuda<br/>(use xavier-cuda-env; --cuda 12.2 to escape)"]
     GL --> DRM["tegra-drm: HDMI scanout, CMA 512M pool"]
     DRM --> SDDM["SDDM autologin<br/>only on 'xavier' kernels"]
     SDDM --> HYPR["Hyprland (Omarchy 4.5.0)<br/>CPU rendering (llvmpipe) by default"]

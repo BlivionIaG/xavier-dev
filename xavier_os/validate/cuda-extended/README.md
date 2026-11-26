@@ -29,9 +29,10 @@ xavier_os/validate/cuda-extended/run.sh [options]          # one entry point, ru
 **Exit codes** (same as `xavier-validate`): `0` no blocker failed (WARN/SKIP do not count) · `1` at least one FAIL (or a WARN with `--strict`) ·
 `2` usage error, or a check that aborted/crashed (status `ERROR`).
 
-**Environment overrides**: every name in `thresholds.conf` (`MEM_GIB=20 ./run.sh --only CUDX-19`), plus `CUDX_CUDA_HOME` (default
-`/usr/local/cuda-12.2`), `CUDX_ENV_CMD` (default `xavier-cuda-env`, else `cuda-12.2-env`, else a plain `LD_LIBRARY_PATH`),
-`CUDX_EXPECT_NVCC_RELEASE` (default `12.2`; set `12.6` when validating 12.6), `CUDX_CACHE=DIR` (keep compiled binaries between runs),
+**Environment overrides**: every name in `thresholds.conf` (`MEM_GIB=20 ./run.sh --only CUDX-19`), plus `CUDX_CUDA_HOME` (default:
+the toolkit `xavier-cuda-env --print` selects, i.e. `/usr/local/cuda-12.6` on an R36 boot and `/usr/local/cuda-12.2` on R35), `CUDX_ENV_CMD`
+(default `xavier-cuda-env`, else `cuda-12.2-env`, else a plain `LD_LIBRARY_PATH`), `CUDX_EXPECT_NVCC_RELEASE` (default: the same
+userland decision; set it explicitly to pin a release), `CUDX_CACHE=DIR` (keep compiled binaries between runs),
 `CUDX_WORKROOT`, and the test hooks `CUDX_ROOT` (fixture `/proc`,`/sys` tree), `CUDX_NVCC`, `CUDX_SANITIZER`, `CUDX_TEGRASTATS`,
 `CUDX_CUOBJDUMP`, `CUDX_CUDAGDB`, `CUDX_NVDISASM` (used by `tests/selftest.sh`). Use separate `CUDX_CACHE` directories per toolkit:
 the cache key includes source text but not compiler or library versions.
@@ -96,13 +97,13 @@ directory that is removed on exit (`--keep` keeps it). CUDA errors are recorded 
 # from the repo root on the workstation
 COPYFILE_DISABLE=1 tar --exclude tests -cf - -C xavier_os/validate cuda-extended | ssh xavier 'tar -C ~ -xf -'
 ssh xavier 'cd ~/cuda-extended && ./run.sh --out ~/cuda-extended/out --tag board \
-   --bench /mnt/llm-models/Qwen3-8B-Q4_K_M.gguf --llama-bench ~/llama.cpp-cuda122/build-default/bin/llama-bench'
+   --bench /mnt/llm-models/Qwen3-8B-Q4_K_M.gguf --llama-bench ~/llama.cpp-cuda126/build/bin/llama-bench'
 ssh xavier 'rm -rf ~/cuda-extended'          # clean up when done
 ```
 
 Run time depends on toolkit, cache and board load; compilation dominates a cold run. `CUDX_CACHE=~/.cache/cudx` skips unchanged binaries on re-runs.
 Run as a normal user; `sudo` only widens what CUDX-24 can read (`dmesg`; as a user the suite falls back to `journalctl -k`).
-The default is `/usr/local/cuda-12.2` and `xavier-cuda-env`. For 12.6, set the environment overrides above and use `xavier-cuda-12.6-env`; do not use `cuda-12.2-env` on L4 (it aborts with "double free", report 26 §10.2).
+The default follows `xavier-cuda-env`: 12.6 on an R36 boot (ADR 0024), 12.2 on R35. To pin 12.6 explicitly set `CUDX_CUDA_HOME=/usr/local/cuda-12.6 CUDX_ENV_CMD=xavier-cuda-12.6-env CUDX_EXPECT_NVCC_RELEASE=12.6`; do not use `cuda-12.2-env` on L4 (it aborts with "double free", report 26 §10.2).
 
 ## Off-board self-test (no GPU, no nvcc, no board)
 

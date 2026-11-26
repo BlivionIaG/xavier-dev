@@ -30,7 +30,7 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
 
 | # | Gap | Status | Blocker | Plan |
 |---|---|---|---|---|
-| G1 | 12.6 is opt-in; default remains 12.2 (ADR 0018) | OPEN (decision) | ADR 0018 chose 12.2 as default | P4: keep 12.2 default until P1/P2 gates are green; then an ADR decides the flip. A `cuda126` profile in the validation suite is the gate. |
+| G1 | 12.6 is the default on R36 (`*-gpu`) boots; 12.2 stays the `primary` default and the escape hatch (ADR 0024) | DONE 2026-11-26 | ADR 0024; board evidence in `30-evidence/cuda126-default-flip-20261126.txt` | Post-flip gate: `check_default` 6/6, extended 28 pass / 0 fail / 1 warn / 2 skip, llama.cpp b12282 built and benched against 12.6; rollback is a package operation or `--cuda 12.2`. |
 | G2 | PyTorch reproducibility | PARTIAL | Three wheels exist (f311263d non-FA; a77af and 9a6a57 FA) and none is a controlled pair: the two FA builds differ in the FA glue source (`xavier_flash_torch.cu`/`.h`) and in the ccache launcher (plain `/usr/bin/ccache` vs guarded `ccache-launch`). Their `libc10.so` has an identical instruction stream (6066 differing instructions, 0 mnemonic changes; `.text` 820368 bytes, 2458 `.text` symbols at identical addresses), so the libc10 bytes differ only in address displacements; `libtorch_cuda.so` differs more (`.text` 52114448 vs 52075280 bytes) because the glue source changed. Byte reproducibility is not established; no same-source rebuild exists | P2: rebuild one source revision (the integration-5 tree) in the same directory with the same flags and ccache disabled; compare wheel and library hashes; keep the artifact and the recipe. Evidence: [wheel comparison](../research/omarchy-port/30-evidence/cuda126-pytorch-wheel-repro-20261126.txt). |
 | G3 | FlashAttention integration | DONE | PyTorch glue integration 5 (backward staging rework; glue and TU files unchanged from integration 4): fp16 BHSD GQA/MQA, dropout RNG, CUDA graph, top-left non-square, head dim <=256; 84 integration checks pass on the temporary linked library and on the packaged wheel (byte-identical results) ([evidence](../research/omarchy-port/30-evidence/pytorch-flash-integration5-20261126.txt)) | P2: measured against the stock Sm70 kernels with paired timing; the FA path is slower for every measured prefill shape (0.37-0.83x) and for backward (0.51-1.03x); decode is parity. Remaining: varlen, fp32, arbitrary masks, bias, strided inputs without copies, torch.compile, performance tuning. |
 | G4 | TensorRT 10.x | VENDOR LIMIT | TRT 10.3/10.4 cannot create a builder config on T194; JetPack 6/TRT 10 targets Orin; current TRT lists 8.0+ | P1: document the boundary and keep TRT 8.5.2 as the only Xavier TRT. Do not binary-patch. |
@@ -115,8 +115,9 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
 
 ## Decisions needed
 
-- **D1 — default toolkit.** Keep 12.2 as the default (recommended until P1/P2 gates pass) or flip to 12.6. A flip
-  changes the default for llama.cpp, the Docker images and every script; it needs its own ADR.
+- **D1 — default toolkit.** **Done 2026-11-26: 12.6 is the default on R36 boots (ADR 0024).** 12.2 stays the
+  `primary` default and the `--cuda 12.2` escape; the flip changed the default for llama.cpp, Docker builds and scripts,
+  so it was gated on the acceptance set plus a llama.cpp build/benchmark against 12.6.
 - **D2 — TensorRT.** Accept TRT 8.5.2 as the only supported TensorRT on Xavier and document TRT 10.x as a vendor
   limit (recommended).
 - **D3 — GDS.** Keep GDS as the opt-in 64 KiB L5 capability, not a default-L4 feature (recommended).

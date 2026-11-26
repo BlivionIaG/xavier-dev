@@ -5,7 +5,7 @@
 #   script only selects the toolkit, serializes the runs and records the exit code and log path.
 # Usage (on the board, from the repo root or a copied tree):
 #   xavier_os/validate/cuda126/run_acceptance.sh [--out DIR] [--only a,b] [--skip a,b] [--stress] [--session]
-#   components: extended, portability, ort, opencv, gds (default: all; gds is skipped unless the kernel is a 64 KiB one)
+#   components: default, extended, portability, ort, opencv, gds (default: all; gds is skipped unless the kernel is a 64 KiB one)
 # Environment: CUDX_CUDA_HOME (default /usr/local/cuda-12.6), CUDX_ENV_CMD (default xavier-cuda-12.6-env),
 #   ORT_PREFIX (default /opt/ort-1.22-cuda), OPENCV_PREFIX (default /opt/opencv-cuda-4.11).
 # Exit: 0 all selected components passed or skipped by design; 3 a component is incomplete (e.g. portability SKIP);
@@ -84,6 +84,9 @@ run_component() {
   t1=$(date +%s)
   local secs=$((t1 - t0)) status
   case "$name:$rc" in
+    default:0) status=PASS ;;
+    default:1) status=FAIL ;;
+    default:*) status=ERROR ;;
     extended:0) status=PASS ;;
     extended:1) status=FAIL ;;
     extended:*) status=ERROR ;;
@@ -97,6 +100,10 @@ run_component() {
   esac
   record "$name" "$status" "$rc" "$secs" "$log"
   echo "   $status (exit $rc, ${secs}s) -> $log"
+}
+
+run_default() {
+  "$HERE/check_default.sh"
 }
 
 run_extended() {
@@ -122,6 +129,7 @@ run_gds() {
   "$VROOT/gds/run_gds_check.sh" --skip-bench
 }
 
+if selected default; then run_component default run_default; fi
 if selected extended; then run_component extended run_extended; fi
 if selected portability; then run_component portability run_portability; fi
 if selected ort; then run_component ort run_ort; fi

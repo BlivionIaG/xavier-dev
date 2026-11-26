@@ -18,7 +18,11 @@
 #   apply   (default; what the systemd unit runs) make the ld.so state match the decision; ldconfig only when something changed
 #   status  print the decision, the symlink and the ld.so cache state; change nothing
 #   print   print r35 or r36
+# CUDA: /usr/local/cuda is a convenience symlink owned by this unit: /usr/local/cuda-12.6 on an R36 boot (ADR 0024),
+#   /usr/local/cuda-12.2 on an R35 boot. A real directory is never replaced. The profile and xavier-cuda-env set the real
+#   environment; the symlink is for tools that look in /usr/local/cuda.
 # Env (tests): XAVIER_ETC XAVIER_SHARE XAVIER_RUN XAVIER_R36_LIBDIR XAVIER_LDCONFIG XAVIER_UNAME_R XAVIER_CMDLINE
+#   XAVIER_CUDA_LINK XAVIER_CUDA_126 XAVIER_CUDA_122
 # Never fails the boot: `apply` exits 0 after logging whatever went wrong (a missing R36 userland just keeps R35).
 set -eu
 set -f   # the kernel cmdline is word-split below: no globbing of its tokens
@@ -32,6 +36,9 @@ KREL=${XAVIER_UNAME_R:-$(uname -r)}
 CMDLINE=${XAVIER_CMDLINE:-/proc/cmdline}
 LINK=$ETC/ld.so.conf.d/00-xavier-userland.conf
 TARGET=$SHARE/r36.conf
+CUDA_LINK=${XAVIER_CUDA_LINK:-/usr/local/cuda}
+CUDA_R36=${XAVIER_CUDA_126:-/usr/local/cuda-12.6}
+CUDA_R35=${XAVIER_CUDA_122:-/usr/local/cuda-12.2}
 
 mode=apply force= dry=0
 say() { echo "xavier-userland-select: $*" >&2; }
@@ -89,6 +96,12 @@ state() { # sets LINKSTATE (r36|r35|foreign) and CACHE (r36|r35)
   if cache_has_r36; then CACHE=r36; else CACHE=r35; fi
 }
 
+cuda_target() { # the toolkit /usr/local/cuda should point at for the decided userland; empty when neither is installed
+  if [ "$WANT" = r36 ] && [ -d "$CUDA_R36" ]; then echo "$CUDA_R36"
+  elif [ -d "$CUDA_R35" ]; then echo "$CUDA_R35"
+  fi
+}
+
 decide
 case $mode in
   print) echo "$WANT"; exit 0 ;;
@@ -98,6 +111,10 @@ case $mode in
     echo "decision    : $WANT ($WHY)"
     echo "ld.so link  : $LINKSTATE ($LINK$([ ! -L "$LINK" ] || printf ' -> %s' "$(readlink "$LINK")"))"
     echo "ld.so cache : libnvrm_gpu.so resolves to the $CACHE directory"
+    _cuda_now=$([ -L "$CUDA_LINK" ] && readlink "$CUDA_LINK" || echo absent)
+    _cuda_want=$(cuda_target)
+    echo "cuda link   : $_cuda_now (want ${_cuda_want:-none})"
+    unset _cuda_now _cuda_want
     exit 0 ;;
 esac
 
@@ -128,6 +145,23 @@ if [ $changed -eq 1 ]; then
   [ $dry -eq 1 ] || "$LDCONFIG" || say "ldconfig failed (exit $?)"
 else
   say "$WANT ($WHY): nothing to change"
+fi
+# /usr/local/cuda is a convenience symlink only; it needs no ldconfig. Replace a symlink we own, never a real directory.
+if [ -L "$CUDA_LINK" ] || [ ! -e "$CUDA_LINK" ]; then
+  _cuda_want=$(cuda_target)
+  _cuda_now=$([ -L "$CUDA_LINK" ] && readlink "$CUDA_LINK" || true)
+  if [ "$_cuda_now" != "$_cuda_want" ]; then
+    if [ -n "$_cuda_want" ]; then
+      say "cuda: ln -sfn $_cuda_want $CUDA_LINK"
+      [ $dry -eq 1 ] || ln -sfn "$_cuda_want" "$CUDA_LINK"
+    elif [ -L "$CUDA_LINK" ]; then
+      say "cuda: rm $CUDA_LINK (no toolkit installed)"
+      [ $dry -eq 1 ] || rm -f "$CUDA_LINK"
+    fi
+  fi
+  unset _cuda_want _cuda_now
+elif [ -e "$CUDA_LINK" ]; then
+  say "$CUDA_LINK exists and is not a symlink: not touching it"
 fi
 if [ $dry -eq 0 ]; then
   { mkdir -p "$RUN" && printf '%s\n' "$WANT" >"$RUN/userland"; } 2>/dev/null || say "cannot write $RUN/userland"

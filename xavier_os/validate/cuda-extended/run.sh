@@ -11,7 +11,8 @@
 #          [--bench MODEL.gguf] [--llama-bench PATH] [--no-session] [--no-stress] [--out DIR [--tag T]] [--json FILE] [--tsv FILE]
 #          [--keep] [--strict] [--quiet]
 #   Copy the whole directory to the board first (README.md: tar | ssh xavier tar -x), the suite needs data/, catalogue.tsv and thresholds.conf.
-# Environment: any threshold of thresholds.conf can be overridden (MEM_GIB=20 run.sh --only CUDX-19); CUDX_CUDA_HOME (default /usr/local/cuda-12.2),
+# Environment: any threshold of thresholds.conf can be overridden (MEM_GIB=20 run.sh --only CUDX-19); CUDX_CUDA_HOME (default follows the
+#   userland decision: 12.6 on an R36 boot when installed, 12.2 otherwise),
 #   CUDX_ENV_CMD (default xavier-cuda-env, else cuda-12.2-env, else plain LD_LIBRARY_PATH), CUDX_CACHE=DIR keeps compiled binaries between runs,
 #   CUDX_ROOT=DIR reads /proc and /sys from a fixture tree (tests/selftest.sh), CUDX_NVCC="cmd" replaces nvcc (the self-test stub).
 # Exit codes: 0 no blocker failed (WARN/SKIP do not count; --strict counts WARN) | 1 at least one FAIL | 2 usage error or a check that crashed.
@@ -66,6 +67,11 @@ done < <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$THR")
 # shellcheck source=thresholds.conf
 source "$THR"
 for _n in "${!_ENVSAVE[@]}"; do printf -v "$_n" '%s' "${_ENVSAVE[$_n]}"; done
+# The default toolkit follows the userland decision (ADR 0024): CUDA 12.6 on an R36 boot when installed, 12.2 otherwise.
+# An explicit CUDX_CUDA_HOME or DEFAULT_TOOLKIT_RELEASE still wins.
+XU_DEFAULT_CUDA=/usr/local/cuda-12.2
+if [[ $(cat /run/xavier/userland 2>/dev/null) == r36 && -x /usr/local/cuda-12.6/bin/nvcc ]]; then XU_DEFAULT_CUDA=/usr/local/cuda-12.6; fi
+[[ -n ${_ENVSAVE[DEFAULT_TOOLKIT_RELEASE]:-} ]] || DEFAULT_TOOLKIT_RELEASE=${XU_DEFAULT_CUDA##*/cuda-}
 
 # ---- helpers: reading the system (live or fixture) --------------------------------------------------------------------------------------
 rf() { [[ -r $R$1 ]] || return 1; cat -- "$R$1" 2>/dev/null; }
@@ -146,7 +152,7 @@ if [[ $PROFILE == mainline-l1 || $PROFILE == mainline-l2 ]]; then
   exit 0
 fi
 
-CUDA_HOME=${CUDX_CUDA_HOME:-/usr/local/cuda-12.2}
+CUDA_HOME=${CUDX_CUDA_HOME:-$XU_DEFAULT_CUDA}
 if [[ -n ${CUDX_ENV_CMD+x} ]]; then
   read -r -a ENVCMD <<<"$CUDX_ENV_CMD"
 elif command -v xavier-cuda-env >/dev/null 2>&1; then ENVCMD=(xavier-cuda-env)
@@ -321,7 +327,7 @@ chk_CUDX_01() {
   o=$("${NVCC[@]}" --version 2>&1) || { bad "nvcc not runnable via '${NVCC[*]}': $(tail -n 1 <<<"$o")"; return 0; }
   v=$(grep -o 'release [0-9.]*, V[0-9.]*' <<<"$o" | head -n1)
   info "nvcc: $v"
-  local expected_nvcc=${CUDX_EXPECT_NVCC_RELEASE:-12.2}
+  local expected_nvcc=${CUDX_EXPECT_NVCC_RELEASE:-$DEFAULT_TOOLKIT_RELEASE}
   [[ $o == *"release $expected_nvcc,"* ]] || warn "nvcc is not release $expected_nvcc ($v)"
   for p in "${ALL_PROGS[@]}"; do
     if [[ $p == t_cudnn || $p == t_cudnn_ext ]] && ! find_one 'libcudnn.so*' >/dev/null; then
@@ -363,7 +369,7 @@ chk_CUDX_02() {
   rel=$(toolkit_release)
   if [[ -z ${_ENVSAVE[EXPECT_RUNTIME]:-} && -n $rel ]]; then
     want_rt=$((10#${rel%%.*} * 1000 + 10#${rel#*.} * 10))
-    [[ $want_rt == "$EXPECT_RUNTIME" ]] || info "runtime expectation follows the selected toolkit $rel: $want_rt (thresholds.conf has $EXPECT_RUNTIME for the default 12.2)"
+    [[ $want_rt == "$EXPECT_RUNTIME" ]] || info "runtime expectation follows the selected toolkit $rel: $want_rt (thresholds.conf has $EXPECT_RUNTIME for the default toolkit)"
   fi
   [[ $rt == "$want_rt" ]] || bad "runtime version $rt != $want_rt (selected toolkit ${rel:-unknown})"
   [[ -n $drv && -n $rt ]] && ((drv >= rt)) || bad "driver $drv is older than the runtime $rt: the selected toolkit cannot run"
@@ -452,12 +458,12 @@ chk_CUDX_16() {
   state_t=absent; [[ -n $trt ]] && state_t=present
   info "cuDNN: $state_c ${cudnn}; TensorRT: $state_t ${trt}"
   local rel; rel=$(toolkit_release)
-  if [[ -z ${_ENVSAVE[EXPECT_CUDNN]:-}${_ENVSAVE[EXPECT_TENSORRT]:-} && -n $rel && $rel != "${DEFAULT_TOOLKIT_RELEASE:-12.2}" ]]; then
-    # An explicitly selected non-default toolkit (e.g. 12.6) carries its own optional libraries; the 12.2
-    # expectations in thresholds.conf describe the default toolkit only.
-    info "selected toolkit $rel is not the default: optional-library presence is reported, not judged"
+  if [[ -z ${_ENVSAVE[EXPECT_CUDNN]:-}${_ENVSAVE[EXPECT_TENSORRT]:-} && $rel == 12.6 ]]; then
+    # The native 12.6 stack carries its own optional libraries (cuDNN 9 present, TensorRT 10 absent); the
+    # 12.2-era expectations in thresholds.conf describe the JetPack set, so 12.6 presence is reported, not judged.
+    info "selected toolkit 12.6: optional-library presence is reported, not judged"
     ok "cuDNN $state_c, TensorRT $state_t inside toolkit $rel"
-    return 0
+    return
   fi
   [[ $state_c == "$EXPECT_CUDNN" ]] && ok "cuDNN $state_c (expected $EXPECT_CUDNN)" || warn "cuDNN is $state_c but thresholds.conf expects $EXPECT_CUDNN: update docs/status/cuda.md"
   [[ $state_t == "$EXPECT_TENSORRT" ]] && ok "TensorRT $state_t (expected $EXPECT_TENSORRT)" || warn "TensorRT is $state_t but thresholds.conf expects $EXPECT_TENSORRT: update docs/status/cuda.md"

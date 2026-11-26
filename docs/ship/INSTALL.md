@@ -1,4 +1,4 @@
-# Install: from a Jetson AGX Xavier devkit to Arch Linux ARM + Omarchy + CUDA 12.2
+# Install: from a Jetson AGX Xavier devkit to Arch Linux ARM + Omarchy + CUDA 12.6
 
 **Read first:** [README.md](README.md) (what this is, honest status), [SAFETY.md](SAFETY.md) (the never-do list; the board can lock itself out), [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md). Design: `docs/decisions/0017-distribution-model.md` (ADR, Proposed).
 
