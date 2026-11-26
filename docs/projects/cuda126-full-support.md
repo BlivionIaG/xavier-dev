@@ -1,6 +1,6 @@
 # CUDA 12.6 full support on the Xavier — gap plan
 
-Status: living plan, 2026-11-25. Baseline evidence: [report 37](../research/omarchy-port/37-cuda-126-native.md),
+Status: living plan, 2026-11-26. Baseline evidence: [report 37](../research/omarchy-port/37-cuda-126-native.md),
 [validation queue](../status/cuda126-validation-queue.md), [FEATURES](../status/FEATURES.md) rows CU09-CU34,
 [ADR 0018](../decisions/0018-native-cuda-126-side-by-side.md).
 
@@ -16,7 +16,7 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
 |---|---|---|
 | Toolkit | CUDA 12.6.85 native, cuBLAS 12.6.1.4 (12.6.4.1 fails on Xavier), cuDNN 9.10.2.21-1, NPP/nvJPEG, NVRTC, cuBLASLt, cuFFT, cuRAND, cuSPARSE, cuSOLVER, cuDLA, NVTX, CUPTI | report 37, ADR 0018 |
 | Runtime/API | `cuda-extended` 12.6: **27 pass / 0 fail / 2 warn / 2 skip** (2026-11-24); CUDX-28..30 driver API, 2-D copy, graphs, VMM sharing, cuDNN set | [log](../research/omarchy-port/43-cuda-extended-126-20261124.log) |
-| Portability | 13/13 runtime, 19/19 numerical libraries; VMM partial map unsupported; tools partially gated | queue §7 |
+| Portability | 13/13 runtime, 19/19 numerical libraries; VMM partial map unsupported; tools partially gated as the user (TOOL-16 needs root), all 16 TOOL checks pass as root with the packaged gdb launcher | queue §7, [replay 2026-11-26](../research/omarchy-port/30-evidence/cuda126-acceptance-20261126.txt) |
 | Containers | CSV runtime + CDI; CUDA workloads pass in isolated and system daemons | queue §2, ADR 0020 |
 | ONNX Runtime | 1.22.0 built from SWH archive + 5 patches; 639/719 valid models fully on CUDA; QLinearMatMul 440/440 byte-exact | [report 45](../research/omarchy-port/45-onnxruntime-cuda-source-20261124.txt) |
 | OpenCV | 4.11.0 with CUDA 12.6 + cuDNN, contrib; dnn/CUDA checks pass | [report 42](../research/omarchy-port/42-opencv-cuda-126-20261124.txt) |
@@ -31,8 +31,8 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
 | # | Gap | Status | Blocker | Plan |
 |---|---|---|---|---|
 | G1 | 12.6 is opt-in; default remains 12.2 (ADR 0018) | OPEN (decision) | ADR 0018 chose 12.2 as default | P4: keep 12.2 default until P1/P2 gates are green; then an ADR decides the flip. A `cuda126` profile in the validation suite is the gate. |
-| G2 | PyTorch reproducibility | OPEN | Private wheel built incrementally; a clean second build matching hashes is not established | P2: clean rebuild from pinned inputs on the board, compare wheel/library hashes; keep the artifact and the recipe. |
-| G3 | FlashAttention integration | DONE | PyTorch glue integration 4: fp16 BHSD GQA/MQA, dropout RNG, CUDA graph, top-left non-square, head dim <=256; 84 integration checks pass on the temporary linked library and on the packaged wheel (byte-identical results) ([evidence](../research/omarchy-port/30-evidence/pytorch-flash-integration4-20261125.txt)) | P2: measured against the stock Sm70 kernels with paired timing; the FA path is slower for every measured prefill shape (0.37-0.83x) and for backward (0.51-1.03x); decode is parity. Remaining: varlen, fp32, arbitrary masks, bias, strided inputs without copies, torch.compile, performance tuning. |
+| G2 | PyTorch reproducibility | PARTIAL | Three wheels exist (f311263d non-FA; a77af and 9a6a57 FA) and none is a controlled pair: the two FA builds differ in the FA glue source (`xavier_flash_torch.cu`/`.h`) and in the ccache launcher (plain `/usr/bin/ccache` vs guarded `ccache-launch`). Their `libc10.so` has an identical instruction stream (6066 differing instructions, 0 mnemonic changes; `.text` 820368 bytes, 2458 `.text` symbols at identical addresses), so the libc10 bytes differ only in address displacements; `libtorch_cuda.so` differs more (`.text` 52114448 vs 52075280 bytes) because the glue source changed. Byte reproducibility is not established; no same-source rebuild exists | P2: rebuild one source revision (the integration-5 tree) in the same directory with the same flags and ccache disabled; compare wheel and library hashes; keep the artifact and the recipe. Evidence: [wheel comparison](../research/omarchy-port/30-evidence/cuda126-pytorch-wheel-repro-20261126.txt). |
+| G3 | FlashAttention integration | DONE | PyTorch glue integration 5 (backward staging rework; glue and TU files unchanged from integration 4): fp16 BHSD GQA/MQA, dropout RNG, CUDA graph, top-left non-square, head dim <=256; 84 integration checks pass on the temporary linked library and on the packaged wheel (byte-identical results) ([evidence](../research/omarchy-port/30-evidence/pytorch-flash-integration5-20261126.txt)) | P2: measured against the stock Sm70 kernels with paired timing; the FA path is slower for every measured prefill shape (0.37-0.83x) and for backward (0.51-1.03x); decode is parity. Remaining: varlen, fp32, arbitrary masks, bias, strided inputs without copies, torch.compile, performance tuning. |
 | G4 | TensorRT 10.x | VENDOR LIMIT | TRT 10.3/10.4 cannot create a builder config on T194; JetPack 6/TRT 10 targets Orin; current TRT lists 8.0+ | P1: document the boundary and keep TRT 8.5.2 as the only Xavier TRT. Do not binary-patch. |
 | G5 | DLA end-to-end | PARTIAL | DLA engine runs with exact outputs, but placement is unverified and only on the experimental label | P3: validate placement with an inspector/kprobe and numerical runs on representative models; keep the label non-default. |
 | G6 | Managed memory / UVM | PLATFORM LIMIT | `concurrentManagedAccess=0`; hints return 101; no UVM module in the mainline OOT stack | P1: document as unsupported; do not ship a shim. |
@@ -79,6 +79,11 @@ Xavier is outside NVIDIA's CUDA 12.x Jetson support matrix, so all of this is fi
    unprivileged `ncu` check, `gds` is skipped by design on L4. TOOL-14 needs the packaged debugger launcher:
    `CUDX_CUDA_GDB=$(command -v xavier-cuda-12.6-gdb)` (the plain toolkit binary cannot find its backend).
    Result and logs: [acceptance evidence](../research/omarchy-port/30-evidence/cuda126-acceptance-20261125.txt).
+   Replayed 2026-11-26 with no regression: extended 27/0/1w/3s, portability INCOMPLETE, ORT and OpenCV PASS,
+   GDS SKIP on L4 ([replay evidence](../research/omarchy-port/30-evidence/cuda126-acceptance-20261126.txt)).
+   The portability suite run as root with `CUDX_CUDA_GDB=/usr/bin/xavier-cuda-12.6-gdb` passes all 16 TOOL
+   checks (TOOL-14 needs the launcher's debugger backend; TOOL-16 needs root), leaving only the VMM
+   partial-map skip as the incompleteness.
 2. Write the boundary notes for G4, G6, G7, G9, G10 with the exact error text and the vendor documentation link.
    Acceptance: each row in FEATURES/cuda.md points to a retained log, not a claim.
 3. Extend the replay matrix where a cheap gap exists (sanitizer modes, NPP/nvJPEG subsets, ORT model coverage).
