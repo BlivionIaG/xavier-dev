@@ -145,28 +145,43 @@ __device__ __forceinline__ void load_tile(__half* dst, const __half* __restrict_
     constexpr int kChunks = DP / 8;
     constexpr int kIters = (ROWS * kChunks) / NT;
     static_assert((ROWS * kChunks) % NT == 0, "smem tile must divide evenly across threads");
-    // Issue every load before the first store: each STS depends on its LDG, so an interleaved
-    // load/store sequence serialises the L1/L2 latencies (measured: ~330 cycles per tile of
-    // exposed stall, ~40% of the kernel's time even when the source is cache-resident). Two
-    // register-held uint4s per thread at d64/d128 cover the whole tile, so the four latencies
-    // overlap and only one is exposed. Transient registers only; the store loop frees them.
-    uint4 vals[kIters];
+    if constexpr (kIters <= 4) {
+      // Issue every load before the first store: each STS depends on its LDG, so an interleaved
+      // load/store sequence serialises the L1/L2 latencies (measured: ~330 cycles per tile of
+      // exposed stall, ~40% of the kernel's time even when the source is cache-resident). At
+      // d64/d128 the whole tile is 2-4 uint4s per thread, so all the latencies overlap and only
+      // one is exposed. Transient registers only; the store loop frees them.
+      uint4 vals[kIters];
 #pragma unroll
-    for (int i = 0; i < kIters; ++i) {
-      const int idx = tid + i * NT;
-      const int r = idx / kChunks;
-      const int col = (idx % kChunks) * 8;
-      vals[i] = make_uint4(0u, 0u, 0u, 0u);
-      if (r < rows_valid && col < dim) {
-        vals[i] = __ldg(reinterpret_cast<const uint4*>(src + static_cast<size_t>(r) * dim + col));
+      for (int i = 0; i < kIters; ++i) {
+        const int idx = tid + i * NT;
+        const int r = idx / kChunks;
+        const int col = (idx % kChunks) * 8;
+        vals[i] = make_uint4(0u, 0u, 0u, 0u);
+        if (r < rows_valid && col < dim) {
+          vals[i] = __ldg(reinterpret_cast<const uint4*>(src + static_cast<size_t>(r) * dim + col));
+        }
       }
-    }
 #pragma unroll
-    for (int i = 0; i < kIters; ++i) {
-      const int idx = tid + i * NT;
-      const int r = idx / kChunks;
-      const int col = (idx % kChunks) * 8;
-      *reinterpret_cast<uint4*>(dst + r * ld + col) = vals[i];
+      for (int i = 0; i < kIters; ++i) {
+        const int idx = tid + i * NT;
+        const int r = idx / kChunks;
+        const int col = (idx % kChunks) * 8;
+        *reinterpret_cast<uint4*>(dst + r * ld + col) = vals[i];
+      }
+    } else {
+      // d192/d256 (2 warps) need 6-8 chunks per thread; staging the whole tile would cost 24-32
+      // transient registers and push those instantiations (already at 255 registers) into more
+      // spills, so keep the streaming form there.
+      for (int idx = tid; idx < ROWS * kChunks; idx += NT) {
+        const int r = idx / kChunks;
+        const int col = (idx % kChunks) * 8;
+        uint4 val = make_uint4(0u, 0u, 0u, 0u);
+        if (r < rows_valid && col < dim) {
+          val = __ldg(reinterpret_cast<const uint4*>(src + static_cast<size_t>(r) * dim + col));
+        }
+        *reinterpret_cast<uint4*>(dst + r * ld + col) = val;
+      }
     }
   } else {
     for (int idx = tid; idx < ROWS * DP; idx += NT) {
