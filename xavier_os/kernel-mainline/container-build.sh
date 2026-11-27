@@ -147,6 +147,7 @@ oot_prep() {
 oot_make() {
   # OOT_COMPUTE_ONLY=1: only the compute-stack modules (patches/oot/7.3/0005 gates nvidia-oot; nvdisplay builds just nvidia.ko)
   local compute_args=(); [ "${OOT_COMPUTE_ONLY:-0}" != 1 ] || compute_args=(NV_OOT_COMPUTE_ONLY=y "NV_EXCLUDE_KERNEL_MODULES=nvidia-modeset nvidia-drm")
+  local display_args=(); [ "${OOT_DISPLAY:-0}" = 1 ] && display_args=(NV_OOT_DISPLAY_ONLY=y)
   # CONFIG_MEDIA_SUPPORT= (empty on the command line): the kernel has MEDIA_SUPPORT=m, so nvidia-oot would build host/{vi,isp,nvcsi}
   # whose providers (drivers/media/platform/tegra) the headless patch removes -> unresolved camera symbols in modpost.
   # OOT_MAKE_EXTRA: extra make words for triage on a modules_prepare-only tree, e.g.
@@ -154,7 +155,7 @@ oot_make() {
   # shellcheck disable=SC2086
   make -C "$O" "$@" ${OOT_MAKE_EXTRA:-} ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
     KERNEL_PATH="$B" KERNEL_HEADERS="$B" KERNEL_OUTPUT="$B" KERNEL_SRC="$S" KBUILD_OUTPUT="$B" \
-    CONFIG_TEGRA_HOST1X=y CONFIG_TEGRA_OOT_MODULE=m NV_OOT_BPMP_SKIP_BUILD=y NV_OOT_HEADLESS=y CONFIG_MEDIA_SUPPORT= "${compute_args[@]}" \
+    CONFIG_TEGRA_HOST1X=y CONFIG_TEGRA_OOT_MODULE=m NV_OOT_BPMP_SKIP_BUILD=y NV_OOT_HEADLESS=y CONFIG_MEDIA_SUPPORT= "${compute_args[@]}" "${display_args[@]}" \
     IGNORE_PREEMPT_RT_PRESENCE=1 IGNORE_CC_MISMATCH=1 \
     CC="${CROSS_COMPILE}gcc -std=gnu17" CXX="${CROSS_COMPILE}g++" HOSTCC=gcc LD="${CROSS_COMPILE}ld.bfd"
 }

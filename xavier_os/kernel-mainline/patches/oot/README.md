@@ -88,13 +88,16 @@ kernel has `MEDIA_SUPPORT=m`, so `nvidia-oot/drivers/video/tegra/Makefile` desce
 (`drivers/media/platform/tegra`) the headless patch `nixos-oot-0002` removed: 8 modpost "undefined" errors (`csi5_fops`,
 `tegra_csi_media_controller_*`, `isp_channel_drv_*`). jetson-nixos avoids it by having `MEDIA_SUPPORT` off in its kernel.
 
-### 7.3 (7.3.4): `7.3/series`, six patches, compute set only
+### 7.3 (7.3.4 compute / 7.3.6 display): `7.3/series`, 13 patches, compute + display stack
 
 First contact without any 7.3 patch (`-k`, hwpm first): hwpm 3 errors (it is a prerequisite of everything else, so the rest of the tree
 was not even attempted), then 420 error lines in nvidia-oot alone, 84 of them `X declared inside parameter list`, 78 incompatible pointer
 types: almost all caused by row 1 below. With patch 0001 only: nvidia-oot 223 error lines (tegra-drm ~125 are real), nvgpu 35, nvdisplay 68
-unique (partly the `Module.symvers` triage artifact, see below). With patches 0001-0006 the **compute set builds: 11 modules, 0
-errors**; everything else still fails (listed under "known backlog", not needed for CUDA).
+unique (partly the `Module.symvers` triage artifact, see below). With patches 0001-0006 the **compute set builds: 11/12 modules, 0
+errors**. With patches 0001-0013 and `OOT_DISPLAY=1` (`NV_OOT_DISPLAY_ONLY=y`) on **7.3.6**, **both the compute set and the OOT display
+stack build cleanly**: 16 modules total (`nvidia`, `nvidia-modeset`, `nvidia-drm`, `tegra-drm`, `tegra_wmark`, and the compute set), 0 errors,
+14-module display set packaged with 0 `depmod -e -E` messages (**not run on hardware**); unrelated modules remain gated out (listed under
+"known backlog").
 
 | # | category (root cause) | symptom | where | fix (patch) |
 |---|---|---|---|---|
@@ -103,10 +106,15 @@ errors**; everything else still fails (listed under "known backlog", not needed 
 | 3 | `struct dma_fence::lock` removed (`extern_lock`/`inline_lock`; `dma_fence_spinlock()`) | 4 errors | `nvidia-oot/drivers/gpu/host1x-fence/dev.c` | **0003**: `spin_lock(dma_fence_spinlock(fence))` |
 | 4 | `strncpy()` removed from `<linux/string.h>` (7.0) | `implicit declaration of function 'strncpy'`, 13 nvgpu files + nvsched | nvgpu | **0004**: `include/nvgpu/compat_linux7.h` (force-included via `ccflags-y`): `#define strncpy(d,s,n) strscpy_pad(d,s,n)` (zero-pads, always NUL-terminates) |
 | 5 | `<linux/of_gpio.h>` removed | `fatal error: linux/of_gpio.h` | nvgpu `os/linux/module.c`, `pci_power.c` (thermal-alert GPIO, PCI dGPU power: unused on Xavier) | **0004**: include `<linux/gpio.h>`; compat `of_get_named_gpio()` = `fwnode_gpiod_get_index()` + `desc_to_gpio()` (needs `GPIOLIB_LEGACY=y`, set). Caveat: the descriptor stays requested, so the later `gpio_request()` of the PCI path would return `-EBUSY` (dGPU only) |
-| 6 | `zap_vma_ptes()` renamed `zap_vma_range()` | implicit declaration | nvgpu `ioctl_ctrl.c`, `dmabuf_nvs.c` | **0004** |
+| 6 | `zap_vma_ptes()` renamed `zap_vma_range()` (7.3 only exports `zap_special_vma_range()`) | implicit declaration / modpost undefined `zap_vma_range` | nvgpu `ioctl_ctrl.c`, `dmabuf_nvs.c` | **0004**, **0013**: `zap_special_vma_range()` (`EXPORT_SYMBOL_GPL` for `VM_PFNMAP`/`VM_MIXEDMAP` VMAs) |
 | 7 | `clk_ops.round_rate` removed (`.determine_rate`) | `has no member named 'round_rate'` | nvgpu `platform_gk20a_tegra.c` (gm20b gpcclk; compile-only for GV11B) | **0004**: `gm20b_determine_rate_ops()` |
 | 8 | nvdisplay core: `in_irq()` -> `in_hardirq()`, `strncpy`, `dma_map_ops.map_resource` removed, `pm_runtime_put()` returns void | 6 errors in `nvidia.ko` | `nvdisplay/kernel-open/{common/inc/nv-time.h,nvidia/os-interface.c,nvidia/nv-dma.c,nvidia/nv-platform-pm.c}` | **0006** (map_resource: report "no peer MMIO mapping", correct for a SoC GPU) |
 | 9 | not a drift fix: the compute set must not depend on modules that do not build | `make modules` fails on tegra-drm/camera/... and skips modpost for the whole `nvidia-oot` directory | `nvidia-oot/drivers/{,gpu,misc,platform/tegra,video/tegra,devfreq}/Makefile` | **0005**: `NV_OOT_COMPUTE_ONLY=y` keeps an allow-list (host1x, host1x-fence, host1x-nvhost, nvmap, nvsciipc, tsecriscv, tegra-dce, mc-utils, governor_pod_scaling); `nvdisplay` is limited to `nvidia.ko` with `NV_EXCLUDE_KERNEL_MODULES="nvidia-modeset nvidia-drm"` (make line, `container-build.sh`) |
+| 10 | `struct drm_atomic_state` renamed to `struct drm_atomic_commit`; per-object `.state` split into `.old_state`/`.new_state`; `drm_atomic_state_*` helpers renamed; `<drm/drm_print.h>` and `<drm/drm_timeout.h>` no longer transitive | incompatible pointer types / implicit declarations across `nvidia-drm` and OOT `tegra-drm` | `nvdisplay/kernel-open/{conftest.sh,nvidia-drm/*}`, `nvidia-oot/scripts/conftest/conftest.sh`, `nvidia-oot/drivers/gpu/drm/tegra/{dc.c,dc.h,drm.c,hub.c,hub.h,uapi.c}` | **0007**: `drm_atomic_commit` rename + `for_each_new_*`/`for_each_old_*` (`nv_drm_for_each_crtc_in_state_cond` for check vs commit); `drm_print.h` in `drm.c`, `drm_timeout.h` in `uapi.c` |
+| 11 | display build gating: unrelated OOT subtrees (`bmi088`, camera, PVA, ethernet) fail on 7.x and block `nvidia-oot` modpost | `make modules` aborts before `tegra-drm.ko` and `tegra_wmark.ko` finish | `nvidia-oot/drivers/{,gpu,misc,platform/tegra,video/tegra,devfreq}/Makefile` | **0008**: `NV_OOT_DISPLAY_ONLY=y` (`OOT_DISPLAY=1` in `container-build.sh`) allow-lists the compute set plus `drm/tegra/` and `tegra_wmark.o` |
+| 12 | `dma_fence_array_create()` dropped `signal_on_any` (always signals when all fences signal) | `too many arguments to function 'dma_fence_array_create'` | `nvidia-oot/drivers/gpu/host1x-nvhost/nvhost_ctrl.c` | **0009**: drop the `false` 5th argument (preserves semantics) |
+| 13 | `<drm/drm_print.h>` no longer pulled transitively; `drm_atomic_private_obj_init()` dropped initial `state` arg; `drm_atomic_get_existing_crtc_state()` removed; `tegra_powergate_*`/`tegra_io_pad_power_*` require `struct tegra_pmc *` | `DRM_DEBUG_KMS`/`DRM_ERROR` undeclared, `drm_atomic_private_obj_init` type/arg errors, `tegra_powergate_*`/`tegra_io_pad_power_*` implicit declarations | `nvidia-oot/drivers/gpu/drm/tegra/{fb.c,hub.c,dc.h,dc.c,hdmi.c,dsi.c,sor.c,gr3d.c}` | **0010** (`fb.c`), **0011** (`dc.h`, `dc.c`, `hub.c` `.atomic_create_state`, `hdmi.c`, `dsi.c`, `sor.c`, `gr3d.c` via `devm_tegra_pmc_get()`) |
+| 14 | `nvidia-drm` / `nvidia-modeset` 7.x drift: missing `<drm/drm_print.h>`, `struct drm_mode_create_dumb` scope-trapped in `nv_drm_dumb_create` prototype, `dma_fence_signal[_locked]()` return `void`, `strncpy()` removed | `DRM_*` undeclared, conflicting types for `nv_drm_dumb_create`, void return in `nv_dma_fence_signal*`, implicit `strncpy` | `nvdisplay/kernel-open/{nvidia-drm/nvidia-drm-priv.h,nvidia-drm/nvidia-drm-gem-nvkms-memory.h,nvidia-drm/nvidia-dma-fence-helper.h,nvidia-modeset/nvidia-modeset-linux.c}` | **0012**: include `<drm/drm_print.h>`, forward-declare `struct drm_mode_create_dumb`, `void` return for `nv_dma_fence_signal*`, `strscpy_pad()` in `nvkms_strncpy()` |
 
 Triage pitfalls (cost real time, keep): (a) `nvidia-oot` conftest results are only valid with a **complete** kernel build tree
 (`Module.symvers`); `export_symbol_present_conftest` greps `$OUTPUT/Module.symvers` **and** `$OOT_SOURCES/Module.symvers` and GNU grep
@@ -116,14 +124,13 @@ kbuild, so only the goal `modules` works; per-component runs use `make -o <other
 kernels (`Module.symvers` CRCs are all `0x00000000`): `vermagic` and the release string are the only protection against loading
 modules into the wrong kernel (hence the `-gpu` release suffix, `MANIFEST.md` 5b).
 
-### 7.3 known backlog (not needed for CUDA; not fixed)
+### 7.3 known backlog (unrelated modules still unported; display stack ported)
 
-Counted from the first full `-k` pass with patches 0001-0002 (unique error lines): `nvidia-oot/drivers/gpu/drm/tegra` (OOT tegra-drm) ~125
-(DRM atomic API: `drm_atomic_state` -> `drm_atomic_commit`, `drm_plane` etc.), `nvdisplay` `nvidia-drm` 56 (same DRM atomic rename,
-`DRM_DEBUG`, `nv_drm_dumb_create` prototype) and `nvidia-modeset` 1 (`strncpy`), `linux/of_gpio.h` in 9 more modules (bluedroid_pm,
-bmi088, nvpps, nvethernet, mttcan, fusb301, ufs-tegra, tegra-uss-io-proxy, dc/bridge serializers), `pva`/`nvscic2c-pcie`/`tegra_hv_pm_ctl`/
-`thermal-trip-event`/`tegra_bootloader_debug` (a handful each). The OOT display stack (E3b, `tegra-drm`+`nvidia-drm`) therefore needs a real
-port on 7.x; on 6.18 it builds.
+The OOT display stack (`tegra-drm`, `tegra_wmark`, `nvidia-drm`, `nvidia-modeset`) and the compute set now compile and package cleanly on
+7.3.6 (`patches/oot/7.3/series`, `OOT_DISPLAY=1`, `NV_OOT_DISPLAY_ONLY=y`; not yet run on hardware). Unrelated modules in the full
+`nvidia-oot` tree remain gated out because they still fail on 7.x API drift: `linux/of_gpio.h` in 9 modules (`bluedroid_pm`, `bmi088`,
+`nvpps`, `nvethernet`, `mttcan`, `fusb301`, `ufs-tegra`, `tegra-uss-io-proxy`, dc/bridge serializers) and `pva`/`nvscic2c-pcie`/
+`tegra_hv_pm_ctl`/`thermal-trip-event`/`tegra_bootloader_debug`/camera subtrees. On 6.18 the full tree builds.
 
 ### R39.2.1 trial
 
