@@ -1,7 +1,7 @@
 # Plan — NVIDIA DeepStream on Jetson AGX Xavier (Arch Mainline 6.18 / 7.3 + Stock 5.10 Fallback)
 
 Date: 2026-11-27
-Status: **Off-board architecture + static binary inspection complete; board tests (`DS-1`..`DS-3`) PENDING USER GO.**
+Status: **PASSED on BOTH `6.18.63-xavier3-gpu` (L4 DEFAULT) and `7.3.6-xavier1-gpu` (L5) (`DS-1`..`DS-3` verified 2026-11-27).**
 
 ---
 
@@ -87,16 +87,35 @@ When booted into `primary` (serial menu key `0`), Xavier runs NVIDIA's native R3
 
 ---
 
-## 5. Three-Gate Board Validation Plan (**PENDING USER GO**)
+## 5. Three-Gate Board Validation Plan
 
-No packages or containers have been run on the Xavier board yet. Execute sequentially only after user approval:
+Executed sequentially after explicit user approval (`DS-1`..`DS-3`):
 
 1. **Gate `DS-1` — TensorRT 8.6.2.3 disposable `sm_72` probe (host CUDA 12.2 + R36 driver):**
    - Script: `scripts/llm/xavier_deepstream/validate_trt86.sh --accept-nvidia-eula`
-   - Downloads/verifies `r36.3` `libnvinfer8` 8.6.2.3, `libnvinfer-dev`, `libnvinfer-headers-dev`, and `libcudnn8` into `/var/tmp`, compiles & runs `trt86_gpu_probe.cpp` against `/usr/local/cuda-12.2` and `/usr/lib/aarch64-linux-gnu/nvidia`, and removes everything on exit.
+   - Downloads/verifies `r36.3` `libnvinfer8` 8.6.2.3, `libnvinfer-dev`, `libnvinfer-headers-dev`, `libcudnn8` 8.9.4.25, and `nvidia-l4t-dla-compiler` `36.3.0-20240506102626` into `/var/tmp`, compiles & runs `trt86_gpu_probe.cpp` against `/usr/local/cuda-12.2` and `/usr/lib/aarch64-linux-gnu/nvidia`, and removes everything on exit.
    - Pass criteria: `createBuilderConfig()` succeeds, GPU FC+ReLU engine builds/serializes/infers with exact numerical output (optional `TRT86_DLA=1` also exercises DLA conv engine build).
 2. **Gate `DS-2` — R36.5.2 Hardware Video Codec (`NVDEC`/`VIC`/`NVENC`) probe:**
    - Stage `/dev/v4l2-nvdec` (`c 1 3`) udev rule for `15480000.nvdec` alongside `/dev/v4l2-nvenc`.
-   - Inside an Ubuntu 22.04 container with `nvidia-l4t-multimedia` + `nvidia-l4t-gstreamer` `36.5.2` and `/dev/dri/renderD128` + `/dev/host1x-fence` + `/dev/v4l2-nv*`, run `gst-inspect-1.0 nvv4l2decoder`, `gst-launch-1.0 videotestsrc num-buffers=30 ! nvvideoconvert ! nvv4l2h264enc ! h264parse ! nvv4l2decoder ! fakesink`, verifying non-zero NVDEC/NVENC output and clean `dmesg`.
+   - Inside an Ubuntu 22.04 container (`scripts/llm/xavier_deepstream/Dockerfile.ds70` + `pins.tsv`, wrapped by `run_deepstream.sh`) with `nvidia-l4t-multimedia` + `nvidia-l4t-gstreamer` `36.5.2` and `/dev/dri/renderD128` + `/dev/host1x-fence` + `/dev/v4l2-nv*`, run `gst-launch-1.0 videotestsrc num-buffers=60 ! nvvideoconvert ! nvv4l2h264enc ! h264parse ! nvv4l2decoder ! fakesink`, verifying NVDEC/VIC/NVENC execution and clean `dmesg`.
 3. **Gate `DS-3` — DeepStream 7.0 End-to-End Container Pipeline:**
-   - Build `scripts/llm/xavier_deepstream/Dockerfile.ds70` on the board (or build-host) and run a `deepstream-app` / `gst-launch-1.0` sample config (`filesrc ! qtdemux ! h264parse ! nvv4l2decoder ! m.sink_0 nvstreammux ! nvinfer ! nvvideoconvert ! nvdsosd ! fakesink`) over `--gpus all` + media device mappings, measuring FPS and live power via `xavier_os/scripts/power/xavier-power.sh`.
+   - Run `deepstream-app` on `sample_1080p_h264.mp4` (`filesrc ! qtdemux ! h264parse ! nvv4l2decoder ! nvstreammux ! nvinfer` ResNet18 FP16 `! nvdsosd ! fakesink`) via `run_deepstream.sh --smoke` (`--gpus all` + media device mappings), measuring FPS and live power via `xavier_os/scripts/power/xavier-power.sh`.
+
+---
+
+## 6. Board Execution Results (2026-11-27, PASSED)
+
+### Host & Container Implementation Notes
+- **Host `/dev/v4l2-nvdec` rule:** Staged `/etc/udev/rules.d/99-xavier-v4l2-nvdec.rules` (`KERNEL=="15480000.nvdec", DRIVER=="tegra-nvdec", ACTION=="bind", RUN+="/bin/mknod -m 666 /dev/v4l2-nvdec c 1 3"`) alongside the existing `/dev/v4l2-nvenc` (`c 1 3`) rule.
+- **CDI mount coexistence (`Dockerfile.ds70`):** Docker CDI (`--gpus all` via `xavier-docker-cdi.service`) bind-mounts the host's `/usr/lib/aarch64-linux-gnu/nvidia` read-only over the container directory at runtime, which hid container-installed `nvidia-l4t-multimedia` / `libnvdla_compiler` / `libv4l2` libraries. Resolved in `Dockerfile.ds70` (`scripts/llm/xavier_deepstream/pins.tsv`, 19 SHA-256-pinned DEBs) by mirroring container NVIDIA libs into `/usr/lib/aarch64-linux-gnu/nvidia-container`, repointing `/usr/lib/aarch64-linux-gnu/libv4l/plugins/nv/*.so` to `../../../nvidia-container/`, installing `/usr/lib/aarch64-linux-gnu/tegra-egl/libEGL_nvidia.so.0` + `10_nvidia.json` (`nvidia-l4t-3d-core`), and adding `nvidia-container` early in `ld.so.conf.d` (giving zero-copy `nvbuf-memory-type=0` with `libEGL_nvidia.so.0`).
+- **Expected non-fatal plugin warnings:** Minimal image intentionally omits Triton (`libtritonserver.so`) and Rivermax (`librivermax.so.0`) plus host `nvargus-daemon` socket; `nvv4l2decoder`, `nvv4l2h264enc`, `nvvideoconvert`, `nvstreammux`, `nvinfer`, and `nvdsosd` are unaffected.
+
+### Measured Results Across Both Kernels
+
+| Check | `6.18.63-xavier3-gpu` (L4 DEFAULT) | `7.3.6-xavier1-gpu` (L5) |
+|---|---|---|
+| **Gate `DS-1`** (`validate_trt86.sh --accept-nvidia-eula`) | **PASS** (`TensorRT=8602 CUDA=12020 driver=12060`, serialized GPU engine `19396 B`, 12 exact values) | **PASS** (`TensorRT=8602 CUDA=12020 driver=12060`, serialized GPU engine `19396 B`, 12 exact values) |
+| **Gate `DS-2`** (`run_deepstream.sh codec-check`, 60 frames VIC+NVENC+NVDEC) | **PASS** (`Execution ended after 0:00:00.159408451`) | **PASS** (`Execution ended after 0:00:00.173879024`) |
+| **Gate `DS-3`** (`run_deepstream.sh --smoke`, 1080p H.264 -> `nvinfer` ResNet18 FP16) | **PASS** (`App run successful`, **`137.39 FPS` peak / `132.54 FPS` avg**) | **PASS** (`App run successful`, **`137.54 FPS` peak / `134.51 FPS` avg**, engine deserialized from `/ds-cache`) |
+| **Power under DS-3** (`xavier-power.sh watch 6 1`) | `TOTAL min=7.31 W avg=9.09 W max=16.45 W` (`GPU min=322 avg=993 max=3863 mW`) | `TOTAL min=8.12 W avg=8.91 W max=10.72 W` (`GPU min=0 avg=429 max=805 mW`) |
+| **Kernel `dmesg` post-DS** | Clean (no oops/BUG/panic) | `POST_DS_DMESG_CLEAN` |

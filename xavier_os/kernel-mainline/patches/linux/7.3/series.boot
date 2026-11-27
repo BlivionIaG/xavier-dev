@@ -8,3 +8,4 @@ nixos-0004-net-stmmac-tegra194-match-nvethernet-tx-defaults.patch
 nixos-0005-arm64-dts-tegra194-match-nvethernet-pbl.patch
 nixos-0006-net-stmmac-close-reset-irq-window.patch
 nixos-0007-arm64-dts-tegra194-match-nvethernet-fifo-depths.patch
+xavier-0003-soc-tegra-apbmisc-prefer-apbmisc-over-smccc.patch

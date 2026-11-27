@@ -56,6 +56,7 @@ eea369672f2398a9973fdbed34d8d003b3c8aebca12b764bd10c8ae9242f8544 pool/main/t/ten
 a765d72fe444c2a28fffd139731151b8b794792606d081bbb042aee22cc9876c pool/main/t/tensorrt/libnvinfer-dev_8.6.2.3-1+cuda12.2_arm64.deb
 033392f7454439f3f01044753ceb21c835a6a153cbce13325bd1c9582e730d1f pool/main/t/tensorrt/libnvinfer-headers-dev_8.6.2.3-1+cuda12.2_arm64.deb
 e6cbd1c40552340bc5a1e80707d30af67d368d071c7111f0556b411ad8d73593 pool/main/c/cudnn/libcudnn8_8.9.4.25-1+cuda12.2_arm64.deb
+852ed23e2f6d3b6ea2c7044c18f00a08d3a31ad053a5bd5836b9b08a31351a51 pool/main/n/nvidia-l4t-dla-compiler/nvidia-l4t-dla-compiler_36.3.0-20240506102626_arm64.deb
 PINS
 awk 'NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || $2 !~ /^pool\// {exit 1}' pins
 
@@ -70,23 +71,24 @@ done <pins
 
 cuda=/usr/local/cuda-12.2/targets/aarch64-linux
 trt=$PWD/root/usr/lib/aarch64-linux-gnu
+dla_staged=$trt/nvidia
 nvdir=/usr/lib/aarch64-linux-gnu/nvidia
-export LD_LIBRARY_PATH=$trt:$cuda/lib:$nvdir
+export LD_LIBRARY_PATH=$trt:$dla_staged:$cuda/lib:$nvdir
 unset LD_PRELOAD LD_AUDIT
 
-for soname in libnvinfer.so.8 libnvinfer_builder_resource.so.8.6.2 libcudnn.so.8; do
-  [[ -e $trt/$soname ]] || { echo "missing pinned library: $soname" >&2; exit 2; }
-  printf 'Pinned %s: %s\n' "$soname" "$(realpath "$trt/$soname")"
+for path in "$trt/libnvinfer.so.8" "$trt/libnvinfer_builder_resource.so.8.6.2" "$trt/libcudnn.so.8" "$dla_staged/libnvdla_compiler.so"; do
+  [[ -e $path ]] || { echo "missing pinned library: $path" >&2; exit 2; }
+  printf 'Pinned %s: %s\n' "$(basename "$path")" "$(realpath "$path")"
 done
 
 sha256sum trt86_gpu_probe.cpp
 g++-12 -std=c++17 -O2 -Wno-deprecated-declarations \
   -I"$cuda/include" -Iroot/usr/include/aarch64-linux-gnu \
   trt86_gpu_probe.cpp "$trt/libnvinfer.so.8" "$cuda/lib/libcudart.so.12" \
-  -Wl,-rpath-link,"$cuda/lib" -Wl,-rpath-link,"$trt" -Wl,-rpath-link,"$nvdir" \
+  -Wl,-rpath-link,"$cuda/lib" -Wl,-rpath-link,"$trt" -Wl,-rpath-link,"$dla_staged" -Wl,-rpath-link,"$nvdir" \
   -o trt86_gpu_probe
 ldd ./trt86_gpu_probe | tee resolved
 if grep -Fq "not found" resolved; then exit 2; fi
-awk -v staged="$PWD/root/" '$1 ~ /^lib(nvinfer|cudnn)/ {n++; if (index($3, staged) != 1) bad++} END {exit !(n >= 2 && !bad)}' resolved
+awk -v staged="$PWD/root/" '$1 ~ /^lib(nvinfer|nvdla_compiler)/ {n++; if (index($3, staged) != 1) bad++} END {exit !(n >= 2 && !bad)}' resolved
 timeout --kill-after=10 180 ./trt86_gpu_probe
 REMOTE
