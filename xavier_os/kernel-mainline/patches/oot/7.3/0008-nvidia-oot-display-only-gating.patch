@@ -2,8 +2,8 @@ Subject: [PATCH] nvidia-oot: NV_OOT_DISPLAY_ONLY=y builds the display stack plus
 
 On 7.3 the full nvidia-oot build fails in unrelated modules (bmi088 needs the removed <linux/of_gpio.h>;
 camera/PVA/ethernet have their own drift), so a display build cannot reach tegra-drm without gating. This
-adds a display allow-list next to the compute one (0005): the compute set plus tegra-drm and tegra_wmark.
-Everything else stays out. Without the variable nothing changes.
+adds a display allow-list next to the compute one (0005): the compute set plus tegra-drm, tegra_wmark,
+nvhost-nvdla, and nvidia-p2p. Everything else stays out. Without the variable nothing changes.
 
 --- a/nvidia-oot/drivers/Makefile
 +++ b/nvidia-oot/drivers/Makefile
@@ -11,9 +11,9 @@ Everything else stays out. Without the variable nothing changes.
  obj-m := $(filter gpu/ misc/ platform/tegra/ video/tegra/ devfreq/,$(obj-m))
  endif
 +
-+# xavier_os: NV_OOT_DISPLAY_ONLY=y keeps the display stack plus the compute set (see patches/oot/7.3/0008)
++# xavier_os: NV_OOT_DISPLAY_ONLY=y keeps the display stack, nv-p2p, and the compute set (see patches/oot/7.3/0008)
 +ifeq ($(NV_OOT_DISPLAY_ONLY),y)
-+obj-m := $(filter gpu/ misc/ platform/tegra/ video/tegra/ devfreq/,$(obj-m))
++obj-m := $(filter gpu/ misc/ platform/tegra/ video/tegra/ devfreq/ nv-p2p/,$(obj-m))
 +endif
 --- a/nvidia-oot/drivers/gpu/Makefile
 +++ b/nvidia-oot/drivers/gpu/Makefile
@@ -51,9 +51,9 @@ Everything else stays out. Without the variable nothing changes.
  obj-m := $(filter nvmap/ tsec/,$(obj-m))
  endif
 +
-+# xavier_os: NV_OOT_DISPLAY_ONLY=y keeps nvmap and tsec (see patches/oot/7.3/0008)
++# xavier_os: NV_OOT_DISPLAY_ONLY=y keeps nvmap, host/nvdla, and tsec (see patches/oot/7.3/0008)
 +ifeq ($(NV_OOT_DISPLAY_ONLY),y)
-+obj-m := $(filter nvmap/ tsec/,$(obj-m))
++obj-m := $(filter nvmap/ host/nvdla/ tsec/,$(obj-m))
 +endif
 --- a/nvidia-oot/drivers/devfreq/Makefile
 +++ b/nvidia-oot/drivers/devfreq/Makefile

@@ -16,6 +16,7 @@ Runtime evidence and its observation window are recorded in docs/validation.md.
 
 Target: Linux 6.18.46 after the pinned Armbian reference patches.
 Rebased for Linux 7.3.4 (xavier-mainline): include/linux/stmmac.h hunk context only (host_dma_width and queue counts are u8 now).
+Rebased for Linux 7.3.6: stmmac_init_coalesce uses WRITE_ONCE() and moved to line 3391; the coalesce hunk follows it.
 Upstream-Status: Inappropriate [local hardware-validated tuning policy]
 
 diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-dwc-qos-eth.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-dwc-qos-eth.c
@@ -54,14 +55,14 @@ diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c b/drivers/net/eth
 index 513057ce2..bab718542 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
 +++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
-@@ -3160,8 +3160,10 @@ static void stmmac_init_coalesce(struct stmmac_priv *priv)
+@@ -3391,8 +3391,10 @@ static void stmmac_init_coalesce(struct stmmac_priv *priv)
  	for (chan = 0; chan < tx_channel_count; chan++) {
  		struct stmmac_tx_queue *tx_q = &priv->dma_conf.tx_queue[chan];
  
--		priv->tx_coal_frames[chan] = STMMAC_TX_FRAMES;
+-		WRITE_ONCE(priv->tx_coal_frames[chan], STMMAC_TX_FRAMES);
 -		priv->tx_coal_timer[chan] = STMMAC_COAL_TX_TIMER;
-+		priv->tx_coal_frames[chan] = priv->plat->tx_coal_frames ?
-+			priv->plat->tx_coal_frames : STMMAC_TX_FRAMES;
++		WRITE_ONCE(priv->tx_coal_frames[chan], priv->plat->tx_coal_frames ?
++			priv->plat->tx_coal_frames : STMMAC_TX_FRAMES);
 +		priv->tx_coal_timer[chan] = priv->plat->tx_coal_timer ?
 +			priv->plat->tx_coal_timer : STMMAC_COAL_TX_TIMER;
  
