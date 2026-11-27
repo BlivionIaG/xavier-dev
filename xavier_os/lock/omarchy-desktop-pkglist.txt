@@ -637,7 +637,7 @@ ocl-icd 2.3.5-1 extra
 omacalc 0.3.1-1 omarchy
 omacut 0.7.2-1 omarchy
 omarchy-desktop 0.1.0-5 xavier-os
-omarchy-jetson-platform 0.1.0-2 xavier-os
+omarchy-jetson-platform 0.1.0-3 xavier-os
 omarchy-keyring 20251027-1 omarchy
 omarchy-nvim 2026.9.21-5 omarchy
 omarchy-power-profiles-daemon 0.30-3 omarchy
