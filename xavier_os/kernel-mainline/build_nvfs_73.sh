@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build_nvfs_73.sh - Reproducibly build and sign out-of-tree nvidia-fs.ko (+ nvidia-p2p depmod bundle)
-# for Linux 7.3.6-xavier4k-gpu (64 KiB pages, GDS v2 nvme-nvfs blk-mq path) on the build host (build-host).
+# for Linux 7.3.6-xavier4k-gpu (64 KiB pages, GDS v2 nvme-nvfs blk-mq path) on the build host (<BUILD_HOST>).
 #
-# Usage (from ~/xavier-build/mainline/tool-run on build-host, AFTER build.sh all/oot/ootpackage for VARIANT=gds64k):
+# Usage (from ~/xavier-build/mainline/tool-run on <BUILD_HOST>, AFTER build.sh all/oot/ootpackage for VARIANT=gds64k):
 #   NVFS_TAR=~/xavier-build/gds-port/nvfs.tar.gz nice -n 19 bash build_nvfs_73.sh
 set -euo pipefail
 

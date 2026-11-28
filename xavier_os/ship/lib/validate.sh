@@ -8,7 +8,7 @@
 
 help_validate() {
   cat <<EOF
-Usage: $XOS_PROG validate [--tier 1|functional|cuda|all] [--profile auto|primary|mainline-l1..l4|rescue] [--only GROUP|ID] [--deep] [--out DIR] [--yes] [--dry-run]
+Usage: $XOS_PROG validate [--tier 1|functional|cuda|all] [--profile auto|primary|mainline-l1..l5|mainline-l5-736|rescue] [--only GROUP|ID] [--deep] [--out DIR] [--yes] [--dry-run]
        $XOS_PROG validate --capture-baseline [--profile P|auto]
 
 Run xavier-validate on the board $XOS_BOARD_HOST (XOS_BOARD_HOST) through xavier_os/validate/run_on_board.sh. Results (JSON + text) go to --out

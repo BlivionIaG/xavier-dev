@@ -229,7 +229,7 @@ check 'cases: the device selections are exactly all, all, 0, void and 99' equal 
 SV_CASE_FN=sv_run_case
 
 # --- ownership and cleanup (mocked docker) ----------------------------------------------------------------------------------------------------
-TOKEN=a0000000-0000-4000-8000-000000000016
+TOKEN=a0000000-0000-4000-8000-000000000002
 SV_PREFIX=xavier-sysgpu-abc12345
 SV_IMAGE=xavier-system-docker-gpu-validation/probe:abc12345
 SV_IMAGE_ID=sha256:$(printf 'a%.0s' $(seq 1 64))

@@ -1,8 +1,8 @@
 # Licences, redistribution and the NVIDIA acceptance step
 
-Status: audit of 2026-11-13, with a CUDA 12.6 / cuFile / Nsight addendum of 2026-11-19 (section 4.5). Owner: ShipLicense. **This is an engineering audit of licence texts, not legal advice and not a clearance**; anything marked `[INFERENCE]` is a reading of a text or of repository evidence that a lawyer has not confirmed. Nothing was published, pushed or sent anywhere, and nobody at NVIDIA was contacted.
+Status: audit of 2026-11-13, with a CUDA 12.6 / cuFile / Nsight addendum of 2026-11-19 (section 4.5) and a v0.2.0 addendum of 2026-11-28 (`nvml`, `xavier_lite`, `volta-forever`, `nvdriver`). Owner: ShipLicense. **This is an engineering audit of licence texts, not legal advice and not a clearance**; anything marked `[INFERENCE]` is a reading of a text or of repository evidence that a lawyer has not confirmed. Nothing was published, pushed or sent anywhere, and nobody at NVIDIA was contacted.
 
-The machine-readable version of this document is `xavier_os/ship/manifest/components.tsv` (197 rows: id, name, version, licence, source URL, sha256, delivery, verdict, notes), checked by `xavier_os/ship/manifest/check_manifest.sh` (`--verify-lock` cross-checks every hashed pin of `xavier_os/lock/inputs.lock`). The privacy side of an export is `SCRUB.md`.
+The machine-readable version of this document is `xavier_os/ship/manifest/components.tsv` (202 rows: id, name, version, licence, source URL, sha256, delivery, verdict, notes), checked by `xavier_os/ship/manifest/check_manifest.sh` (`--verify-lock` cross-checks every hashed pin of `xavier_os/lock/inputs.lock`). The privacy side of an export is `SCRUB.md`.
 
 ## 1. The rule in one paragraph
 
@@ -12,8 +12,8 @@ We ship **our own work** (scripts, recipes, patch series, kernel configuration f
 
 | Verdict | Meaning | Rows |
 |---|---|---:|
-| SHIP-OK | may be in an export / release: our files, patches under their upstream licence, or GPL binaries accompanied by a source offer | 20 |
-| FETCH-ONLY | we carry only the URL and the pin; the user fetches from the publisher (for NVIDIA files after accepting NVIDIA's terms) | 162 |
+| SHIP-OK | may be in an export / release: our files, patches under their upstream licence, or GPL binaries accompanied by a source offer | 24 |
+| FETCH-ONLY | we carry only the URL and the pin; the user fetches from the publisher (for NVIDIA files after accepting NVIDIA's terms) | 163 |
 | DO-NOT-SHIP | must never be in an export or release: NVIDIA-derived built packages, rootfs and key images, signing keys, operator secrets, private evidence, locally built Docker images, models with research-only terms | 12 |
 | UNKNOWN | needs a legal answer or a rebuild before it may ship; the row says what resolves it | 3 |
 
@@ -52,7 +52,11 @@ Delivery column values: `ship`, `fetch-nvidia`, `fetch-mirror`, `fetch-registry`
 | Module tarballs of a kernel build | GPL-2.0-only / MIT | SHIP-OK in principle | built by the user (default) | signed with the builder's key; useless to another board |
 | Module-signing private keys, operator ssh keys, serial password file | n/a | DO-NOT-SHIP | n/a | never exported, never printed |
 | Models for benchmarks (Qwen3-8B, Qwen2.5-7B/14B-Instruct: Apache-2.0; gemma-3-12b-it: Gemma terms; Llama-3.2-3B: Llama 3.2 licence; Qwen2.5-Coder-3B: research licence; Llama-2-7b-chat: Llama 2 licence) | various | FETCH-ONLY / DO-NOT-SHIP | Hugging Face, by the user | we never ship or mirror a model (section 5.6) |
-| `xavier_lite`, `scripts/llm`, `scripts/post-install`, root `ansible/` | Apache-2.0 `[INFERENCE: not audited]` | UNKNOWN | this repository | not part of the Arch/Omarchy path; ShipDesign decides scope; resolve by auditing dependencies and running the scrub |
+| `xavier_os/nvml/` (clean-room NVML `libnvidia-ml.so.1` + `nvidia-smi` CLI) | Apache-2.0 (`LICENSE`) | SHIP-OK | this repository | compiled locally against CUDA 12.6 `nvml.h` (sysfs/procfs/hwmon/debugfs telemetry; no NVIDIA binary inside) |
+| `xavier_lite/` (W4A16 inference server + native `sm_72` kernels) | Apache-2.0 (`LICENSE`) | SHIP-OK | this repository | Python dependencies in `pyproject.toml` and `Dockerfile` base image are fetched separately by the user |
+| `xavier_os/ports/volta-forever/` (CUDA 13 compatibility port: soname forwarding, PTX lowering, `sm_75` cubin translation, `LD_AUDIT` spoofing) | Apache-2.0 (port scripts/shims) + LGPL-2.1 (`vf-tables`) | SHIP-OK | this repository (port added in v0.2.0) | retain LGPL-2.1 notices and relinking obligations for `vf-tables`; targets native CUDA 12.6 / R36 `12060` |
+| `xavier_os/ports/nvdriver/` (ARM64 open-gpu-kernel-modules port for discrete PCIe eGPUs) | GPL-2.0 + `NOTICE.txt` (MIT/GPL-2.0 upstream open-gpu-kernel-modules) | SHIP-OK | this repository (port added in v0.2.0) | strictly for discrete PCIe GPUs in the DevKit's PCIe x16 slot only (never the built-in GV11B); retain `NOTICE.txt` and GPL-2.0 notices |
+| `scripts/llm`, `scripts/post-install`, root `ansible/` | Apache-2.0 `[INFERENCE: not audited]` | UNKNOWN | this repository | not part of the Arch/Omarchy path; ShipDesign decides scope; resolve by auditing dependencies and running the scrub |
 | llama.cpp (benchmark build) | MIT `[INFERENCE: licence text not re-fetched]` | FETCH-ONLY | GitHub; the role defaults to the unpinned `master`: pin it (benchmark commit `aa75ff32`) | |
 
 NVIDIA-delivered rows in the manifest: 107 (delivery `fetch-nvidia`). `inputs.lock` marks 107 rows `redistributable=no`; each has a manifest row and none is SHIP-OK (enforced by `check_manifest.sh --verify-lock`).

@@ -272,6 +272,18 @@ those six declarations (idempotent, `--check` mode, refuses to touch an already-
 `scripts/post-install/install_cuda126.sh` applies it after installing the toolkit. This board has the fix
 applied (2026-11-23) and OpenCV 4.11.0 with `-DWITH_CUDA=ON` then compiles its `.cu` sources.
 
+## Future CUDA 13 compatibility path (`volta-forever` & `nvdriver`, 2026-11-28)
+
+Upstream NVIDIA CUDA 13.x drops Volta (`sm_70`/`sm_72`) completely while Tegra R36 L4T userland remains pinned at `driver 12060`. To keep pure CUDA 12.6.85 hobbyists able to run future CUDA 13.x-targeting userland binaries without waiting on non-existent vendor drivers:
+
+* **`xavier_os/ports/volta-forever/`** (Apache-2.0 + LGPL-2.1 `crates/vf-tables`, pinned upstream `BlivionIaG/volta-forever@e9cb5376`, installed to `/opt/volta-forever` and `/usr/local/bin/vf`) is ported to `aarch64` + Tegra R36 `12060` + `GV11B sm_72`:
+  - **Soname forwarding (`vf-fwdgen`):** AAPCS64 forwarding libraries map 9 CUDA 13 / CUDA 12 sonames to `/usr/local/cuda-12.6/lib64` (`libcudart.so.13`, `libcublas.so.13`, `libcublasLt.so.13`, `libcufft.so.12`, `libcurand.so.10`, `libcusolver.so.12`, `libcusparse.so.12`, `libnvrtc.so.13`, `libcudnn.so.9`), plus `libnvJitLink.so.13 -> 12` (`nvJitLinkVersion 13.5`).
+  - **Driver proxy & PTX lowering (`vf-proxy`, `vf-ptx`):** AAPCS64 trampolines for all `644` R36 `libcuda.so.1` exports (`0` absent at runtime) lower PTX `.version 8.7+` / `.target sm_75+` instructions — notably `tanh.approx.f32`, the exact instruction that blocked upstream `vllm-main` (`CU25`) — down to PTX `8.5` / `sm_72` (`max_err=1.095441e-07` verified live on Xavier).
+  - **`sm_75` cubin translation (`vf-sass`, `vf-adapt`):** empirically verified that Tegra R36 `nvgpu` rejects `sm_70` ELF `e_flags` with `CUDA_ERROR_INVALID_SOURCE (300)` but executes translated SASS with `0` errors when tagged `EF_CUDA_SM72` (`e_flags=0x4b0548`; live `sm_75` cubin test `errs=0`).
+  - **NVML spoofing (`vf-audit`):** `LD_AUDIT` cleanly intercepts `/usr/local/lib/libnvidia-ml.so.1` (`VF_CAPABILITY=8.0` verified `cc=8.0`).
+  - **Hard ISA bounds:** software lowering cannot synthesize silicon instructions absent on Volta (no native FP8, TMAs, `sm_80+` MMA, or hardware multicast); bf16 Tensor Core variants remain disabled on `aarch64` (`NOTICE no bf16 cuBLAS variants`).
+* **Discrete PCIe hardware path (`xavier_os/ports/nvdriver/`):** `QuixiAI/nvdriver@4e77c1b9` is ported for `aarch64-unknown-none` / Linux `7.3.6` targeting a discrete PCIe NVIDIA GPU in the DevKit x16 slot (`cargo test` 852 lib + integration + 95 PCI bridge checks PASS, binary hygiene PASS, `ioctl_policy.h` LP64 PASS; `.ko` Kbuild link and live PCIe silicon are `NOT-TESTED`). Built-in `GV11B` iGPU is NOT supported by `nvdriver`.
+
 ## Evidence files ([`cuda-evidence/`](./cuda-evidence/))
 
 `run3-full-suite-final.{log,json,tsv}` (23 PASS / 1 WARN) · `run3-raw-program-outputs.txt` (every program's RESULT/INFO lines, sanitizer output, llama-bench table, the expected nvgpu line) ·

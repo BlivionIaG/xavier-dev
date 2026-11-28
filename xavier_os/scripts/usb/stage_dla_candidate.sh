@@ -15,7 +15,7 @@
 # What `remove` does: puts the exact previous extlinux.conf back (verified by sha256) and deletes only the files it created.
 #
 # THIS TOOL DOES NOT AUTHORIZE A BOOT. ADR 0019 / 0009 / 0013 need a snapshot of the board (extlinux.conf, /boot/omarchy, module and DT state) BEFORE
-# and AFTER every real run, and a SEPARATE explicit approval for the single test boot (serial capture on build-host, retry counter 3, physical power-cycle
+# and AFTER every real run, and a SEPARATE explicit approval for the single test boot (serial capture on <BUILD_HOST>, retry counter 3, physical power-cycle
 # operator, rescue entries `primary` / `arch-usb`). A module load is yet another approval. Nothing here checks those: that is the operator's duty.
 #
 # Real root vs fixture:

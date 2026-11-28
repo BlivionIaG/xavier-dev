@@ -1,0 +1,33 @@
+QuixiAI/nvdriver ARM64 PCIe Port Notice and Attribution
+=====================================================
+
+Upstream project: https://github.com/QuixiAI/nvdriver
+Pinned upstream commit: 4e77c1b9a13a581e73143428e0cca0369beca0b1
+Port adaptation scope: ARM64 (AArch64) PCIe build/ABI/barrier/hygiene support
+for discrete PCIe NVIDIA GPUs in the NVIDIA Jetson AGX Xavier Developer Kit
+PCIe Gen4 x8 (x16 mechanical) slot on Linux 7.3.6.
+
+Upstream License & Attribution (from QuixiAI/nvdriver NOTICE.txt):
+------------------------------------------------------------------
+This reconstruction includes data derived from the supplied NVIDIA580.178.04
+package and interface definitions from its matching open-kernel source tag.
+Source identities and hashes are retained with the ABI fixtures and reports.
+The supported-product metadata license is in licenses/supported-gpus.txt.
+NVIDIA class headers used by the external C oracle retain their original
+copyright notices in the evidence tree. They are not copied into this project.
+The kernel C shim declares GPL licensing. This repository does not contain
+NVIDIA's proprietary RM object, libcuda, or firmware binaries.
+
+Kernel Module License:
+----------------------
+The Linux kernel C shim (`kernel-open/nvidia/*`) is licensed under GPL-2.0
+(`SPDX-License-Identifier: GPL-2.0`). All port adaptations in
+`patches/0001-arm64-pcie-xavier-support.patch` preserve upstream GPL-2.0
+licensing and QuixiAI attribution.
+
+Hardware Scope Notice:
+----------------------
+- Supported target class (compile-time adapted): Discrete PCIe NVIDIA GPUs
+  (e.g., Volta/Turing+) installed in the Jetson AGX Xavier DevKit PCIe x16 slot.
+- Built-in AGX Xavier `GV11B` integrated GPU (SoC `nvgpu`/`nvmap`/`host1x`):
+  NOT supported by `nvdriver` (different bus/driver architecture).

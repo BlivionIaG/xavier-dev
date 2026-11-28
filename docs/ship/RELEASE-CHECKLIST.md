@@ -1,4 +1,4 @@
-# Release checklist: handing a private export to a friend
+# Release checklist: handing a private export to a friend (v0.2.0)
 
 For the day the maintainer decides to give one person a copy. Nothing here publishes anything: the maintainer builds the tarball on his own machine and sends it himself
 (ADR 0017: no public location yet). **Never send a clone of the repository, only the export**: the git history and the maintainer's own notes carry his identity

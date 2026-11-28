@@ -118,7 +118,7 @@ for f in "$SHIP"/lib/*.sh; do [[ ! -x $f ]]; assert "lib/$(basename "$f") is not
 section "help, usage errors, exit codes"
 run --help; rc_is 0 "--help"; out_has 'Usage: xavier-os' "main help has usage"
 run; rc_is 2 "no arguments prints help and exits 2"
-run version; rc_is 0 "version"; out_has '^xavier-os [0-9]' "version string"
+run version; rc_is 0 "version"; out_has '^xavier-os [0-9]' "version string"; out_has "^xavier-os $(tr -d '[:space:]' <"$SHIP/VERSION")$" "version matches VERSION file"
 run frobnicate; rc_is 2 "unknown command exits 2"
 run help nosuch; rc_is 2 "help of an unknown command exits 2"
 for c in init doctor fetch build flash-plan image install-onboard validate export status; do
@@ -252,7 +252,7 @@ mklock() { # rows for the three fixtures: id kind version sha256 size url dest r
   {
     echo "# fixture lock"
     echo "id${T}kind${T}version${T}hash${T}size${T}url${T}dest${T}redistributable${T}license${T}pin${T}where${T}note"
-    echo "open-a${T}file${T}1${T}sha256:$(sha "$STUB_SRV/open-a.bin")${T}$(sz "$STUB_SRV/open-a.bin")${T}file://$STUB_SRV/open-a.bin${T}open-a.bin${T}yes${T}MIT${T}hashed${T}x${T}n"
+    echo "open-a${T}file${T}1${T}sha256:$(sha "$STUB_SRV/open-a.bin")${T}-${T}file://$STUB_SRV/open-a.bin${T}open-a.bin${T}yes${T}MIT${T}hashed${T}x${T}n"
     echo "nv-b${T}deb-nvidia${T}1${T}sha256:$(sha "$STUB_SRV/nv-b.deb")${T}$(sz "$STUB_SRV/nv-b.deb")${T}https://developer.download.nvidia.com/fixture/nv-b.deb${T}debs/nv-b.deb${T}no${T}NVIDIA${T}hashed${T}x${T}n"
     echo "open-c${T}deb-ubuntu${T}1${T}sha256:$(sha "$STUB_SRV/open-c.bin")${T}$(sz "$STUB_SRV/open-c.bin")${T}file://$STUB_SRV/open-c.bin${T}open-c.bin${T}yes${T}GPL${T}hashed${T}x${T}n"
   } >"$TMP/fixture.lock"
@@ -274,6 +274,18 @@ ack=$CACHE/.xavier-os/nvidia-eula-accepted
 grep -q '^accepted_utc=20' "$ack" && grep -q '^accepted_by=' "$ack" && grep -q '^via=flag' "$ack" && grep -q '^eula_url=https://developer.download.nvidia.com/embedded/L4T/r35' "$ack"; assert "acknowledgement record has UTC time, user, mode and the licence URLs" $?
 grep -q '^inputs_lock_sha256='"$(sha "$TMP/fixture.lock")" "$ack"; assert "acknowledgement is bound to the lock file's sha256" $?
 log_has 'curl-stub https://developer.download.nvidia.com/fixture/nv-b.deb' "the NVIDIA URL was requested (through the stub, no network)"
+rm -f "$CACHE/debs/nv-b.deb"
+grep -v 'eula_url=https://docs.nvidia.com/cuda/archive/12.6.3/' "$ack" >"$ack.old"
+mv "$ack.old" "$ack"
+run fetch; rc_is 3 "old acknowledgement does not cover the CUDA 12.6 EULA"
+[[ ! -e $CACHE/debs/nv-b.deb ]]; assert "no NVIDIA download before accepting the updated licence list" $?
+run fetch --accept-nvidia-eula; rc_is 0 "updated NVIDIA licence acknowledgement permits the download"
+rm -f "$CACHE/debs/nv-b.deb"
+grep -v 'eula_url=https://archive.docs.nvidia.com/nsight-systems/2024.5/' "$ack" >"$ack.old"
+mv "$ack.old" "$ack"
+run fetch; rc_is 3 "old acknowledgement does not cover the Nsight Systems agreement"
+[[ ! -e $CACHE/debs/nv-b.deb ]]; assert "no NVIDIA download before accepting the Nsight Systems agreement" $?
+run fetch --accept-nvidia-eula; rc_is 0 "Nsight Systems acknowledgement permits the download"
 run fetch; rc_is 0 "second fetch is a no-op"; out_has '0 fetched' "nothing re-downloaded"
 run fetch --check; rc_is 0 "fetch --check passes when everything verifies"
 # corruption: change one byte to a different value (the file is random: a fixed byte would equal the old one once in 256 runs)
@@ -281,6 +293,9 @@ old=$(dd if="$CACHE/open-a.bin" bs=1 skip=10 count=1 2>/dev/null | od -An -tu1 |
 printf '%b' "\\0$(printf '%03o' $(((old + 1) % 256)))" | dd of="$CACHE/open-a.bin" bs=1 seek=10 conv=notrunc 2>/dev/null
 run fetch --check; rc_is 1 "a corrupted cache file is detected"; out_has 'MISSING/WRONG: open-a.bin' "names the corrupted file"
 run fetch; rc_is 0 "fetch repairs it"; [[ $(sha "$CACHE/open-a.bin") == "$(sha "$STUB_SRV/open-a.bin")" ]]; assert "repaired file verifies" $?
+rm -f "$CACHE/open-a.bin"; head -c 70000 /dev/zero >"$CACHE/open-a.bin.part"
+run fetch; rc_is 0 "unknown-size corrupt partial is restarted"
+[[ $(sha "$CACHE/open-a.bin") == "$(sha "$STUB_SRV/open-a.bin")" ]]; assert "unknown-size download verifies after restart" $?
 # resume: a truncated .part
 rm -f "$CACHE/open-c.bin"; head -c 20000 "$STUB_SRV/open-c.bin" >"$CACHE/open-c.bin.part"
 run fetch; rc_is 0 "resume from a partial download"; [[ $(sha "$CACHE/open-c.bin") == "$(sha "$STUB_SRV/open-c.bin")" ]]; assert "resumed file verifies" $?

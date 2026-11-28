@@ -15,7 +15,7 @@ Usage: $XOS_PROG fetch [--group build|kernel|bsp|all] [--id REGEX] [--check] [--
 Download every pinned input of the chosen group from its vendor into the cache ($XOS_CACHE) and verify its sha256 against
 xavier_os/lock/inputs.lock. Present, verified files are kept; a wrong file is removed and fetched again; an interrupted download resumes (.part).
 
-  --group build   (default) what 'build' consumes: NVIDIA L4T + CUDA 12.2 debs, Ubuntu gcc-12 debs, the Arch Linux ARM base tarball, mise, the Omarchy source
+  --group build   (default) what 'build' consumes: NVIDIA L4T + CUDA 12.6/12.2 debs, Ubuntu gcc-12/glibc-dev debs, the Arch Linux ARM base tarball, mise, the Omarchy source
   --group bsp     NVIDIA Jetson Linux R35.6.5 BSP + sample root filesystem (2.3 GB), only needed to flash a bare board
   --group kernel  kernel sources, cross toolchain and the XUSB firmware pins (only for '--kernel build')
   --group all     everything above
@@ -46,6 +46,10 @@ FETCH_EULA_URLS=(
   "https://developer.download.nvidia.com/embedded/L4T/r35_Release_v6.5/release/Tegra_Software_License_Agreement-Tegra-Linux.txt"
   "https://developer.download.nvidia.com/embedded/L4T/r36_Release_v5.0/release/Tegra_Software_License_Agreement-Tegra-Linux.txt"
   "https://docs.nvidia.com/cuda/archive/12.2.2/eula/index.html"
+  "https://docs.nvidia.com/cuda/archive/12.6.3/eula/index.html"
+  "https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.2/reference/eula.html"
+  "https://archive.docs.nvidia.com/nsight-compute/2024.3/CopyrightAndLicenses/index.html"
+  "https://archive.docs.nvidia.com/nsight-systems/2024.5/CopyrightAndLicenses/index.html"
 )
 
 fetch_ack_text() {
@@ -54,14 +58,14 @@ fetch_ack_text() {
 
 NVIDIA licence acknowledgement
 ------------------------------
-$1 of the files about to be downloaded are NVIDIA software (Jetson Linux / L4T BSP, L4T userland debs, CUDA 12.2 libraries, public sources) served from
+$1 of the files about to be downloaded are NVIDIA software (Jetson Linux / L4T BSP, L4T userland debs, CUDA libraries, public sources) served from
 NVIDIA's own servers:
     $2
 They are NOT part of this project and are never redistributed by it. They are covered by NVIDIA's licence terms. Read them first:
 EOF
   for u in "${FETCH_EULA_URLS[@]}"; do printf '    %s\n' "$u"; done
   cat <<EOF
-(the first two are the NVIDIA Driver License Agreement shipped with L4T R35.6.5 and R36.5; the third is the CUDA Toolkit EULA; URLs last seen working
+(the first two are the NVIDIA Driver License Agreement shipped with L4T R35.6.5 and R36.5; the remaining links are CUDA, cuDNN and Nsight EULAs; URLs last seen working
  $FETCH_EULA_LAST_SEEN by the authors; if one has moved, find the agreement on developer.nvidia.com)
 docs/ship/LICENSES.md of this tree says what each downloaded file is and under which terms it is used.
 By continuing you confirm that you have read those terms and accept them on your own behalf. The acknowledgement is stored in
@@ -82,6 +86,14 @@ fetch_record_ack() { # VIA VENDOR-HOSTS
     echo "vendor_hosts=${2:-}"
     for u in "${FETCH_EULA_URLS[@]}"; do echo "eula_url=$u last_seen_by_authors=$FETCH_EULA_LAST_SEEN"; done
   } >"$XOS_ACK_FILE"
+}
+
+fetch_ack_current() {
+  local u
+  xos_nvidia_ack_ok || return 1
+  for u in "${FETCH_EULA_URLS[@]}"; do
+    grep -Fq "eula_url=$u " "$XOS_ACK_FILE" || return 1
+  done
 }
 
 cmd_fetch() {
@@ -133,7 +145,7 @@ cmd_fetch() {
   fi
 
   # 2. consent for NVIDIA bytes (before the first download)
-  if ((n_nv > 0)) && ! xos_nvidia_ack_ok; then
+  if ((n_nv > 0)) && ! fetch_ack_current; then
     if ((DRY)); then
       xos_info "(dry-run) $n_nv NVIDIA file(s) would need your licence acknowledgement first (--accept-nvidia-eula or the interactive prompt)"
     else
@@ -170,9 +182,13 @@ cmd_fetch() {
     if [[ -s $f ]]; then echo "fetch: $dest has the wrong sha256, removing"; rm -f "$f"; fi
     # a complete .part from an interrupted move/verify
     if [[ -s $part && $(xos_sha256 "$part") == "$sha" ]]; then mv "$part" "$f"; n_new=$((n_new + 1)); echo "fetch: $dest (completed from .part)"; continue; fi
-    # a .part that is already as large as the pin but wrong cannot be resumed (the server answers 416): start over
-    if [[ -s $part ]] && (($(wc -c <"$part") >= size)); then rm -f "$part"; fi
-    echo "fetch: $dest ($((size / 1048576 + 1)) MiB) <- ${url%%\?*}"
+    # An unknown-size partial cannot be distinguished from a complete corrupt file.
+    if [[ -s $part ]] && { [[ ! $size =~ ^[0-9]+$ ]] || (($(wc -c <"$part") >= size)); }; then rm -f "$part"; fi
+    if [[ $size =~ ^[0-9]+$ ]]; then
+      echo "fetch: $dest ($((size / 1048576 + 1)) MiB) <- ${url%%\?*}"
+    else
+      echo "fetch: $dest (size unknown) <- ${url%%\?*}"
+    fi
     if ! curl "${copts[@]}" --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 20 -C - -o "$part" "$url"; then
       echo "fetch: download of $url failed (the partial file is kept, re-run to resume)" >&2
       n_bad=$((n_bad + 1))

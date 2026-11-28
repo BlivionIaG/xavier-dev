@@ -8,7 +8,7 @@ Evidence key: `R<NN>` = `docs/research/omarchy-port/<NN>-*.md`, `ADR` = `docs/de
 No. Nothing has been published, pushed, forked or uploaded anywhere; this tree exists only on the maintainers' machines. Going public needs a new explicit decision by the owner (ADR 0017 open question 1, ADR 0015). If you have it, it was handed to you privately.
 
 **What is it, in one sentence?**
-A reproducible recipe that turns a Jetson AGX Xavier devkit into an Arch Linux ARM machine with the Omarchy desktop, a mainline 6.18 LTS kernel plus NVIDIA's out-of-tree R36.5 GPU stack, CUDA 12.6 (12.2 on the stock-kernel boot), Docker and a firewall (`docs/status/CURRENT.md`, `docs/projects/omarchy-xavier.md`).
+A reproducible recipe (v0.2.0) that turns a Jetson AGX Xavier devkit into an Arch Linux ARM machine with the Omarchy desktop, a mainline `7.3.6-xavier1-gpu` (+ `dla.dtb`) kernel (`6.18.63-xavier3-gpu` kept as `arch-mainline-L4-prev`) plus NVIDIA's out-of-tree R36.5 GPU stack, pure CUDA 12.6.85, open-source NVML, Docker + rootless Podman 6.2.1 (CDI), isolated R36 Vulkan 1.3.251 compute, and a firewall (`docs/status/CURRENT.md`, `docs/projects/omarchy-xavier.md`).
 
 **Is it affiliated with Omarchy, NVIDIA or Arch Linux ARM?**
 No. "Omarchy" is a registered mark of its owner (USPTO Reg. 8250209, Omacom Foundation); this project is an unofficial downstream layer and must not be presented as Omarchy (ADR 0015 Risks). NVIDIA, Jetson, L4T and CUDA are NVIDIA's marks; Arch Linux ARM is a separate project. Licences: [LICENSES.md](LICENSES.md).
@@ -39,13 +39,14 @@ The devkit has none; no USB dongle was tested (FEAT N05).
 ## Software choices
 
 **Why Arch Linux ARM and a mainline kernel instead of JetPack?**
-JetPack 5 means Ubuntu 20.04 on a 5.10 kernel with security debt (6,142 known CVEs against 5.10.216, EOL December 2026; FEAT K02, X08). The project runs mainline 6.18 LTS (supported to December 2028) and carries NVIDIA's R36.5 GPU stack out of tree (ADR 0008, 0009, FEAT K01).
+JetPack 5 means Ubuntu 20.04 on a 5.10 kernel with security debt (6,142 known CVEs against 5.10.216, EOL December 2026; FEAT K02, X08). The project defaults to mainline `7.3.6-xavier1-gpu` (+ `dla.dtb`, with `6.18.63-xavier3-gpu` LTS kept as `L4-prev` and `7.3.6-xavier4k-gpu` for `64 KiB` GDS on `L5`) and carries NVIDIA's R36.5 GPU stack out of tree (ADR 0008, 0009, FEAT K01, K09, R50-R51).
 
 **Is the GPU used for the desktop?**
-By default no: Hyprland runs on the CPU (llvmpipe), at 1080p60 (FEAT D06). An opt-in, experimental session puts only the compositor on the GPU (ADR 0016, FEAT D09). Chromium and GL clients still draw on the CPU unless you opt in further (Chromium on the GPU needs two switch files; its GPU sandbox can stay on, ADR 0016, report 33 §16, `[TESTED on our board]`, package not yet installed there).
+By default no: Hyprland runs on the CPU (llvmpipe), at 1080p60 (FEAT D06). An opt-in, experimental session puts only the compositor on the GPU (ADR 0016, FEAT D09). Chromium and GL clients still draw on the CPU unless you opt in further (`chromium-gpu` + `chromium-gpu-sandbox` with `libgpuc-fdbroker.so` passed on `7.3.6-xavier1-gpu`, ANGLE/WebGL2, `Seccomp=2`, ADR 0016, FEAT D10, R53).
 
-**Which CUDA?**
-12.2.140 (nvcc for sm_72), cuBLAS 12.2.5.6; the driver reports 12060. **No cuDNN and no TensorRT** for CUDA 12 on this stack (FEAT CU11), so GPU PyTorch/ONNX convolutions are blocked; GPU inside containers is untested (FEAT C04). A sample llama.cpp result: Qwen3-8B Q4_K_M about 150 tok/s prompt, 8.8 tok/s generation at the stock desktop power mode (`docs/status/cuda.md`).
+**Which CUDA, and what about CUDA 13?**
+**Current native stack — Pure CUDA 12.6.85:** L4 runs pure CUDA 12.6.85 natively on Tegra R36.5.2 UMD (`driver 12060`, `sm_72` GV11B; legacy CUDA 12.2.2 was retired and uninstalled from L4 in R53, freeing `4.2 GiB`, and remains only as a stock `primary` fallback recipe). cuBLAS 12.6.1.4, cuFFT, cuRAND, cuSPARSE, cuSOLVER, cuDNN 9.10.2, Nsight Systems/Compute, `xavier_lite` (`sm_72` W4A16 server), open-source NVML (`xavier_os/nvml/`), ONNX Runtime 1.22.0 CUDA EP, OpenCV 4.11 CUDA, and Docker/Podman GPU CDI all run on this stack; TensorRT 10.3/10.4 still fail on T194 (legacy TRT 8.5.2/8.6.2 runs GPU/DLA engines). Sample llama.cpp result: Qwen3-8B Q4_K_M about `149.30` tok/s prompt, `8.74` tok/s generation at the stock desktop power mode (`docs/status/cuda.md`, R50).
+**Future CUDA 13 compatibility path (`volta-forever` & `nvdriver`):** upstream NVIDIA CUDA 13.x drops Volta (`sm_70`/`sm_72`) while Tegra R36 L4T UMD stays pinned at `12060`. The `volta-forever` Xavier port bridges future CUDA 13 workloads (`libcudart.so.13`, `libcublas.so.13`, `libcublasLt.so.12->13`, `libcufft.so.12`, etc. forwarded to `/usr/local/cuda-12.6/lib64`; PTX `8.7+` / `sm_75+` lowering such as `tanh.approx.f32` down to `sm_72` / PTX `8.5`; `sm_75` cubin SASS translation; and `LD_AUDIT` driver/NVML spoofing). Explicit limits: no native FP8, TMAs, or Ampere/Hopper+ hardware instructions on GV11B; for newer discrete hardware, the `nvdriver` ARM64 port supports a discrete PCIe GPU in the DevKit's PCIe x16 slot only (never the built-in GV11B).
 
 **Can I use MAXN or `jetson_clocks`?**
 Not tested and not approved (FEAT P05). The GPU clock cap and EMC pin reproduce the stock 15 W desktop mode.

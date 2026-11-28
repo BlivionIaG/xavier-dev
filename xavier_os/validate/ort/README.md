@@ -63,7 +63,7 @@ Arch's g++-12 driver does not pull the outline-atomics helpers out of `libgcc.a`
 loads with an undefined `__aarch64_swp4_sync`). Source tree default `/var/tmp/ort-src`, build directory
 `/var/tmp/ort-build`; a source tree whose patches match is reused and the build directory is incremental
 (`--clean` starts over). The install prefix must be writable by the invoking user: the script stops early with
-the `install -d` command to run when it is not (the board's `/opt/ort-1.22-cuda` was chowned to `user`).
+the `install -d` command to run when it is not (the board's `/opt/ort-1.22-cuda` was chowned to `<USER>`).
 
 Measured on the board: 6 h 35 min for the C-API-only build and 7 h 15 min for the wheel build (the pybind
 switch changes compile definitions, so the core objects recompile), both at `-j4` in `MODE_15W_DESKTOP`

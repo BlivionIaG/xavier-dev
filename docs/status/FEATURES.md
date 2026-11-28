@@ -6,13 +6,13 @@ Default boot entry `arch-mainline-L4` = mainline **7.3.6-xavier1-gpu** (`4 KiB` 
 Upstream plan: hybrid, private first (ADR 0015, Accepted-private-first; report 29). **The earlier 12 h 6.18 soak remains INCOMPLETE (`CURRENT.md`).**
 Current target: mainline **`7.3.6`** (`4 KiB` DEFAULT + `64 KiB` GDS L5; [R50][R50], [R51][R51], [R52][R52], [R53][R53]). **CUDA 12.6 is the default CUDA feature** (details per library: [`cuda.md`](./cuda.md)).
 
-## Counts (rows by status, 167 rows, 2026-11-28)
+## Counts (rows by status, 169 rows, 2026-11-28)
 
 Counted with `grep -cE '^\| [A-Z]+[0-9]+ \|.*\| <STATUS> \|' docs/status/FEATURES.md` on the 19 numbered tables below (re-run it after any status change; no hand arithmetic).
 
 | WORKS | WORKS-WITH-CAVEAT | BROKEN | BLOCKED | NOT-TESTED | NOT-PLANNED | Total |
 |---|---|---|---|---|---|---|
-| 72 | 51 | 4 | 1 | 27 | 12 | 167 |
+| 72 | 52 | 4 | 1 | 28 | 12 | 169 |
 
 `BLOCKED` = tested and found unreachable for a documented reason that is outside this board's control (a
 dependency that does not exist for the target); it is not a caveat and not an untested row. `CU35` (TensorRT-LLM) requires `sm_80+` MMA instructions absent on Volta `GV11B sm_72`.
@@ -317,6 +317,8 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 | CU30 | CUDA runtime + driver API surface that frameworks rely on: pitched `cudaMemcpy2D`, `cudaMemsetAsync`, texture objects, `cudaGraphExecUpdate`, 4 host threads with their own streams, `cudaDeviceReset`; driver API primary-context retain/push across threads, `cuMemcpy2D`, `cuMemsetD32Async`, `cuStreamWriteValue32`/`WaitValue32` ordering, an explicit memory pool and `cuGetProcAddress` | WORKS | L4 | `CUDX-28` PASS on the shipped 12.2 stack (2026-11-23, `6.18.63-xavier3-gpu`) and on CUDA 12.6 (64 KiB test kernel); `CUDX-30` PASS on 12.2 (driver API 12060, cc 7.2; 2026-11-23) | Management/device-side variants and graph device launch are outside this row | [cuda.md §2a](./cuda.md), [`cuda-evidence/20261123T220712Z-*`](./cuda-evidence/20261123T220712Z-6.18.63-xavier3-gpu-mainline-l4-cuda-extended.tsv) |
 | CU32 | cuDSS-compatible sparse direct solver (`xavier_os/cudss`) | WORKS-WITH-CAVEAT | L4 | an independent implementation of the cuDSS 0.5 interface (31 entry points) over the `sm_72` Cholesky/LDLᵀ core: NVIDIA's own 0.5 sample compiles against our header and prints `Example PASSED` (the vendor library returned zeros on this board), and `t_cudss_abi` passes 34 checks (SPD, SYMMETRIC, GENERAL, 64-bit indices, refactorization, data/inertia, error codes). real CSR f32/f64, int32 or int64, SPD (Cholesky), SYMMETRIC (LDL^T) and GENERAL (cuSOLVER host sparse LU, no factor reuse); Hermitian/complex/batches/hybrid-memory/distributed are `NOT_SUPPORTED`, and device pointers are bridged through the host (correct, not performance-competitive) | [ADR 0023](../decisions/0023-cudss-compatible-shim.md), [R41] |
 | CU34 | OpenCV with CUDA (4.11.0, contrib CUDA modules, cuDNN) | WORKS-WITH-CAVEAT | L4 | built on the board against CUDA 12.6 + cuDNN 9.10.2 (`/opt/opencv-cuda-4.11`, sm_72); `run_opencv_cuda_check.sh` PASSES: `cv::cuda::add` 0, GaussianBlur 2, `cv::cuda::resize` 1080p->540p 1, and the `dnn` CUDA backend matches the CPU backend on the same ONNX graph to 4.5e-08 (2026-11-24, [R42](../research/omarchy-port/42-opencv-cuda-126-20261124.txt)) | not the default 12.2 environment (no CUDA OpenCV there); the install carries a local fix for OpenCV 4.11's contrib CUDA resize, which ignored LINEAR/CUBIC interpolation when downscaling and returned nearest-neighbour samples (`xavier_os/validate/opencv/patches/0001-cuda-resize-pixel-center.patch`); one build, one board | [R42](../research/omarchy-port/42-opencv-cuda-126-20261124.txt), [cuda.md](./cuda.md) |
+| CU36 | Future CUDA 13 compatibility shim (`xavier_os/ports/volta-forever`, `BlivionIaG/volta-forever@e9cb5376`) | WORKS-WITH-CAVEAT | L4 | Ported to `aarch64`, R36 `12060`, `sm_72`, CUDA `12.6.85`, installed at `/opt/volta-forever` (`/usr/local/bin/vf`); `cargo test --workspace` PASS, 9 CUDA 13 forwarders (`2996/2996` exports -> `/usr/local/cuda-12.6/lib64`), `test_xavier_sm72.sh` live PASS on `7.3.6-xavier1-gpu` (`tanh.approx.f32` `sm_75->sm_72` `max_err=1.095e-07`, `sm_75` cubin SASS `e_flags=0x4b0548` `errs=0`, `libcudart.so.13`+`libcublas.so.13` SGEMM exact, `VF_CAPABILITY=8.0` NVML spoof, `libnvJitLink.so.13`) | Software emulation only within Volta ISA bounds (no native FP8, TMAs, or `sm_80+` hardware ops; no bf16 cuBLAS variants); full downstream CUDA 13 app (e.g. full `vllm-main`) runtime unbenchmarked | [R54](../research/omarchy-port/54-hobbyist-dist-volta-forever-nvdriver.md), [R55](../research/omarchy-port/55-distribution-v020-volta-forever-nvdriver.md), [cuda.md](./cuda.md) |
+| CU37 | ARM64 PCIe eGPU driver port (`xavier_os/ports/nvdriver`, `QuixiAI/nvdriver@4e77c1b9`) for DevKit x16 slot | NOT-TESTED | - | `build_check.sh` PASS: `cargo test --workspace` (`852` lib + integration tests), `test_pci_bridge.sh` (`95` mock checks), `aarch64-unknown-none` `no_std` staticlib compile + `check_kernel_module.py --object-only` binary hygiene PASS (`largest_stack=1040`, zero FP/NEON/unwind), `ioctl_policy.h` LP64 GCC `-Werror` PASS | Discrete PCIe GPU in DevKit x16 slot ONLY (never built-in `GV11B`); Linux `7.3.6` Kbuild `.ko` link (`KERNEL_SRC` headers absent) and live PCIe eGPU silicon remain untested | [R54](../research/omarchy-port/54-hobbyist-dist-volta-forever-nvdriver.md), [R55](../research/omarchy-port/55-distribution-v020-volta-forever-nvdriver.md), [cuda.md](./cuda.md) |
 
 ## Stale or contradicted documents (do not trust over the rows above)
 
@@ -362,3 +364,5 @@ Catalogue note: the `GPU-*` rows are `stock` only (never selected on L4) and `BO
 [R51]: ../research/omarchy-port/51-7.3-default-podman-nvml.md
 [R52]: ../research/omarchy-port/52-fix-broken-and-caveats.md
 [R53]: ../research/omarchy-port/53-optimize-omarchy-cuda126-kernel73.md
+[R54]: ../research/omarchy-port/54-hobbyist-dist-volta-forever-nvdriver.md
+[R55]: ../research/omarchy-port/55-distribution-v020-volta-forever-nvdriver.md

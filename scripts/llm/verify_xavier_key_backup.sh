@@ -5,7 +5,8 @@
 # Owner: Xavier backup workflow. Never print, commit, or transfer private key or password contents.
 set -euo pipefail
 umask 077
-[[ $# == 1 && -d $1 && -f $1/SHA256SUMS.build-host ]] || { echo 'usage: verify_xavier_key_backup.sh BACKUP_DIR' >&2; exit 2; }
+sums_name=${XAVIER_BACKUP_SUMS:-SHA256SUMS.builder}
+[[ $# == 1 && -d $1 && -f $1/$sums_name ]] || { echo 'usage: verify_xavier_key_backup.sh BACKUP_DIR' >&2; exit 2; }
 backup=$(cd "$1" && pwd -P)
 parent=$HOME/Backups
 [[ -d $parent && ! -L $parent ]] || { echo 'private backup parent unavailable' >&2; exit 2; }
@@ -13,10 +14,10 @@ tmp=$(mktemp -d "$parent/.xavier-key-restore.XXXXXXXX")
 cleanup() { rm -rf -- "$tmp"; }
 trap cleanup EXIT
 cp -pR "$backup"/. "$tmp"/
-[[ $(wc -l < "$tmp/SHA256SUMS.build-host") -eq 14 ]] || { echo 'unexpected original manifest size' >&2; exit 2; }
+[[ $(wc -l < "$tmp/$sums_name") -eq 14 ]] || { echo 'unexpected original manifest size' >&2; exit 2; }
 # Reject absolute, traversal and whitespace paths before allowing the checksum tool to open them.
-awk 'NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || $2 ~ /^\// || $2 ~ /(^|\/)\.\.(\/|$)/ {bad=1} END {exit bad}' "$tmp/SHA256SUMS.build-host" || { echo 'unsafe original manifest' >&2; exit 2; }
-(cd "$tmp" && shasum -a 256 -c SHA256SUMS.build-host)
+awk 'NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || $2 ~ /^\// || $2 ~ /(^|\/)\.\.(\/|$)/ {bad=1} END {exit bad}' "$tmp/$sums_name" || { echo 'unsafe original manifest' >&2; exit 2; }
+(cd "$tmp" && shasum -a 256 -c "$sums_name")
 key=$tmp/xavier-build/mainline/keys/modsign/xavier-module-signing.pem
 cert=$key.crt
 fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':')

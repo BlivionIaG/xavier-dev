@@ -48,7 +48,7 @@ build_pkgs_without_desktop() {
   printf '%s\n' "${out# }"
 }
 
-# The release string is your own (XOS_LOCALVERSION, default -xavier1; the authors boot -xavier3). The gpu profile uses the display OOT set (OOT_DISPLAY=1): the recipe of
+# The release string is your own (XOS_LOCALVERSION, default -xavier1; on 7.3.6 the authors boot 7.3.6-xavier1-gpu, with 6.18.63-xavier3-gpu as L4-prev). The gpu profile uses the display OOT set (OOT_DISPLAY=1): the recipe of
 # kernel-mainline/MANIFEST.md 5f / ADR 0017 D2, the same as `make kernel-mainline-gpu`. NOT `make kernel-mainline`, which builds the compute-only OOT set.
 build_kernel() { # KERNEL PROFILE
   local mode=$1 profile=$2

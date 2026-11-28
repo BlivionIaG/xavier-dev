@@ -49,7 +49,7 @@ init_template() {
 #XOS_SERIAL_DEVICE=
 #XOS_PEER_SSH=
 
-# Kernel LOCALVERSION suffix of the kernel you build (the release becomes 6.18.63<suffix>-gpu).
+# Kernel LOCALVERSION suffix of the kernel you build (the release becomes <KVER><suffix>-gpu, e.g. 7.3.6-xavier1-gpu or 6.18.63-xavier1-gpu).
 #XOS_LOCALVERSION=-xavier1
 # Per-board validation baselines written by 'xavier-os validate --capture-baseline' (default: baselines/ next to this file).
 #XAVIER_BOARD_BASELINES=

@@ -21,9 +21,11 @@ flowchart TD
     LBL --> KRN
     KRN{"which kernel?"}
     KRN -- "primary / arch-usb" --> STOCK["stock 5.10.216-tegra + stock initrd<br/>R35.6.5 userland"]
-    KRN -- "arch-mainline-L4 / L5" --> MAIN["mainline 6.18.63-xavier3-gpu<br/>no initrd, root driver built in<br/>R36.5.2 userland chosen per boot"]
+    KRN -- "arch-mainline-L4 (DEFAULT)" --> MAIN["mainline 7.3.6-xavier1-gpu + dla.dtb<br/>(6.18.63-xavier3-gpu as L4-prev)<br/>no initrd, R36.5.2 userland"]
+    KRN -- "arch-mainline-L5 (opt-in GDS)" --> MAIN5["mainline 7.3.6-xavier4k-gpu (64 KiB)<br/>nvidia-fs.ko + xcufile"]
     STOCK --> SD["systemd: nv-update-verifier runs nvbootctrl verify<br/>retry counter restored to 3"]
     MAIN --> SD
+    MAIN5 --> SD
     EXT -. "load error only" .-> KP["falls back to the 'kernel' partition"]
     MAIN -. "boots, then hangs" .-> HANG["No fallback label.<br/>Every boot hangs until you pick another digit<br/>and cold power-cycle"]
 ```
@@ -44,8 +46,8 @@ flowchart LR
         R1["scripts, Makefile, lock/ pins,<br/>PKGBUILDs, kernel fragments and patch series,<br/>Ansible layer, validation suite, docs/ship"]
     end
     subgraph V["Vendors (you download; you accept their licences)"]
-        NV["NVIDIA CDN<br/>BSP, L4T debs, CUDA 12.2 + 12.6 debs<br/>(about 6 GB, sha256 pinned)"]
-        KO["kernel.org, GitHub, linux-firmware<br/>Ubuntu ports (gcc-12), mise, Omarchy source"]
+        NV["NVIDIA CDN<br/>BSP, L4T debs, CUDA 12.6 (+ legacy 12.2) debs<br/>(about 6 GB, sha256 pinned)"]
+        KO["kernel.org, GitHub, linux-firmware<br/>Ubuntu ports (gcc-12, glibc-dev), mise, Omarchy source"]
         AL["Arch Linux ARM mirror<br/>(no archive: pinned files may vanish)"]
     end
     subgraph T2["Tier 2: fetcher on YOUR machine"]
@@ -78,7 +80,7 @@ flowchart TB
     subgraph Local["[xavier-os] local repo, /var/lib/xavier-repo<br/>built by you, SigLevel Optional (unsigned)"]
         L35["l4t 35.6.5 userland<br/>(stock-kernel label)"]
         L36["l4t-r36 36.5.2 userland<br/>(mainline -gpu labels)<br/>xavier-userland-select picks one per boot"]
-        CU["CUDA 12.2 + 12.6 toolkits (gcc12 repack),<br/>cuda-compat, xavier-cuda-env<br/>(12.6 default on -gpu boots, ADR 0024)"]
+        CU["Pure CUDA 12.6.85 (gcc12 + glibc-dev repack),<br/>cuDNN 9.10.2, xavier-cuda-env<br/>(12.2 retired from L4, ADR 0024 + R53)"]
         OM["omarchy-desktop, omarchy-jetson-platform<br/>Omarchy 4.5.0 base + 12 downstream patches"]
     end
     subgraph Up["[omarchy] repo, appended LAST"]
@@ -102,7 +104,7 @@ Sources: `xavier_os/kernel-mainline/README.md` and `MANIFEST.md`, REPRO "New key
 
 ```mermaid
 flowchart LR
-    SRC["kernel.org linux 6.18.63 (PGP-verified)"] --> PATCH["patch series + config fragments<br/>(DT, hardening, nvgpu hooks)"]
+    SRC["kernel.org linux 7.3.6 / 6.18.63 (PGP-verified)"] --> PATCH["patch series + config fragments<br/>(DT, hardening, nvgpu hooks)"]
     OOT["OE4T nvidia-kernel-oot<br/>R36.5 host1x, nvmap, nvgpu, tegra-drm<br/>pinned revisions, GPL-2.0"] --> OPATCH["patch series for mainline"]
     KEYGEN["build.sh keygen<br/>YOUR module-signing key<br/>(0600, never leaves the builder)"]
     PATCH --> BUILD["docker build, amd64 cross compiler<br/>about 63 min at 4 CPUs"]
@@ -166,15 +168,21 @@ Sources: FEAT sections C, D, G, O, `docs/status/CURRENT.md`, ADR 0016.
 
 ```mermaid
 flowchart TB
-    KL["mainline 6.18.63-xavier3-gpu, module signing enforced"] --> GL["xavier-gpu-load.service<br/>ordered load: host1x, nvmap, nvgpu, tegra-drm<br/>GPU clock cap + EMC pin units"]
-    GL --> CUDA["CUDA 12.6 on R36.5.2 libcuda<br/>(use xavier-cuda-env; --cuda 12.2 to escape)"]
+    KL["mainline 7.3.6-xavier1-gpu + dla.dtb<br/>module signing enforced, DT MAC"] --> GL["xavier-gpu-load.service<br/>ordered load: host1x, nvmap, nvgpu, nvdla, tegra-drm<br/>GPU clock cap + EMC pin units"]
+    GL --> CUDA["Pure CUDA 12.6.85 on R36.5.2 UMD (12060)<br/>+ open-source NVML + isolated R36 Vulkan 1.3.251<br/>(+ volta-forever port for CUDA 13 workloads)"]
     GL --> DRM["tegra-drm: HDMI scanout, CMA 512M pool"]
     DRM --> SDDM["SDDM autologin<br/>only on 'xavier' kernels"]
     SDDM --> HYPR["Hyprland (Omarchy 4.5.0)<br/>CPU rendering (llvmpipe) by default"]
-    SDDM -. "opt-in, experimental (ADR 0016)" .-> HG["compositor on the GPU<br/>clients still on the CPU"]
-    KL --> DOCK["Docker (iptables backend), ufw"]
+    SDDM -. "opt-in, experimental (ADR 0016)" .-> HG["compositor on the GPU + chromium-gpu<br/>X11 GLX clients still on CPU"]
+    KL --> DOCK["Docker 29.10.1 + Podman 6.2.1 (CDI/NVML parity)<br/>ufw + xavier-cve-watch.timer + 200M journald cap"]
     KL --> VER["nv-update-verifier: resets the retry counter"]
 ```
+
+### Native CUDA 12.6.85 vs future CUDA 13 compatibility (`volta-forever` & `nvdriver`)
+
+- **Native stack:** `7.3.6-xavier1-gpu` runs pure CUDA 12.6.85 natively on Tegra R36.5.2 UMD (`driver 12060`, `sm_72` GV11B; legacy CUDA 12.2.2 is removed from L4).
+- **Future CUDA 13 bridge (`volta-forever`):** because upstream CUDA 13.x drops Volta (`sm_70`/`sm_72`) while Tegra R36 L4T UMD stays pinned at `12060`, the `volta-forever` port forwards CUDA 13 libraries (`libcudart.so.13`, `libcublas.so.13`, `libcublasLt.so.12->13`, `libcufft.so.12`, etc.) to `/usr/local/cuda-12.6/lib64`, lowers `PTX 8.7+`/`sm_75+` instructions (such as `tanh.approx.f32`) to `sm_72`/PTX `8.5`, translates `sm_75` cubin SASS, and spoofs driver/NVML versions via `LD_AUDIT`.
+- **Hardware boundaries:** software translation cannot provide native FP8, TMAs, or Ampere/Hopper+ hardware instructions. The separate `nvdriver` ARM64 port supports a discrete PCIe GPU in the DevKit's PCIe x16 slot only (not the built-in GV11B).
 
 ## 7. Where things live
 

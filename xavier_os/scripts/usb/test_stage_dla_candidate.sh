@@ -61,7 +61,7 @@ L5=arch-mainline-L5
 L5_BEGIN='# BEGIN xavier-arch-mainline-L5'
 L5_END='# END xavier-arch-mainline-L5'
 VIDEO='video=HDMI-A-1:1920x1080@60'                        # L4 extra arg: L5 must carry L4's cmdline, extra arg included
-PU=a0000000-0000-4000-8000-000000000017                    # synthetic NVMe root PARTUUID
+PU=a0000000-0000-4000-8000-000000000001                    # synthetic NVMe root PARTUUID
 # what may legitimately remain after remove: the backups apply_extlinux_label.sh makes next to extlinux.conf (never our state)
 LEFTOVER_RE='^\./boot/extlinux/extlinux\.conf\.xavier-prev-'
 ERR_RE='extlinux|changed|altered|differ|modified|state|checksum|hash|drift|own'

@@ -18,6 +18,11 @@ PRIVATE_IP value 10.0.2.2
 PRIVATE_IP value 10.0.2.3
 # a software version that looks like an address: libcurand 10.3.3.141 (CUDA 12.2.2 package versions; appears in deb file names)
 PRIVATE_IP value 10.3.3.141
+# a software version that looks like an address: libcurand-12-6 10.3.7.37 (CUDA 12.6.85 package versions; appears in PKGBUILD/inputs.lock)
+PRIVATE_IP value 10.3.7.37
+# software versions that look like addresses: TensorRT 10.4.0.26 and 10.3.0.26 (appear in scripts/llm/ TensorRT probe scripts)
+PRIVATE_IP value 10.4.0.26
+PRIVATE_IP value 10.3.0.26
 
 # --- MAC addresses that are not a device -------------------------------------------------------------------------------------------
 MAC value 00:00:00:00:00:00
