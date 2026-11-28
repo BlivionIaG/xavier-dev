@@ -15,7 +15,7 @@ The goal: a board whose vendor support has stopped should still run current soft
 | Sparse direct solver | independent cuDSS 0.5-compatible library (`libcudss.so.0`, 31 entry points) | `xavier_os/cudss/` | `./build.sh` |
 | GPU storage | open-source cuFile/GDS path (`xcufile` + `nvidia-fs` on 64 KiB L5) | `xavier_os/gds/xcufile/`, `kernel-mainline/build_nvfs_73.sh` | `make` in `xcufile` |
 | CUDA 13 compatibility port | `volta-forever` shim (soname forwarding, PTX lowering, `sm_75` cubin translation, `LD_AUDIT` spoofing) | `xavier_os/ports/volta-forever/` | see `volta-forever` port README |
-| Discrete PCIe eGPU port | `nvdriver` ARM64 open-gpu-kernel-modules port for discrete PCIe GPUs in the DevKit x16 slot only | `xavier_os/ports/nvdriver/` | see `nvdriver` port README |
+| ARM64 + internal `GV11B` `nvdriver` port | `QuixiAI/nvdriver` ARM64 dual-bus port: discrete PCIe eGPU + Tegra194 `GV11B` platform/sysmem HAL + live `gv11b_bridge/` compute runner (zero `libcuda`) | `xavier_os/ports/nvdriver/` | `build_check.sh` / `gv11b_bridge/run_live_gv11b.sh` |
 | Validation | replayable suites: 139-check base suite, `cuda-extended`, `cudss` ABI test, kernel/desktop tiers | `xavier_os/validate/`, `xavier_os/cudss/tests/` | `run.sh`, `build.sh` |
 
 ## Current native stack vs future CUDA 13 compatibility path
@@ -26,7 +26,7 @@ The goal: a board whose vendor support has stopped should still run current soft
    - PTX `8.7+` / `sm_75+` lowering (such as `tanh.approx.f32`) down to `sm_72` / PTX `8.5`;
    - `sm_75` cubin SASS translation; and
    - `LD_AUDIT` driver and NVML version spoofing.
-3. **Explicit boundaries & hardware escape hatch:** software translation cannot supply missing silicon units — there is **no native FP8, no TMAs, and no Ampere/Hopper+ hardware instructions** on GV11B (`sm_72`). When a workload genuinely requires newer GPU hardware, the separate **`nvdriver` ARM64 port** targets a discrete PCIe GPU installed in the DevKit's PCIe x16 slot only (never the built-in GV11B).
+3. **Explicit boundaries & hardware escape hatch:** software translation cannot supply missing silicon units — there is **no native FP8, no TMAs, and no Ampere/Hopper+ hardware instructions** on GV11B (`sm_72`). For open Rust GPU driver control, the separate **`nvdriver` ARM64 port** supports both (a) discrete PCIe GPUs in the DevKit's PCIe x16 slot (`0001`), and (b) Xavier's internal `GV11B` (`0002` `VoltaIntegrated` sysmem MMU + `nvidia,gv11b` platform HAL + live `gv11b_bridge/` driving `nv_rs_core` compute directly over `/dev/nvgpu/igpu0/*` + `/dev/nvmap` with zero `libcuda.so.1`; standalone `.ko` swap still requires kernel headers/signing keys).
 
 Every native piece builds **on the board, from source or from pinned packages**, with the exact commands in the tables above; compiled artefacts are `sm_72`-only (`cuobjdump -lelf` is part of the checks), and results are recorded with source and binary hashes under `docs/research/`.
 
@@ -52,4 +52,4 @@ For the desktop + CUDA stack the entry points are `xavier_os/ship/xavier-os` (`d
 
 - The cuDSS-compatible library is **our** implementation: correct against independent references on this board, not NVIDIA's numerics, and not performance-competitive (device data is bridged through the host in phase 1).
 - Single board only: no independent-board validation, no multi-node.
-- TensorRT 10.3/10.4 staged builds fail on T194; `volta-forever` cannot emulate FP8/TMA/Ampere+ instructions; `nvdriver` is strictly for a discrete PCIe GPU in the DevKit x16 slot, not the built-in GV11B.
+- TensorRT 10.3/10.4 staged builds fail on T194; `volta-forever` cannot emulate FP8/TMA/Ampere+ instructions; `nvdriver` `gv11b_bridge/` executes `nv_rs_core` Volta compute live on internal `GV11B` over `nvgpu`/`nvmap`, while standalone `nvidia_rs.ko` Kbuild loading and discrete PCIe eGPUs remain untested without kernel headers/signing key/PCIe card.
