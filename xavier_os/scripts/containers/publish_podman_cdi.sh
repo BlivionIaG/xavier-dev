@@ -53,6 +53,18 @@ if os.path.exists(smi):
             "options": ["ro", "nosuid", "nodev", "rbind", "rprivate"],
         })
 
+emc_pin = "/etc/xavier/emc-pin.conf"
+if os.path.exists(emc_pin):
+    cedits = data.setdefault("containerEdits", {})
+    mounts = cedits.setdefault("mounts", [])
+    host_emc = os.path.realpath(emc_pin)
+    if not any(m.get("containerPath") == emc_pin for m in mounts):
+        mounts.append({
+            "hostPath": host_emc,
+            "containerPath": emc_pin,
+            "options": ["ro", "nosuid", "nodev", "rbind", "rprivate"],
+        })
+
 with open(dst, "w", encoding="utf-8") as f:
     json.dump(data, f, separators=(",", ":"))
     f.write("\n")
