@@ -31,7 +31,7 @@
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned int g_init_count = 0;
 static void *g_libcuda = NULL;
-static char g_uuid[NVML_DEVICE_UUID_BUFFER_SIZE] = "GPU-a0000000-0000-4000-8000-000000000015";
+static char g_uuid[NVML_DEVICE_UUID_BUFFER_SIZE] = "GPU-00000000-0000-0000-0000-000000000000";
 
 static int read_text_file(const char *path, char *buf, size_t sz) {
   FILE *f = fopen(path, "r");
