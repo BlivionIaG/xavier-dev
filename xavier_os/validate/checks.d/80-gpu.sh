@@ -4,8 +4,17 @@
 
 # every CUDA command gets a timeout (xrun's own timeout does not apply to shell functions); XV_TIMEOUT overrides the 300 s default
 CUDA_ENV() {
-  if command -v cuda-12.2-env >/dev/null 2>&1; then timeout "${XV_TIMEOUT:-300}" cuda-12.2-env "$@"
-  else timeout "${XV_TIMEOUT:-300}" env "LD_LIBRARY_PATH=/usr/local/cuda-12.2/compat:/usr/local/cuda-12.2/lib64" "$@"; fi
+  local root compat
+  if command -v xavier-cuda-env >/dev/null 2>&1; then
+    timeout "${XV_TIMEOUT:-300}" xavier-cuda-env "$@"
+  elif command -v cuda-12.2-env >/dev/null 2>&1; then
+    timeout "${XV_TIMEOUT:-300}" cuda-12.2-env "$@"
+  else
+    root=$(bl cuda.root 2>/dev/null) || root=/usr/local/cuda-12.6
+    compat=
+    [[ -d $root/compat ]] && compat="$root/compat:"
+    timeout "${XV_TIMEOUT:-300}" env "LD_LIBRARY_PATH=${compat}$root/lib64" "$@"
+  fi
 }
 
 # cuda_sanity: build (once per boot, cached under /var/tmp) and run data/cuda_sanity.cu; prints DEVICE/VECADD/SGEMM lines
@@ -13,7 +22,7 @@ cuda_sanity() {
   local exe out cc=()
   exe=/var/tmp/xavier-validate-cuda_sanity-$(sha_of "$DATA_DIR/cuda_sanity.cu" | cut -c1-12)
   if [[ ! -x $exe ]]; then
-    # CUDA 12.2 refuses gcc > 12 (Arch ships gcc 16): the packaged gcc12 is the host compiler (as in phase_a_tests.sh and llama.cpp)
+    # CUDA 12.x refuses gcc > 12 (Arch ships gcc 16): the packaged gcc12 is the host compiler
     command -v g++-12 >/dev/null 2>&1 && cc=(-ccbin g++-12)
     out=$(CUDA_ENV nvcc "${cc[@]}" -arch=sm_72 -O2 -o "$exe.tmp" "$DATA_DIR/cuda_sanity.cu" -lcublas 2>&1) ||
       { echo "BUILD FAILED: $(printf '%s' "$out" | grep -m1 -E 'error' | cut -c1-220)"; return 125; }
@@ -23,11 +32,14 @@ cuda_sanity() {
 }
 # llama_bench_run: llama-bench with the baseline flags on $XV_BENCH_MODEL
 llama_bench_run() {
-  local lb=${LLAMA_BENCH:-$(command -v llama-bench || true)} d
+  local lb=${LLAMA_BENCH:-$(command -v llama-bench || true)} d root compat
   [[ -x $lb ]] || { echo "llama-bench not found (set LLAMA_BENCH=/path/to/llama-bench)"; return 127; }
   d=$(dirname "$lb")
+  root=$(bl cuda.root 2>/dev/null) || root=/usr/local/cuda-12.6
+  compat=
+  [[ -d $root/compat ]] && compat="$root/compat:"
   # shellcheck disable=SC2046
-  CUDA_ENV env "LD_LIBRARY_PATH=$d:/usr/local/cuda-12.2/compat:/usr/local/cuda-12.2/lib64" "$lb" -m "$XV_BENCH_MODEL" $(bl bench.args)
+  CUDA_ENV env "LD_LIBRARY_PATH=$d:${compat}$root/lib64" "$lb" -m "$XV_BENCH_MODEL" $(bl bench.args)
 }
 # _sanity VAR: cached cuda_sanity output (checks run in subshells: the cache is a file)
 # rc: 0 = the program ran (its output says PASS/FAIL per test); 1 = could not build/run it at all
@@ -57,16 +69,18 @@ chk_GPU_02() {
 }
 
 chk_GPU_03() {
-  local o rc dq=
+  local o rc dq= root cver
   ((XV_GPU)) || { na "GPU workloads disabled (--no-gpu)"; return 0; }
+  root=$(bl cuda.root 2>/dev/null) || root=/usr/local/cuda-12.6
+  cver=$(bl cuda.version 2>/dev/null) || cver=12.6
   if ((!FIXTURE)); then
-    dq=${XAVIER_DEVICEQUERY:-$(command -v deviceQuery || find /usr/local/cuda-12.2/extras/demo_suite /usr/local/bin -maxdepth 1 -name deviceQuery 2>/dev/null | head -n1)}
+    dq=${XAVIER_DEVICEQUERY:-$(command -v deviceQuery || find "$root/extras/demo_suite" /usr/local/bin -maxdepth 1 -name deviceQuery 2>/dev/null | head -n1)}
     if [[ -n $dq && -x $dq ]]; then
       XV_TIMEOUT=120 xrun o CUDA_ENV "$dq"
       rc=$?
       [[ $o == *"Result = PASS"* ]] && ok "deviceQuery PASS" || bad "deviceQuery did not pass (rc $rc): $(printf '%s' "$o" | tail -2 | tr '\n' ' ')"
       [[ $o == *"Major/Minor version number:    7.2"* ]] && ok "sm_72 (7.2)" || bad "no 7.2 device in deviceQuery"
-      [[ $o == *"12.2 / 12.2"* ]] && ok "driver/runtime 12.2 / 12.2" || bad "driver/runtime is not 12.2 / 12.2 (compat libcuda not in use?)"
+      [[ $o == *"$cver / $cver"* ]] && ok "driver/runtime $cver / $cver" || bad "driver/runtime is not $cver / $cver"
       return 0
     fi
   fi
@@ -75,7 +89,7 @@ chk_GPU_03() {
   line=$(printf '%s\n' "$o" | grep '^DEVICE ' | head -1)
   sm=$(printf '%s' "$line" | sed -n 's/.* sm=\([0-9.]*\).*/\1/p'); drv=$(printf '%s' "$line" | sed -n 's/.* driver=\([0-9]*\).*/\1/p'); rt=$(printf '%s' "$line" | sed -n 's/.* runtime=\([0-9]*\).*/\1/p')
   [[ $sm == "$(bl cuda.sm)" ]] && ok "device sm_$sm" || bad "device sm '$sm' != $(bl cuda.sm)"
-  [[ $drv == "$(bl cuda.driver_version)" ]] && ok "driver version $drv (12.2 via compat)" || bad "driver version '$drv' != $(bl cuda.driver_version) (11040 = compat not in use)"
+  [[ $drv == "$(bl cuda.driver_version)" ]] && ok "driver version $drv ($cver)" || bad "driver version '$drv' != $(bl cuda.driver_version)"
   [[ $rt == "$(bl cuda.driver_version)" ]] && ok "runtime version $rt" || bad "runtime version '$rt'"
 }
 
@@ -87,15 +101,16 @@ chk_GPU_04() {
 }
 
 chk_GPU_05() {
-  local o lib real n want
+  local o lib real n want root
   ((XV_GPU)) || { na "GPU workloads disabled (--no-gpu)"; return 0; }
   want=$(blr cuda.cublas_version) || return 0
-  lib=$R/usr/local/cuda-12.2/targets/aarch64-linux/lib/libcublas.so.12
+  root=$(bl cuda.root 2>/dev/null) || root=/usr/local/cuda-12.6
+  lib=$R$root/targets/aarch64-linux/lib/libcublas.so.12
   real=$(readlink -f "$lib" 2>/dev/null)
   [[ ${real##*/} == "libcublas.so.$want" ]] && ok "libcublas $want" || bad "libcublas resolves to '${real##*/}', expected libcublas.so.$want"
   XV_ERR=0 xrun o cuobjdump --list-elf "$lib"
   case $? in
-    127) na "cuobjdump not installed (cuda-tools-12-2)" ;;
+    127) na "cuobjdump not installed (cuda-toolkit)" ;;
     *) n=$(count_matches "$o" 'sm_72'); ((n > 0)) && ok "libcublas has $n sm_72 ELF members" || bad "libcublas has no sm_72 ELF" ;;
   esac
   _sanity o || { na "cuda_sanity could not run"; return 0; }
@@ -128,11 +143,11 @@ chk_GPU_07() {
 
 chk_GPU_08() {
   local o root want
-  root=$(bl cuda.root) || root=/usr/local/cuda-12.2
+  root=$(bl cuda.root) || root=/usr/local/cuda-12.6
   want=$(blr cuda.nvcc_release) || return 0
   XV_ERR=0 xrun o "$root/bin/nvcc" --version
   case $? in
-    127) bad "$root/bin/nvcc missing (cuda-nvcc-12-2 not installed)" ;;
+    127) bad "$root/bin/nvcc missing (cuda nvcc package not installed)" ;;
     *) [[ $o == *"release $(bl cuda.version)"* && $o == *"$want"* ]] && ok "nvcc $want" || bad "nvcc is not $want: $(printf '%s' "$o" | tail -1)" ;;
   esac
 }

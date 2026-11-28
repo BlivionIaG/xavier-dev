@@ -30,7 +30,7 @@ Secrets stay out of git: the serial-console password (`~/xavier-build/usb/serial
 | 1 | Check the builder | H | `make check-host` | 5 s | no | n/a |
 | 2 | Fetch pinned inputs (NVIDIA debs, ALARM generic tarball, mise, omarchy source) | H | `make fetch` | about 5 min, 3.5 GB | no | delete `$XB/dl` |
 | 3 | Mirror the exact ALARM packages of `packages-base.lock` (221 files, 323 MB) + pacman dbs | H | `make alarm-snapshot` | 1 min download, about 6 min dbs (qemu) | no | delete `$XB/alarm-snapshot` |
-| 4 | Build all PKGBUILDs (l4t, l4t-r36, CUDA 12.2 + compat, gcc12, Omarchy layer) with `SOURCE_DATE_EPOCH` | H | `make packages` (`omarchy-desktop` separately: `build_packages.sh` with `LIVE_UPGRADE=1`, imagemagick is not in the snapshot) | see report 20 section 5 and 5.1 | no | `make clean` + delete `$XB/repo` |
+| 4 | Build all PKGBUILDs (l4t, l4t-r36, pure CUDA 12.6 + cuDNN 9 + Nsight, gcc12, Omarchy layer) with `SOURCE_DATE_EPOCH` | H | `make packages` (`omarchy-desktop` separately: `build_packages.sh` with `LIVE_UPGRADE=1`, imagemagick is not in the snapshot) | see report 20 section 5 and 5.1 | no | `make clean` + delete `$XB/repo` |
 | 5 | Assemble the rootfs tree and tarball from the pinned snapshot | H | `make rootfs` | see report 20 section 5 | no | `make clean` |
 | 6 | Compare the lock with what was built | H | `make verify-lock ROOTFS=$XB/rootfs-tree` | 5 s | no | n/a |
 | 7 | (optional) Kernels | H | `make kernel-stock`, `make kernel-stage2`, `make kernel-mainline KVER=6.18.63 PROFILE=boot` / `gpu` | about 45 / 45 / 28 / 63 min | no | artifacts are files, nothing is installed |
@@ -65,9 +65,11 @@ What is pinned and how strongly: `lock/inputs.lock` (every download with sha256,
 `hashed | rev | observed | rolling`), `lock/packages-base.lock` (the 241 packages of the reference rootfs with file name and sha256), `lock/artifacts.lock`
 (outputs and their determinism class). Each file has a "Gaps" section listing what cannot be pinned.
 
-### Optional CUDA 12.6 toolkit
+### Pure CUDA 12.6.85 toolkit & Report 51–53 declarative components
 
-Use a private workspace with the ALARM builder image and pinned snapshot prepared above. Obtain the selected recipes' pinned source archives from `lock/inputs.lock` under the relevant vendor terms, and put them in `$XB/dl`. The build checks each source SHA-256. Do not publish the source cache or built packages.
+Since Report 53 (`cuda-*-12-2` removed from the live NVMe rootfs and `build_rootfs.sh` / `Makefile`), `make packages` and `make rootfs` include the complete bit-reproducible CUDA 12.6 + R36 package set directly (`cuda-host-headers-2-35`, `cuda-toolkit-12-6`, `cuda-toolkit-12-6-extra`, `cudnn-9-cuda-12-6`, `cuda-debugger-12-6`, `nsight-compute-12-6`, `nsight-systems-12-6`, `l4t-r36-jetson-cuda-runtime`, `xavier-userland-select`, `gcc12`).
+
+To rebuild or install the CUDA 12.6 packages standalone in a private workspace with the ALARM builder image and pinned snapshot prepared above, obtain the selected recipes' pinned source archives from `lock/inputs.lock` into `$XB/dl`:
 
 ```bash
 # From xavier_os/ on the Linux builder; override the snapshot path as needed.
@@ -76,8 +78,13 @@ export ALARM_SNAPSHOT="$HOME/xavier-build/rootfs/alarm-snapshot"
 export SOURCE_DATE_EPOCH="$(cat lock/SOURCE_DATE_EPOCH)"
 NOREPO=1 scripts/build_packages.sh build \
   cuda/cuda-host-headers-2-35 cuda/cuda-toolkit-12-6 cuda/cuda-toolkit-12-6-extra \
-  cuda/cudnn-9-cuda-12-6 cuda/nsight-compute-12-6 cuda/nsight-systems-12-6
+  cuda/cudnn-9-cuda-12-6 cuda/cuda-debugger-12-6 cuda/nsight-compute-12-6 cuda/nsight-systems-12-6
 ```
+
+To replay the live board helpers declaratively after the base rootfs is booted on `7.3.6-xavier1-gpu`:
+- **Base + CUDA Ansible roles:** `cd xavier_os/ansible && ansible-playbook site.yml --tags base,cuda --check --diff` (deploys hardening sysctls, journald cap, `xavier-cve-watch.timer`, Podman/Docker NVML CDI, and verifies the pure CUDA 12.6 + R36 package set while removing legacy `cuda-*-12-2`).
+- **Deterministic open-source NVML / `nvidia-smi`:** `cd xavier_os/nvml && make && sudo make install && make test` (compiled with `-ffile-prefix-map` and `-Wl,--build-id=none` for bit-identical outputs across build paths).
+- **Isolated R36 Vulkan 1.3.251 ICD shim:** `sudo bash xavier_os/scripts/gpu/install_r36_vulkan_icd.sh install --fetch` (or pass a local copy of pinned `nvidia-l4t-3d-core_36.5.2-20260716114719_arm64.deb`, SHA-256 verified against `lock/inputs.lock`).
 
 Artifacts are in `$XB/repo`. GCC 12 is also required on the board; if `pacman -Q gcc12` shows it is absent, build `cuda/gcc12` with the same script and install it separately. On the workstation, capture a board snapshot before and after installing. Transfer the chosen packages privately, then pass **board-local paths** to `XAVIER_HOST=xavier bash scripts/post-install/install_cuda126.sh HEADERS TOOLKIT [OPTIONAL_PACKAGE ...]`. The installer does not change the default CUDA symlink or driver. To use this toolkit, run `xavier-cuda-12.6-env COMMAND` on the board.
 

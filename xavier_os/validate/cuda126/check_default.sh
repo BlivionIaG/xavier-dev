@@ -49,18 +49,32 @@ case $ver in
   *) bad "xavier-cuda-env nvcc --version is not $want: ${ver:-no output}" ;;
 esac
 
-# 4. the escape hatch stays on 12.2
+# 3b. interactive/login shell agrees with the default and has no stale 12.2 PATH when removed
 if [[ $u == r36 ]]; then
-  esc=$(xavier-cuda-env --cuda 12.2 --print 2>&1) || esc=
-  case $esc in
-    *"CUDA_HOME=/usr/local/cuda-12.2"*) ok "xavier-cuda-env --cuda 12.2 --print still selects 12.2" ;;
-    *) bad "xavier-cuda-env --cuda 12.2 --print does not select 12.2" ;;
-  esac
-  escver=$(xavier-cuda-env --cuda 12.2 nvcc --version 2>&1 | grep -o 'release [0-9][0-9.]*' | head -1)
-  case $escver in
-    "release 12.2") ok "xavier-cuda-env --cuda 12.2 nvcc --version: $escver" ;;
-    *) bad "xavier-cuda-env --cuda 12.2 nvcc --version is not 12.2: ${escver:-no output}" ;;
-  esac
+  lsh=$(bash -lc 'printf "CUDA_HOME=%s\nNVCC=%s\nPATH=%s\n" "${CUDA_HOME:-}" "$(command -v nvcc || true)" "${PATH:-}"' 2>/dev/null || true)
+  [[ $lsh == *"CUDA_HOME=/usr/local/cuda-$want"* ]] && ok "login shell sets CUDA_HOME=/usr/local/cuda-$want" || bad "login shell CUDA_HOME mismatch"
+  [[ $lsh == *"NVCC=/usr/local/cuda-$want/bin/nvcc"* ]] && ok "login shell nvcc resolves to /usr/local/cuda-$want/bin/nvcc" || bad "login shell nvcc mismatch"
+  if [[ ! -x /usr/local/cuda-12.2/bin/nvcc ]]; then
+    [[ $lsh != *"cuda-12.2"* ]] && ok "login shell PATH has no cuda-12.2 entries" || bad "login shell PATH still references cuda-12.2"
+  fi
+fi
+
+# 4. the escape hatch stays on 12.2 when installed; otherwise verify clean 12.6-only removal
+if [[ $u == r36 ]]; then
+  if [[ -x /usr/local/cuda-12.2/bin/nvcc ]]; then
+    esc=$(xavier-cuda-env --cuda 12.2 --print 2>&1) || esc=
+    case $esc in
+      *"CUDA_HOME=/usr/local/cuda-12.2"*) ok "xavier-cuda-env --cuda 12.2 --print still selects 12.2" ;;
+      *) bad "xavier-cuda-env --cuda 12.2 --print does not select 12.2" ;;
+    esac
+    escver=$(xavier-cuda-env --cuda 12.2 nvcc --version 2>&1 | grep -o 'release [0-9][0-9.]*' | head -1)
+    case $escver in
+      "release 12.2") ok "xavier-cuda-env --cuda 12.2 nvcc --version: $escver" ;;
+      *) bad "xavier-cuda-env --cuda 12.2 nvcc --version is not 12.2: ${escver:-no output}" ;;
+    esac
+  else
+    [[ ! -e /usr/local/cuda-12.2 ]] && ok "CUDA 12.2 removed (CUDA 12.6-only R36 rootfs)" || bad "/usr/local/cuda-12.2 remnants still exist"
+  fi
 fi
 
 say "result: $pass passed, $fail failed"

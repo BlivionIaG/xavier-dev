@@ -166,6 +166,80 @@
     msg: "sshd policy: {{ xavier_base_sshd.stdout_lines | select('match', '(?i)^passwordauthentication') | list }}"
   when: "'passwordauthentication yes' not in (xavier_base_sshd.stdout | lower)"
 
+# ---- hardening, journald, CVE watch, container CDI ---------------------------------------------------------------------------------
+- name: Parent directories for Xavier base drop-ins and helpers
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/sysctl.d
+    - /etc/systemd/journald.conf.d
+    - /etc/systemd/system/docker.service.d
+    - /etc/containers/containers.conf.d
+    - /usr/local/bin
+    - /usr/local/lib/xavier-containers
+
+- name: Deploy kernel hardening sysctl drop-in
+  ansible.builtin.copy:
+    src: "{{ xavier_os_dir }}/files/90-xavier-hardening.conf"
+    dest: /etc/sysctl.d/90-xavier-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy journald disk cap drop-in
+  ansible.builtin.copy:
+    src: "{{ xavier_os_dir }}/files/20-xavier-journald.conf"
+    dest: /etc/systemd/journald.conf.d/20-xavier-journald.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart journald
+
+- name: Deploy xavier-cve-watch script
+  ansible.builtin.copy:
+    src: "{{ xavier_os_dir }}/files/xavier-cve-watch"
+    dest: /usr/local/bin/xavier-cve-watch
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy xavier-cve-watch systemd units
+  ansible.builtin.copy:
+    src: "{{ xavier_os_dir }}/files/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - xavier-cve-watch.service
+    - xavier-cve-watch.timer
+  notify: Reload systemd manager
+
+- name: Deploy Podman CDI helper script
+  ansible.builtin.copy:
+    src: "{{ xavier_os_dir }}/scripts/containers/publish_podman_cdi.sh"
+    dest: /usr/local/lib/xavier-containers/publish_podman_cdi.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy Docker/Podman CDI configuration and units
+  ansible.builtin.copy:
+    src: "{{ xavier_os_dir }}/files/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: xavier-podman-cdi.service, dest: /etc/systemd/system/xavier-podman-cdi.service }
+    - { src: 92-xavier-docker-cdi-nvml.conf, dest: /etc/systemd/system/docker.service.d/92-xavier-docker-cdi-nvml.conf }
+    - { src: 90-xavier-podman-cdi.conf, dest: /etc/containers/containers.conf.d/90-xavier-podman-cdi.conf }
+  notify: Reload systemd manager
+
 # ---- services ----------------------------------------------------------------------------------------------------------------------
 - name: Base services enabled
   ansible.builtin.systemd_service:

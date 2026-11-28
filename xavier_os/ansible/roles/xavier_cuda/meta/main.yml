@@ -2,7 +2,7 @@
 galaxy_info:
   role_name: xavier_cuda
   author: ReproPipeline
-  description: "Xavier OS (Arch Linux ARM on the Jetson AGX Xavier): CUDA 12.2 compat stack from the local [xavier-os] repo"
+  description: "Xavier OS (Arch Linux ARM on the Jetson AGX Xavier): pure CUDA 12.6 stack on L4T R36.5.2 from the local [xavier-os] repo"
   license: Proprietary
   min_ansible_version: "2.19"
   platforms:

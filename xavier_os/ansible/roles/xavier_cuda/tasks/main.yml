@@ -1,5 +1,30 @@
 ---
-- name: Which CUDA stack packages are installed? (pacman -Q, read only)
+- name: Which legacy CUDA 12.2 packages are installed? (pacman -Q, read only)
+  ansible.builtin.command: pacman -Q {{ item }}
+  loop: "{{ xavier_cuda_legacy_packages }}"
+  register: xavier_cuda_legacy_q
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: xavier_cuda_remove_legacy_122
+
+- name: Present legacy CUDA 12.2 packages
+  ansible.builtin.set_fact:
+    xavier_cuda_legacy_present: "{{ (xavier_cuda_legacy_q.results | default([])) | selectattr('rc', 'defined') | selectattr('rc', 'eq', 0) | map(attribute='item') | list }}"
+  when: xavier_cuda_remove_legacy_122
+
+- name: Report legacy CUDA 12.2 packages that would be removed
+  ansible.builtin.debug:
+    msg: "legacy CUDA 12.2 packages present (will be removed): {{ xavier_cuda_legacy_present }}"
+  when: xavier_cuda_remove_legacy_122 and (xavier_cuda_legacy_present | default([]) | length > 0)
+
+- name: Remove legacy CUDA 12.2 packages
+  ansible.builtin.command: pacman -R --noconfirm {{ xavier_cuda_legacy_present | join(' ') }}
+  register: xavier_cuda_legacy_rm
+  changed_when: true
+  when: xavier_cuda_remove_legacy_122 and (xavier_cuda_legacy_present | default([]) | length > 0) and not ansible_check_mode
+
+- name: Which CUDA 12.6 + R36 stack packages are installed? (pacman -Q, read only)
   ansible.builtin.command: pacman -Q {{ item }}
   loop: "{{ xavier_cuda_packages }}"
   register: xavier_cuda_q
@@ -30,7 +55,7 @@
   changed_when: "'there is nothing to do' not in xavier_cuda_install.stdout"
   when: xavier_cuda_missing | length > 0 and xavier_cuda_install_missing
 
-- name: CUDA environment files are in place
+- name: CUDA 12.6 environment files are in place
   ansible.builtin.stat:
     path: "{{ item.path }}"
   loop: "{{ xavier_cuda_files }}"
@@ -48,9 +73,25 @@
     label: "{{ item.item.path }}"
   when: xavier_cuda_missing | length == 0 and not ansible_check_mode
 
-- name: Check that ld.so does not see the compat libcuda globally (it would shadow the L4T libcuda)
-  ansible.builtin.command: grep -r 'cuda-12.2/compat' /etc/ld.so.conf /etc/ld.so.conf.d
+- name: Check that ld.so does not see compat libcuda globally (it would shadow the native libcuda)
+  ansible.builtin.command: grep -rE 'cuda-12\.[26]/compat' /etc/ld.so.conf /etc/ld.so.conf.d
   register: xavier_cuda_ldso
   changed_when: false
   failed_when: xavier_cuda_ldso.rc == 0
   check_mode: false
+
+- name: Check /usr/local/cuda symlink resolves to /usr/local/cuda-12.6
+  ansible.builtin.stat:
+    path: /usr/local/cuda
+  register: xavier_cuda_symlink
+  when: not xavier_in_container and xavier_cuda_missing | length == 0
+
+- name: Assert /usr/local/cuda symlink targets /usr/local/cuda-12.6
+  ansible.builtin.assert:
+    that:
+      - xavier_cuda_symlink.stat.exists
+      - xavier_cuda_symlink.stat.islnk
+      - xavier_cuda_symlink.stat.lnk_target == '/usr/local/cuda-12.6'
+    fail_msg: "/usr/local/cuda resolves to {{ xavier_cuda_symlink.stat.lnk_target | default('absent') }}, expected /usr/local/cuda-12.6"
+    quiet: true
+  when: not xavier_in_container and xavier_cuda_missing | length == 0 and not ansible_check_mode

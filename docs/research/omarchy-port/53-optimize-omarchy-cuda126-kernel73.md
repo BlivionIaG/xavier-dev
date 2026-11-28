@@ -4,15 +4,13 @@ Live verification and optimization pass on DEFAULT boot **`arch-mainline-L4`** (
 
 ---
 
-## 1. Tier-1 `PKG-01` Fix (`cuda-nvcc-12-2` -> `0 altered files`)
+## 1. Pure CUDA 12.6.85 Rootfs & Tier-1 `PKG-01` Migration (`cuda-*-12-2` Removed)
 
-Previously, live `xavier-validate` failed only on `PKG-01` (`cuda-nvcc-12-2` `crt/math_functions.{h,hpp}` mismatch from an in-place glibc C23 edit).
-
-- Diffed against cached `ReproPipeline/xbref/repo/cuda-nvcc-12-2-12.2.2-1-aarch64.pkg.tar.zst` on `build-host`: the packaged `math_functions.h` already carries `noexcept (true)` for `rsqrt`/`sinpi`/`cospi` declarations.
-- Reinstalled `cuda-nvcc-12-2 12.2.2-1` cleanly via `pacman -U` and normalized directory `root:root` ownership.
-- **Verified ([`wave1-pkg01-cdi-cve-journald-736.txt`](./53-evidence/wave1-pkg01-cdi-cve-journald-736.txt)):**
-  - `sudo pacman -Qkk cuda-nvcc-12-2` -> `94 total files, 0 altered files`.
-  - Both `xavier-cuda-env --cuda 12.2 nvcc -arch=sm_72` and `xavier-cuda-env nvcc` (CUDA 12.6) compile `<math.h>` + `<cmath>` (`rsqrtf`, `cospif`, `sinpif`, `rsqrt`) cleanly (`nvcc122_reinstall_ok=2.8333`).
+- Initially repaired `PKG-01` (`cuda-nvcc-12-2` `crt/math_functions.{h,hpp}`) cleanly via `pacman -U`, then per user direction removed **all 10 legacy `cuda-*-12-2` packages** (`4294.90 MiB` freed) and `/usr/local/cuda-12.2` / `/etc/profile.d/cuda-12.2*.sh` / `/usr/local/bin/cuda-12.2-env` so Xavier runs pure **CUDA 12.6.85** (`12060`) on `7.3.6-xavier1-gpu`.
+- Migrated [`xavier_os/validate/baselines/common.json`](../../../xavier_os/validate/baselines/common.json) (`cuda.root=/usr/local/cuda-12.6`, `cuda.version=12.6`, `cuda.driver_version=12060`, `cuda.cublas_version=12.6.1.4`, `cuda.nvcc_release=V12.6.85`, and `packages.ours` tracking the 12 CUDA 12.6 + R36 packages), kept `12.2` overrides on stock [`primary.json`](../../../xavier_os/validate/baselines/primary.json)/[`rescue.json`](../../../xavier_os/validate/baselines/rescue.json), and updated [`80-gpu.sh`](../../../xavier_os/validate/checks.d/80-gpu.sh), [`fixtures.sh`](../../../xavier_os/validate/tests/fixtures.sh), [`check_default.sh`](../../../xavier_os/validate/cuda126/check_default.sh), [`build_rootfs.sh`](../../../xavier_os/scripts/build_rootfs.sh), and [`xavier_os/Makefile`](../../../xavier_os/Makefile).
+- **Verified on Xavier ([`wave1-pkg01-cdi-cve-journald-736.txt`](./53-evidence/wave1-pkg01-cdi-cve-journald-736.txt)):**
+  - `pacman -Qq | grep 12-2` empty; `/usr/local/cuda-12.2` absent; `pacman -Dk` clean; all 12 CUDA 12.6 + R36 packages pass `pacman -Qkk` with **`0 altered files`**.
+  - Clean login shell (`bash -lc`): `CUDA_HOME=/usr/local/cuda-12.6`, `LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:/usr/lib/aarch64-linux-gnu/nvidia`, `NVCC_APPEND_FLAGS` unset, `nvcc` `release 12.6, V12.6.85`, `<math.h>` + `<cmath>` + `cublasSgemm` smoke PASS (`SMOKE126_OK dev=Xavier sm=7.2`).
   - Live `xavier-validate`: `PKG-01 PASS`.
 
 ---
@@ -84,7 +82,10 @@ Previously, live `xavier-validate` failed only on `PKG-01` (`cuda-nvcc-12-2` `cr
 
 | Suite | Result | Notes | Evidence |
 |---|---|---|---|
-| Off-board `xavier_os/validate` unit tests | **1996 passed, 0 failed** | `run_tests.sh --no-static` | — |
+| Off-board `xavier_os/validate` unit tests | **1996 passed, 0 failed** | `run_tests.sh --no-static` (post CUDA 12.6 baseline migration) | — |
+| On-board `cuda126/check_default.sh` | **8 passed, 0 failed** | Login shell clean (`CUDA_HOME=/usr/local/cuda-12.6`), zero `cuda-12.2` entries | [`wave1-...txt`](./53-evidence/wave1-pkg01-cdi-cve-journald-736.txt) |
+| Deterministic native C builds (`nvml` + `libxavier_vk_icd.so`) | **Bit-identical** | `libnvidia-ml.so.1` (`7c48f7bc...`), `nvidia-smi` (`8bf2d85f...`), `libxavier_vk_icd.so` (`b28838e1...`); Vulkan smoke `65536/65536 bad=0` | [`wave1-...txt`](./53-evidence/wave1-pkg01-cdi-cve-journald-736.txt) |
+| Ansible `--syntax-check` + live `--check --diff` | `cuda.yml`: `ok=8 changed=0 failed=0`; `base.yml`: `ok=24 changed=1 failed=0` | All Report 50–53 files/services `ok`/`changed=0` (1 diff only on pre-existing `/etc/locale.gen` whitespace) | [`wave1-...txt`](./53-evidence/wave1-pkg01-cdi-cve-journald-736.txt) |
 | CUDA 12.6 `run_acceptance.sh` on `7.3.6-xavier1-gpu` | `default PASS (6/6)`, `extended PASS`, `ort PASS`, `opencv PASS`, `gds SKIP`, `portability INCOMPLETE` | `t_runtime` 13/13 PASS, `t_libraries` 19/19 PASS; SKIPs only on VMM partial-map & unprivileged `ncu` | [`cuda126-acceptance-736.txt`](./53-evidence/cuda126-acceptance-736.txt) |
-| Live Tier-1 `xavier-validate --profile auto` | **`107 pass, 2 fail, 14 warn, 1 skip, 0 error`** | `PKG-01 PASS`, `SEC-09 PASS`, `DKR-01 PASS`, `DKR-02 PASS`, `SVC-01/02/06 PASS`; the 2 FAILs (`SVC-03` 3 `nvgpu_tsg_unbind_channel` lines, `SVC-04` coredump lines, `SVC-07` WARN) stem from the session-induced `13:43:50` `Hyprland`/`foot` crash during `FM02` testing on this un-rebooted boot | [`tier1-736-post-r53.txt`](./53-evidence/tier1-736-post-r53.txt), [`20261128T141557Z`](../benchmarks/validation/20261128T141557Z-7.3.6-xavier1-gpu-mainline-l4-post-r53.json) |
+| Live Tier-1 `xavier-validate --profile auto` (post CUDA 12.6 migration) | **`107 pass, 2 fail, 14 warn, 1 skip, 0 error`** | **`PKG-01 PASS` (25 packages, `0 altered files`)**, `SEC-09 PASS`, `DKR-01 PASS`, `DKR-02 PASS`, `SVC-01/02/06 PASS`; 2 FAILs (`SVC-03`/`SVC-04`, `SVC-07` WARN) from earlier `13:43:50` `Hyprland`/`foot` crash on this un-rebooted boot | [`20261128T215856Z`](../benchmarks/validation/20261128T215856Z-7.3.6-xavier1-gpu-mainline-l4-post-cuda126-only.txt) |
 | Board hygiene | Clean | `allow_all=0`, `RETRY_COUNT_A=3`, `CmaFree=449,324 kB`, `0` failed systemd units, `0` containers | [`wave1-...txt`](./53-evidence/wave1-pkg01-cdi-cve-journald-736.txt) |

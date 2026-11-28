@@ -430,8 +430,10 @@ systemd 262.1-1
 linux-firmware 20261101-1
 l4t-core 35.6.5-1
 l4t-cuda 35.6.5-1
-cuda-compat-12-2 12.2.34086590-1
-cuda-runtime-12-2 12.2.2-1
+l4t-r36-core 36.5.2-1
+xavier-userland-select 1.2.0-1
+cuda-toolkit-12-6 12.6.3-2
+cuda-host-headers-2-35 2.35-1
 gcc12 12.3.0-1
 omarchy-jetson-platform 0.1.0-2
 omarchy-desktop 0.1.0-1

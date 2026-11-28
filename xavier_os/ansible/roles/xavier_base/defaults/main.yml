@@ -27,6 +27,8 @@ xavier_services_enabled:
   - sshd.service
   - systemd-timesyncd.service
   - serial-getty@ttyTCU0.service
+  - xavier-cve-watch.timer
+  - xavier-podman-cdi.service
 
 # packages the image installs through BASE_EXTRA/the base group; checked with `pacman -Q` (never installed here: the rootfs build owns the set)
 xavier_base_required_packages: [sudo, openssh, nvme-cli, zram-generator, iproute2, python, git]

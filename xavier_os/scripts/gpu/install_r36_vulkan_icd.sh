@@ -3,10 +3,12 @@ set -euo pipefail
 
 # Isolate R36.5.2 GL/Vulkan userspace under /opt/xavier-vulkan/r36 so Mesa/Hyprland/SDDM stay untouched.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NV_SRC_DEFAULT="/home/user/dsp-egl/usr/lib/aarch64-linux-gnu"
 VULKAN_PREFIX="/opt/xavier-vulkan/r36"
 ICD_DIR="/etc/vulkan/icd.d"
 ICD_JSON="$ICD_DIR/nvidia_icd.json"
+DEB_NAME="nvidia-l4t-3d-core_36.5.2-20260716114719_arm64.deb"
+DEB_URL="https://repo.download.nvidia.com/jetson/t234/pool/main/n/nvidia-l4t-3d-core/${DEB_NAME}"
+DEB_SHA256="78944c0ca8a1f12f5bf890746f3920f7aed6d2e8fa883c996d7e4ebba6901996"
 NVIDIA_LIBS=(
   "libGLX_nvidia.so.0"
   "libnvidia-glcore.so.540.5.0"
@@ -20,11 +22,68 @@ TEGRA_EGL_LIBS=(
   "libGLESv2_nvidia.so.2"
 )
 
-cmd="${1:-install}"
-src_root="${2:-$NV_SRC_DEFAULT}"
+STAGE_DIR=
+cleanup() {
+  [[ -z $STAGE_DIR ]] || rm -rf -- "$STAGE_DIR"
+}
+trap cleanup EXIT
+
+usage() {
+  cat >&2 <<EOF
+usage: $0 install <--fetch | PATH_TO_3D_CORE_DEB | EXTRACTED_LIBDIR>
+       $0 status
+       $0 uninstall
+
+Pinned deb (from xavier_os/lock/inputs.lock):
+  $DEB_NAME
+  sha256: $DEB_SHA256
+EOF
+}
+
+extract_from_deb() {
+  local deb=$1
+  command -v bsdtar >/dev/null || { echo "bsdtar is required" >&2; exit 2; }
+  command -v sha256sum >/dev/null || { echo "sha256sum is required" >&2; exit 2; }
+  local got
+  got=$(sha256sum "$deb" | awk '{print $1}')
+  [[ $got == "$DEB_SHA256" ]] || {
+    echo "sha256 mismatch for $deb: got $got, expected $DEB_SHA256" >&2
+    exit 1
+  }
+  STAGE_DIR=$(mktemp -d)
+  bsdtar -xOf "$deb" 'data.tar.*' |
+    bsdtar -xpf - --no-same-owner -C "$STAGE_DIR" \
+      './usr/lib/aarch64-linux-gnu/nvidia/*' './usr/lib/aarch64-linux-gnu/tegra-egl/*'
+  src_root="$STAGE_DIR/usr/lib/aarch64-linux-gnu"
+}
+
+cmd="${1:-}"
+src_arg="${2:-}"
 
 case "$cmd" in
   install)
+    [[ -n $src_arg ]] || { usage; exit 2; }
+    if [[ $src_arg == "--fetch" ]]; then
+      command -v curl >/dev/null || { echo "curl is required for --fetch" >&2; exit 2; }
+      STAGE_DIR=$(mktemp -d)
+      dl="$STAGE_DIR/$DEB_NAME"
+      curl -fL --retry 3 -o "$dl" "$DEB_URL"
+      deb_copy=$dl
+      STAGE_DIR_DL=$STAGE_DIR
+      STAGE_DIR=
+      extract_from_deb "$deb_copy"
+      rm -rf -- "$STAGE_DIR_DL"
+    elif [[ -f $src_arg ]]; then
+      extract_from_deb "$src_arg"
+    elif [[ -d $src_arg ]]; then
+      echo "INFO: using pre-extracted directory: $src_arg"
+      src_root="$src_arg"
+    else
+      echo "invalid install source: $src_arg" >&2
+      usage
+      exit 2
+    fi
+
     [[ -d "$src_root/nvidia" && -d "$src_root/tegra-egl" ]] || {
       echo "missing R36 nvidia/tegra-egl dirs under: $src_root" >&2
       exit 2
@@ -53,8 +112,9 @@ case "$cmd" in
 EOF
     chmod 0644 "$VULKAN_PREFIX/egl_vendor.d/10_nvidia.json"
 
-    gcc -O2 -Wall -Wextra -Werror -shared -fPIC "$SCRIPT_DIR/xavier_vk_icd.c" \
-      -DXAVIER_VK_DIR="\"$VULKAN_PREFIX\"" -Wl,-rpath,"$VULKAN_PREFIX:/usr/lib/aarch64-linux-gnu/nvidia" -Wl,--disable-new-dtags \
+    gcc -O2 -Wall -Wextra -Werror -shared -fPIC -ffile-prefix-map="$SCRIPT_DIR=." \
+      "$SCRIPT_DIR/xavier_vk_icd.c" \
+      -DXAVIER_VK_DIR="\"$VULKAN_PREFIX\"" -Wl,-rpath,"$VULKAN_PREFIX:/usr/lib/aarch64-linux-gnu/nvidia" -Wl,--disable-new-dtags -Wl,--build-id=none \
       -ldl -lpthread -o "$VULKAN_PREFIX/libxavier_vk_icd.so"
     chmod 0755 "$VULKAN_PREFIX/libxavier_vk_icd.so"
 
@@ -79,7 +139,7 @@ EOF
     rm -rf "$VULKAN_PREFIX"
     ;;
   *)
-    echo "usage: $0 [install [src_root]|status|uninstall]" >&2
+    usage
     exit 2
     ;;
 esac

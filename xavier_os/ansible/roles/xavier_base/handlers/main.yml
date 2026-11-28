@@ -13,3 +13,9 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
   when: not xavier_in_container
+
+- name: Restart journald
+  ansible.builtin.systemd_service:
+    name: systemd-journald.service
+    state: restarted
+  when: not xavier_in_container
