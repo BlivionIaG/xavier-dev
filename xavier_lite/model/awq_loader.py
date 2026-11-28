@@ -68,18 +68,16 @@ class AWQLayer:
         group_size = in_features // num_groups
 
         # Unpack int4 weights from int32.
-        # Each int32 -> 8 int4 values (one per nibble).
-        qw_int8 = self.qweight.to(torch.int8)  # [out, in/8]
-        qw = torch.zeros(out_features, in_features, dtype=torch.int8, device=qw_int8.device)
+        # Shift int32 BEFORE masking/narrowing to int8 so nibbles 2..7 (bits 8..31) are preserved.
+        qw = torch.zeros(out_features, in_features, dtype=torch.int8, device=self.qweight.device)
         for nibble in range(8):
-            qw[:, nibble::8] = (qw_int8 >> (nibble * 4)) & 0x0F
+            qw[:, nibble::8] = ((self.qweight >> (nibble * 4)) & 0x0F).to(torch.int8)
         # Subtract 8 to convert unsigned int4 [0, 15] -> signed int4 [-8, 7]
         qw = qw - 8
 
-        qz_int8 = self.qzeros.to(torch.int8)  # [out, num_groups/8]
-        qz = torch.zeros(out_features, num_groups, dtype=torch.int8, device=qz_int8.device)
+        qz = torch.zeros(out_features, num_groups, dtype=torch.int8, device=self.qzeros.device)
         for nibble in range(8):
-            qz[:, nibble::8] = (qz_int8 >> (nibble * 4)) & 0x0F
+            qz[:, nibble::8] = ((self.qzeros >> (nibble * 4)) & 0x0F).to(torch.int8)
         qz = qz - 8
 
         # Dequantize: weight_fp16 = scale * (qweight - zero)

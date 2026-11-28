@@ -292,17 +292,21 @@ class TestKernelFallback:
         )
 
     def test_flash_attn_paged_not_implemented(self):
-        """Fallback path raises NotImplementedError (no PyTorch impl yet)."""
+        """Paged attention either runs compiled kernels or raises NotImplementedError cleanly."""
         q = torch.randn(1, 2, 4, dtype=torch.float16)
         k = torch.randn(4, 4, 2, 4, dtype=torch.float16)
         v = torch.randn(4, 4, 2, 4, dtype=torch.float16)
-        page_table = torch.tensor([[0, 1, 0, 0]], dtype=torch.int32)
-        with pytest.raises(NotImplementedError):
-            flash_attn_paged(q, k, v, page_table, block_size=4)
+        page_table = torch.tensor([[0, 1, -1, -1]], dtype=torch.int32)
+        if HAS_KERNELS:
+            out = flash_attn_paged(q, k, v, page_table, block_size=4)
+            assert out.shape == (1, 2, 4)
+        else:
+            with pytest.raises(NotImplementedError):
+                flash_attn_paged(q, k, v, page_table, block_size=4)
 
-    def test_has_kernels_false_on_host(self):
-        """Host build doesn't have compiled CUDA kernels."""
-        assert HAS_KERNELS is False
+    def test_has_kernels_flag_type(self):
+        """HAS_KERNELS reflects whether libxavier_lite_kernels.so is built."""
+        assert isinstance(HAS_KERNELS, bool)
 
 
 # ─── Config ──────────────────────────────────────────────────────────────

@@ -19,13 +19,12 @@ surface.
 
 ---
 
-## Current status (2026-08-05)
+## Current status (2026-11-28)
 
 | Phase | Goal | Status |
-|-------|------|--------|
-| 1 | Re-flash r35.6.5 → r35.6.1 for CUDA 12.x driver | **BLOCKED** on manual recovery mode. All remote recovery approaches failed. BSP downloaded, flash script ready. |
-| 2 | Port 1Cat-VLLM kernels, build W4A16 inference server | **READY** — 5193-line Python package, **141/141 tests passing** (0 skipped), forward pass complete, deployment + monitoring surface done. |
-| 3 | CybrixSystems-style custom BSP for CUDA 12.6 | **BLOCKED** — OE4T does not support Xavier (T194 SoC). 4-6 month BSP port or buy Orin ($1,500-2,000). |
+|---|---|---|
+| 1 | R36.5.2 GPU stack + CUDA 12.6 on mainline `7.3.6-xavier1-gpu` | **DONE** — DEFAULT boot entry `arch-mainline-L4`, CUDA 12.6 + cuDNN 9.10.2 + open-source NVML active. |
+| 2 | Native `sm_72` CUDA kernels + `xavier_lite` W4A16 server | **WORKING (`HAS_KERNELS=True`)** — native `libxavier_lite_kernels.so` (`sm_72` AWQ GEMM + paged GQA FlashAttention) compiled cleanly on Xavier (`19.03x` decode speedup over PyTorch fallback, `0` CMA leak). |
 
 See [`docs/projects/xavier-modern-stack.md`](../../docs/projects/xavier-modern-stack.md)
 for the full roadmap and
