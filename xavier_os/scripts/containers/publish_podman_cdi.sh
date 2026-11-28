@@ -41,6 +41,18 @@ if os.path.exists(nvml):
                 "options": ["ro", "nosuid", "nodev", "rbind", "rprivate"],
             })
 
+smi = "/usr/local/bin/nvidia-smi"
+if os.path.exists(smi):
+    cedits = data.setdefault("containerEdits", {})
+    mounts = cedits.setdefault("mounts", [])
+    host_smi = os.path.realpath(smi)
+    if not any(m.get("containerPath") == "/usr/bin/nvidia-smi" for m in mounts):
+        mounts.append({
+            "hostPath": host_smi,
+            "containerPath": "/usr/bin/nvidia-smi",
+            "options": ["ro", "nosuid", "nodev", "rbind", "rprivate"],
+        })
+
 with open(dst, "w", encoding="utf-8") as f:
     json.dump(data, f, separators=(",", ":"))
     f.write("\n")

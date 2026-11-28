@@ -6,10 +6,11 @@ LDFLAGS  ?= -ldl -pthread
 SONAME   := libnvidia-ml.so.1
 TARGET   := build/$(SONAME)
 TEST_BIN := build/test_nvml
+SMI_BIN  := build/nvidia-smi
 
 .PHONY: all clean test install
 
-all: $(TARGET) $(TEST_BIN)
+all: $(TARGET) $(TEST_BIN) $(SMI_BIN)
 
 build:
 	mkdir -p build
@@ -21,13 +22,19 @@ $(TARGET): nvml_xavier.c | build
 $(TEST_BIN): test_nvml.c $(TARGET) | build
 	$(CC) $(CFLAGS) -I"$(CUDA_INC)" $< -Lbuild -lnvidia-ml -Wl,-rpath,'$$ORIGIN' -o $@
 
+$(SMI_BIN): nvidia_smi.c $(TARGET) | build
+	$(CC) $(CFLAGS) -I"$(CUDA_INC)" $< -Lbuild -lnvidia-ml -Wl,-rpath,'$$ORIGIN' -o $@
+
 test: all
 	LD_LIBRARY_PATH="$$PWD/build:$${LD_LIBRARY_PATH:-}" ./$(TEST_BIN)
+	LD_LIBRARY_PATH="$$PWD/build:$${LD_LIBRARY_PATH:-}" ./$(SMI_BIN) -L
+	LD_LIBRARY_PATH="$$PWD/build:$${LD_LIBRARY_PATH:-}" ./$(SMI_BIN) --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits
 	LD_LIBRARY_PATH="$$PWD/build:$${LD_LIBRARY_PATH:-}" python3 ./test_nvml_py.py
 
-install: $(TARGET)
+install: $(TARGET) $(SMI_BIN)
 	install -D -m 0755 $(TARGET) /usr/local/lib/$(SONAME)
 	ln -sf $(SONAME) /usr/local/lib/libnvidia-ml.so
+	install -D -m 0755 $(SMI_BIN) /usr/local/bin/nvidia-smi
 	printf '/usr/local/lib\n' > /etc/ld.so.conf.d/90-xavier-nvml.conf
 	ldconfig
 

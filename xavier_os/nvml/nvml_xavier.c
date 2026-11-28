@@ -540,7 +540,8 @@ static int read_emc_mhz(unsigned int *mhz) {
     *mhz = (unsigned int)(hz / 1000000ULL);
     return 0;
   }
-  FILE *f = fopen("/etc/xavier/emc.conf", "r");
+  FILE *f = fopen("/etc/xavier/emc-pin.conf", "r");
+  if (!f) f = fopen("/etc/xavier/emc.conf", "r");
   if (f) {
     char line[128];
     while (fgets(line, sizeof(line), f)) {
