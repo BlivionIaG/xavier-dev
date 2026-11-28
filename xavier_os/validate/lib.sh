@@ -50,7 +50,7 @@ detect_profile() {
     5.10.*) [[ -s $R/etc/xavier-usb-release ]] && echo rescue || echo primary ;;   # the key rootfs carries the stamp prepare_usb.sh writes
     # L3 (headless) and L4 (display + CUDA) both hold the GPU stack back with modprobe.blacklist; only L4 also blacklists tegra_drm (the loader
     # orders it after nvgpu). video=HDMI-A-1:e is NOT the discriminator: the label drops it once the TV is on and reports a real EDID (report 25)
-    7.3.6*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l5-736 || echo mainline-l3 ;;
+    7.3.6-xavier4k*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l5-736 || echo mainline-l3 ;;
     6.*-gpu | 7.*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l4 || echo mainline-l3 ;;
     6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
     *) return 1 ;;
