@@ -1,4 +1,4 @@
-# Where are we (dashboard, 2026-11-26)
+# Where are we (dashboard, 2026-11-28)
 
 One page. Details and every verified row: [`FEATURES.md`](./FEATURES.md) (single source of truth), [`cuda.md`](./cuda.md), [`REPLAY.md`](./REPLAY.md). Board `xavier-board`, Jetson AGX Xavier 32 GB,
 `ssh xavier` (192.0.2.11). Arch Linux ARM + Omarchy on the NVMe; Ubuntu 20.04 retired (backup on build-host).
@@ -9,7 +9,7 @@ The 19:40Z run was stopped early after Chromium experiments overlapped two CUDX-
 
 **GPU compositing (report 33):** the opt-in GPU-composited Hyprland session renders on the GV11B; the user confirmed the picture and input at 1080p. On 2026-11-13 the installed `xavier-gpu-session` 0.1.0-2 Chromium wrapper passed a short board test with its GPU sandbox on: NVIDIA ANGLE, WebGL2 pixel readback correct, seccomp 2 and no nvrm channel errors (report 36). The helper and NVIDIA driver ioctls remain an additional attack surface. Xwayland GL clients still use llvmpipe; explicit sync hangs in NVIDIA EGL. The 4K60 picture was not watched. The board is kept in the GPU session by a persistent SDDM override; the packaged default remains software-rendered.
 
-Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 62, WORKS-WITH-CAVEAT 52, BROKEN 4, BLOCKED 0, NOT-TESTED 32, NOT-PLANNED 16, total 166.
+Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 66, WORKS-WITH-CAVEAT 53, BROKEN 4, BLOCKED 1, NOT-TESTED 31, NOT-PLANNED 12, total 167.
 
 ## Boot menu (extlinux, TIMEOUT 3.0 s; the digit is read from the serial console only)
 
@@ -18,23 +18,25 @@ Row counts of the feature matrix (grep, `FEATURES.md`): WORKS 62, WORKS-WITH-CAV
 | 0 | `primary` | stock 5.10.216-tegra | serial-menu fallback (stock kernel, NVMe Arch root) |
 | 1 | `arch-usb` | stock 5.10.216-tegra | rescue: boots the USB key (root `/dev/sda1`) |
 | 2 / 3 | `arch-mainline-L1` / `-L2` | mainline `6.18.63-xavier1` (no GPU) | historical rungs, kept for rollback; CUDA does not work there |
-| **4** | **`arch-mainline-L4` = DEFAULT** | **`6.18.63-xavier3-gpu`** | **the desktop: Hyprland on the TV, CUDA, Docker; a plain power-on lands here** |
-| 5 | `arch-mainline-L4-prev` | `6.18.63-xavier2-gpu` | previous L4 kernel for rollback, never DEFAULT |
-| 6 | `arch-mainline-L4-dla` | `6.18.63-xavier3-gpu` + DLA DTB | experimental: the two `nvdla` nodes + signed `nvhost-nvdla`; `cudlaDeviceGetCount` = 2, autoloaded; never DEFAULT (report 38) |
+| **4** | **`arch-mainline-L4` = DEFAULT** | **`7.3.6-xavier1-gpu` + `dla.dtb`** | **the desktop: Hyprland on the TV, CUDA 12.6, DLA Core 0/1, DeepStream 7.0, Docker/Podman, open-source NVML; a plain power-on lands here** |
+| 5 | `arch-mainline-L4-prev` | `6.18.63-xavier3-gpu` | previous L4 kernel for rollback, never DEFAULT |
+| 6 | `arch-mainline-L4-dla` | `6.18.63-xavier3-gpu` + DLA DTB | historical 6.18 DLA test entry |
+| 7 | `arch-mainline-L5` | `7.3.6-xavier4k-gpu` | opt-in `64 KiB` / `nvidia-fs` GDS kernel (`0.80 GiB/s` `xcufile`, report 50) |
 
-`6.18.63-xavier1-gpu` is off the menu (its files stay on disk). Only `xavier_os/scripts/usb/set_default_label.sh` may change DEFAULT (ADR 0013). A hanging L4 hangs every boot (no fallback label).
+`6.18.63-xavier1-gpu` and `6.18.63-xavier2-gpu` are off the menu (files stay on disk). Only `xavier_os/scripts/usb/set_default_label.sh` may change DEFAULT (ADR 0013). A hanging L4 hangs every boot (no fallback label).
 
 ## Versions
 
 | Component | Version | Source |
 |---|---|---|
-| Kernel (DEFAULT) | 6.18.63-xavier3-gpu (LTS, OOT host1x/nvmap/nvgpu/tegra-drm, 0401-0406 incl. 0405 CMA-leak fix + render-allowed `DESTROY_DUMB`) | report 30 §10-§11, FEATURES K08 |
+| Kernel (DEFAULT) | `7.3.6-xavier1-gpu` (`4 KiB` + `dla.dtb`, OOT host1x/nvmap/nvgpu/nvdla/tegra-drm + `0405`/`DESTROY_DUMB`, DT MAC `addr_assign_type=0`) | report 50, report 51, FEATURES K01/K09 |
 | Stock kernel / firmware | 5.10.216-tegra, JetPack 5.1.7 / L4T R35.6.5 UEFI | AGENTS.md §0.0 |
 | Omarchy | 4.5.0 base, package `omarchy-desktop` 0.1.0-5 deployed 2026-11-13 (0.1.0-4 kept for rollback); Arch rolling repos updated 2026-11-26 (191 packages, 0 pending) | report 31 §2, report 47 |
 | Hyprland | 0.57.2 (CPU rendering, Mesa llvmpipe 26.3.1-3, LLVM 23.1.4; rebuilt by the 2026-11-26 update) | FEATURES D06, O01, report 47 |
 | CUDA | **default on L4 since 2026-11-26: native toolkit 12.6.85 / runtime 12060 (ADR 0024)** with cuBLAS 12.6.1.4, cuDNN 9.10.2, Nsight Compute and Tegra Nsight Systems; 12.2.140 / runtime 12020 remains the `primary` default and the `--cuda 12.2` escape; R36.5.2 driver 12060. Post-flip: `check_default` 6/6, extended 28 pass / 0 fail / 1 warn / 2 skip ([evidence](../research/omarchy-port/30-evidence/cuda126-default-flip-20261126.txt)). `cuda-extended` is now 31 checks (CUDX-28 runtime API surface, CUDX-29 cuDNN layer set incl. grouped/dilated conv, CUDX-30 driver API); 2026-11-23 on L4: 12.2 26 pass / 0 fail / 1 warn (iGPU managed hints); 12.6 26 pass / 1 fail, the fail being CUDX-21 on a blanked output (fixture now wakes the display or SKIPs). A cuDSS-compatible sparse solver (`xavier_os/cudss`, ADR 0023) is built: NVIDIA's own 0.5 sample passes against it (SPD + symmetric, 27 ABI checks); the vendor library cannot run on Xavier; 2026-11-26 replay: extended 27 pass / 0 fail / 1 warn / 3 skip, portability INCOMPLETE only on the VMM partial-map skip (all 16 TOOL checks pass as root with the packaged gdb launcher), ORT and OpenCV PASS, GDS SKIP on L4 | `cuda.md` §2a, report 37 |
 | nvgpu stack | NVIDIA R36.5.2 userland + out-of-tree host1x/nvmap/nvgpu/tegra-drm, loaded at boot by `xavier-gpu-load.service` (GPU cap 318.75..675.75 MHz, EMC 1331.2 MHz) | FEATURES K01, P02, P03 |
-| Docker | 29.10.1 (containerd 2.4.2, runc 1.5.2, compose 5.7.0), **iptables backend**; the `xavier-dockerd` nftables wrapper only for kernels without `xt_MASQUERADE` | FEATURES C01 |
+| Docker / Podman | Docker 29.10.1 (`daemon.json` log caps); **Podman 6.2.1** (`crun 1.31`, `pasta` rootless networking + `/run/cdi/xavier.json` rootless/rootful `--network host` GPU+NVML CDI; rootful default bridge NAT needs `CONFIG_NF_CONNTRACK_MARK=y`) | FEATURES C01/C07, report 51 |
+| Open-source NVML | `/usr/local/lib/libnvidia-ml.so.1` (`xavier_os/nvml/`, ABI `12.540.5.0`, `0 MiB` CMA, `GLIBC<=2.34`; C/Python/PyTorch `49%` util / `1126 mW` + Podman CDI verified) | report 51, FEATURES CU14 |
 | Firewall | **ufw active**, enabled for boot; SSH and Omarchy rules plus the ufw-docker block. Reboot persistence passed once on 2026-11-13 with rules retained; see report 35 §4 and FEATURES C06. |
 | Display | LG TV SSCR2, EDID read, **1080p60 default**; 4K60 applies but is marginal (SCDC errors, `termadj` A/B inconclusive); 4K30 clean | FEATURES D01, D03 |
 | llama.cpp (CUDA 12.2) | Qwen3-8B Q4_K_M pp512 150.35 / tg128 8.81 on xavier3 | report 30 §10 |
@@ -72,7 +74,7 @@ The follow-on PyTorch GQA/MQA shadow wheel passed its static gate but failed sto
 
 **Reproducibility in progress:** the earlier PyTorch experiment's 35 Python package versions have a post-hoc wheel hash lock. An offline installation into a separate environment succeeded, but `pip check` failed: the old PyTorch wheel and cuDSS require missing NVIDIA packages and conflicting NCCL/NVSHMEM versions; cuSPARSELt also reports an unsupported platform. The lock captures that experiment, not a dependency-consistent or GPU-compatible solution. A clean input closure and a clean rebuild matching hashes remain required; integration-4 GPU validation is done. See [report 37](../research/omarchy-port/37-cuda-126-native.md).
 
-**Jetson-aware NCCL / native NVML:** NCCL 2.30.7 built with the Xavier patch passed a **7/7 same-GPU two-rank quick matrix** (in-process and multi-process, with `NCCL_MAX_CTAS=2`); the peer-failure control reported a connection error after 65 seconds. PyTorch's NCCL integration also passed repeated two-process, same-GPU integer all-reduce, all-gather and broadcast, and asynchronous FP32 all-reduce from the private wheel. The full native matrix passed **11/18**: same-GPU paths remained P2P despite forced SHM/NET requests, and uncapped CTAs timed out. Six integer-average datatype checks were skipped. Two independent full builds are byte-identical after zeroing nvcc's per-process `__nv_module_id` field; natural builds differ only in that identifier. Communicator recovery, multiple devices and inter-board operation remain unverified; [details](cuda126-validation-queue.md). NVIDIA says NVML is unsupported on Jetson; this board has only the CUDA link-time stub, not a working NVML runtime. No shim was added.
+**Jetson-aware NCCL / open-source NVML:** NCCL 2.30.7 built with the Xavier patch passed a **7/7 same-GPU two-rank quick matrix** (in-process and multi-process, with `NCCL_MAX_CTAS=2`); the peer-failure control reported a connection error after 65 seconds. PyTorch's NCCL integration also passed repeated two-process, same-GPU integer all-reduce, all-gather and broadcast, and asynchronous FP32 all-reduce from the private wheel. The full native matrix passed **11/18**: same-GPU paths remained P2P despite forced SHM/NET requests, and uncapped CTAs timed out. Six integer-average datatype checks were skipped. Two independent full builds are byte-identical after zeroing nvcc's per-process `__nv_module_id` field; natural builds differ only in that identifier. Communicator recovery, multiple devices and inter-board operation remain unverified; [details](cuda126-validation-queue.md). NVIDIA still omits NVML on Jetson, so `xavier_os/nvml/` (`libnvidia-ml.so.1`, ABI `12.540.5.0`) now provides clean-room sysfs/procfs telemetry with `0 MiB` CMA cost, verified with `test_nvml`, PyTorch `2.14.1`, and `ubuntu:22.04` Podman CDI containers ([report 51](../research/omarchy-port/51-7.3-default-podman-nvml.md)).
 
 **Queued — native sparse direct solver:** experimental `scripts/llm/xavier_sparse/` SPD Cholesky and unpivoted symmetric-indefinite LDLᵀ passed **3,798 full-suite checks / 0 failed** on one Xavier. All four CUDA sanitizer tools passed the 3,430-check quick suite with zero errors. Ill-conditioned or outside-class cases were sometimes rejected rather than solved; general indefinite pivoting remains open. [Details](cuda126-validation-queue.md#1-native-sparse-direct-solver-and-cudss-compatibility). Assess a clean-room cuDSS-compatible API/ABI against consumer calls and licensing; no cuDSS compatibility is claimed.
 

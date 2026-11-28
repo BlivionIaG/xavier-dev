@@ -8,14 +8,14 @@
 
 ---
 
-## 0.0 CURRENT STATUS (2026-11-13) — Arch Linux ARM runs from the NVMe (Ubuntu 20.04 retired); DEFAULT boot `arch-mainline-L4` = `6.18.63-xavier3-gpu`; JP5.1.7 / L4T R35.6.5 firmware (§0.0.1)
+## 0.0 CURRENT STATUS (2026-11-28) — Arch Linux ARM runs from the NVMe (Ubuntu 20.04 retired); DEFAULT boot `arch-mainline-L4` = `7.3.6-xavier1-gpu` (+ `dla.dtb`); JP5.1.7 / L4T R35.6.5 firmware (§0.0.1)
 
 Board restored 2026-11-10. Reachable at **`192.0.2.11`** (DHCP, MAC
 `00:00:5e:00:53:01`; `192.0.2.10` is now an Epson printer), `ssh xavier`
 (Mac `~/.ssh/config` entry, passphrase-less `~/.ssh/<BOARD_KEY>`; the
 personal `id_ed25519` has a passphrase). Hostname `xavier-board`, user
 `user`/`user`, NOPASSWD sudo (`/etc/sudoers.d/90-user-nopasswd`), rootfs
-`/dev/nvme0n1p1` grown to 458 GB, **Arch Linux ARM since 2026-11-12 (Ubuntu retired, §0.0.1)**; extlinux DEFAULT is **`arch-mainline-L4`** since 2026-11-12 (ADR 0013: the Omarchy desktop comes up on a plain power-on, no serial needed); since 2026-11-13 the L4 label boots mainline **`6.18.63-xavier3-gpu`** (`arch-mainline-L4-prev` = xavier2, menu key 5; xavier1 is off the menu); `primary` (menu 0, stock kernel) and the `arch-usb` rescue label (1) remain as serial-menu entries (§0.0.1; UEFI reads it since 2026-11-11). **One-page dashboard: `docs/status/CURRENT.md`. The 12 h soak is in progress (launched 2026-11-13T19:40:38Z in the GPU session after the G3-package reboot, run `20261113T194038Z-6.18.63-xavier3-gpu-soak-g3pkg12h`, 43200 s planned; result pending, none claimed; report 35).** **A hanging L4 hangs every boot: recovery = physical power cycle + build-host serial key `0` (ADR 0013 runbook; after a soft-off press POWER); never warm-reset repeatedly (4 starts without a verify = lockout).**
+`/dev/nvme0n1p1` grown to 458 GB, **Arch Linux ARM since 2026-11-12 (Ubuntu retired, §0.0.1)**; extlinux DEFAULT is **`arch-mainline-L4`** since 2026-11-12 (ADR 0013: the Omarchy desktop comes up on a plain power-on, no serial needed); since 2026-11-28 the L4 label boots mainline **`7.3.6-xavier1-gpu`** + `tegra194-p2972-0000-dla.dtb` (`arch-mainline-L4-prev` = `6.18.63-xavier3-gpu`, menu key 5; `arch-mainline-L5` = `7.3.6-xavier4k-gpu` `64 KiB` GDS, menu key 7; report 51); `primary` (menu 0, stock kernel) and the `arch-usb` rescue label (1) remain as serial-menu entries (§0.0.1; UEFI reads it since 2026-11-11). **One-page dashboard: `docs/status/CURRENT.md`. CUDA 12.6.85 is the default R36 toolkit; Podman 6.2.1 (rootless + CDI) and open-source NVML (`/usr/local/lib/libnvidia-ml.so.1`, `xavier_os/nvml/`) are installed and verified (report 51). The earlier 6.18 12 h soak runs remained INCOMPLETE (report 36).** **A hanging L4 hangs every boot: recovery = physical power cycle + build-host serial key `0` (ADR 0013 runbook; after a soft-off press POWER); never warm-reset repeatedly (4 starts without a verify = lockout).**
 Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
 `XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
 `bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
@@ -80,7 +80,7 @@ attempts when debugging (reset-button/warm resets burn the retry budget).
 
 Plan and gates: `docs/research/omarchy-port/00-master-plan.md`; charter, milestones M0-M5 and the mainline ladder L1-L6: `docs/projects/omarchy-xavier.md`; ADRs 0005 (accepted), 0006 (Phase C, accepted), 0007 (ext4 feature, accepted), 0008 (mainline 6.18 LTS + out-of-tree nvgpu, accepted), 0009 (mainline boot ladder and method, accepted), 0010 (native open GPU stack, direction accepted).
 
-Feature matrix (single source of truth for what works / is broken / is untested) and CUDA status: `docs/status/FEATURES.md` (2026-11-24 counts: 62 WORKS / 52 WORKS-WITH-CAVEAT / 4 BROKEN / 0 BLOCKED / 32 NOT-TESTED / 16 NOT-PLANNED = 166 rows, counted by grep), `docs/status/cuda.md`, dashboard `docs/status/CURRENT.md`; replayable CUDA tests: `xavier_os/validate/cuda-extended/` (`README.md`); update the matrix in the same commit as any status change.
+Feature matrix (single source of truth for what works / is broken / is untested) and CUDA status: `docs/status/FEATURES.md` (2026-11-28 counts: 66 WORKS / 53 WORKS-WITH-CAVEAT / 4 BROKEN / 1 BLOCKED / 31 NOT-TESTED / 12 NOT-PLANNED = 167 rows, counted by grep), `docs/status/cuda.md`, dashboard `docs/status/CURRENT.md`; replayable CUDA tests: `xavier_os/validate/cuda-extended/` (`README.md`); update the matrix in the same commit as any status change.
 
 | Phase | Status | Evidence |
 |---|---|---|

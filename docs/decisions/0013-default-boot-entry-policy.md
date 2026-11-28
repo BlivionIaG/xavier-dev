@@ -12,6 +12,8 @@ The L4 entry (`arch-mainline-L4`, 6.18.63-xavier1-gpu: display, CUDA, Hyprland) 
 
 > **Update 2026-11-13:** since 2026-11-13 the `arch-mainline-L4` label boots `6.18.63-xavier3-gpu` (xavier2 = `arch-mainline-L4-prev`, menu 5; xavier1 left the menu, report 30 §9-§11). The policy and the runbook below are unchanged and were re-exercised (1 serial-attached + 3 unattended DEFAULT boots, counter 3); the cold boot without the rescue key passed. The text below keeps the 2026-11-12 state (`-xavier1-gpu`).
 
+> **Update 2026-11-28:** `arch-mainline-L4` (DEFAULT) was promoted to `7.3.6-xavier1-gpu` + `tegra194-p2972-0000-dla.dtb` (`6.18.63-xavier3-gpu` moved to `arch-mainline-L4-prev`, menu 5; `7.3.6-xavier4k-gpu` is `arch-mainline-L5`, menu 7; report 51). Two unattended DEFAULT reboots passed with `RETRY_COUNT_A=3` and 0 failed units.
+
 Facts (report 26, with sources):
 
 1. The UEFI retry counter is one 2-bit field in the PMC scratch word `0x0C39041C`, decremented at every L4TLauncher start whatever the entry; a fresh state (power cycle, or `nvbootctrl verify` which zeroes the word) allows **three** starts, the **fourth** sets `RootfsStatusSlotA = 0xFF` and every later start boots recovery (ADR 0003).
