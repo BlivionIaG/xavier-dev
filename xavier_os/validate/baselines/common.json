@@ -5,7 +5,7 @@
   "identity.os_id": "archarm arch",
   "boot.default": "arch-mainline-L4",
   "boot.labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2",
-  "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3 arch-mainline-L4 arch-mainline-L4-prev",
+  "boot.known_labels": "primary arch-usb arch-mainline-L1 arch-mainline-L2 arch-mainline-L3 arch-mainline-L4 arch-mainline-L4-prev arch-mainline-L4-dla arch-mainline-L5",
   "boot.timeout": 30,
   "boot.app_dev": "/dev/nvme0n1p1",
   "boot.mainline_image": "/boot/omarchy/mainline-6.18.63/Image-6.18.63-xavier1",

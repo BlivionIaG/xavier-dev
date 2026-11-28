@@ -177,7 +177,7 @@ chk_OMA_11() {
   ((rc == 127)) && { na "systemctl not available"; return 0; }
   case $PROFILE in
     primary | rescue) [[ $o == inactive ]] && ok "sddm inactive on the stock kernel (headless server, by design)" || bad "sddm is '$o' on the stock kernel: the display manager must stay off here" ;;
-    mainline-l2 | mainline-l3 | mainline-l4) [[ $o == active ]] && ok "sddm active (autologin session)" || bad "sddm is '$o' on the mainline display entry" ;;
+    mainline-l2 | mainline-l3 | mainline-l4 | mainline-l5-736) [[ $o == active ]] && ok "sddm active (autologin session)" || bad "sddm is '$o' on the mainline display entry" ;;
     *) info "sddm is '$o' on $PROFILE (not judged: L1 blacklists tegra_drm, there is no display)" ;;
   esac
 }

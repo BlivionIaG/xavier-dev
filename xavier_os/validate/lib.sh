@@ -9,7 +9,7 @@
 # Owner: BaseValidation (report 19). Plain bash >= 4 (Arch 5.x, Ubuntu 20.04 5.0), coreutils, awk (mawk ok), grep; no jq/python.
 
 # shellcheck disable=SC2034  # used by xavier-validate and the checks
-XV_ALL_PROFILES="primary mainline-l1 mainline-l2 mainline-l3 mainline-l4 rescue"
+XV_ALL_PROFILES="primary mainline-l1 mainline-l2 mainline-l3 mainline-l4 mainline-l5-736 rescue"
 
 R=${XAVIER_VALIDATE_ROOT:-}
 R=${R%/}
@@ -32,7 +32,7 @@ prof_match() {
       all) return 0 ;;
       stock) [[ $p == primary || $p == rescue ]] && return 0 ;;
       ml) [[ $p == mainline-* ]] && return 0 ;;
-      ml2) [[ $p == mainline-l2 || $p == mainline-l3 || $p == mainline-l4 ]] && return 0 ;;
+      ml2) [[ $p == mainline-l2 || $p == mainline-l3 || $p == mainline-l4 || $p == mainline-l5-736 ]] && return 0 ;;
       nvme) [[ $p != rescue ]] && return 0 ;;
       "$p") return 0 ;;
     esac
@@ -50,6 +50,7 @@ detect_profile() {
     5.10.*) [[ -s $R/etc/xavier-usb-release ]] && echo rescue || echo primary ;;   # the key rootfs carries the stamp prepare_usb.sh writes
     # L3 (headless) and L4 (display + CUDA) both hold the GPU stack back with modprobe.blacklist; only L4 also blacklists tegra_drm (the loader
     # orders it after nvgpu). video=HDMI-A-1:e is NOT the discriminator: the label drops it once the TV is on and reports a real EDID (report 25)
+    7.3.6*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l5-736 || echo mainline-l3 ;;
     6.*-gpu | 7.*-gpu) [[ $cmd == *modprobe.blacklist=*tegra_drm* ]] && echo mainline-l4 || echo mainline-l3 ;;
     6.* | 7.*) [[ $cmd == *modprobe.blacklist=tegra_drm* ]] && echo mainline-l1 || echo mainline-l2 ;;
     *) return 1 ;;

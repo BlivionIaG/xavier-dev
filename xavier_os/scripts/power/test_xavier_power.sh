@@ -134,4 +134,41 @@ bash "$SCRIPT" --sysfs-root "$SYS" profile 0 --allow-maxn >/dev/null
 [[ $(cat "$df/max_freq") == 1377000000 ]] || fail "gpu max_freq should be 1377 MHz under MAXN"
 ok
 
+# 9. cpuidle state0 + state1 readout in text and --json
+mkdir -p "$SYS/devices/system/cpu/cpu0/cpuidle/state0" "$SYS/devices/system/cpu/cpu0/cpuidle/state1"
+echo "WFI" >"$SYS/devices/system/cpu/cpu0/cpuidle/state0/name"
+echo 120 >"$SYS/devices/system/cpu/cpu0/cpuidle/state0/usage"
+echo 25000 >"$SYS/devices/system/cpu/cpu0/cpuidle/state0/time"
+echo "c7" >"$SYS/devices/system/cpu/cpu0/cpuidle/state1/name"
+echo 45 >"$SYS/devices/system/cpu/cpu0/cpuidle/state1/usage"
+echo 1500000 >"$SYS/devices/system/cpu/cpu0/cpuidle/state1/time"
+
+idle_out=$(bash "$SCRIPT" --sysfs-root "$SYS" --debugfs-root "$DBG" status)
+grep -q "cpuidle states : 2" <<<"$idle_out" || fail "status missing cpuidle states : 2: $idle_out"
+grep -q "state0   WFI" <<<"$idle_out" || fail "status missing state0 WFI: $idle_out"
+grep -q "time=25.00 ms" <<<"$idle_out" || fail "status missing state0 ms: $idle_out"
+grep -q "state1   c7" <<<"$idle_out" || fail "status missing state1 c7: $idle_out"
+grep -q "time=1500.00 ms" <<<"$idle_out" || fail "status missing state1 ms: $idle_out"
+
+idle_json=$(bash "$SCRIPT" --sysfs-root "$SYS" --debugfs-root "$DBG" status --json)
+python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["cpu"]["cpuidle_states"] == 2
+ci = d["cpu"]["cpuidle"]
+assert len(ci) == 2
+assert ci[0] == {"state": "state0", "name": "WFI", "usage": 120, "time_us": 25000}, ci[0]
+assert ci[1] == {"state": "state1", "name": "c7", "usage": 45, "time_us": 1500000}, ci[1]
+' <<<"$idle_json" || fail "cpuidle json failed: $idle_json"
+ok
+
+# 10. eco convenience alias (maps to MODE_10W + ASPM powersave)
+echo default >"$SYS/module/pcie_aspm/parameters/policy"
+bash "$SCRIPT" --sysfs-root "$SYS" eco >/dev/null
+[[ $(cat "$SYS/devices/system/cpu/cpu1/online") == 1 ]] || fail "eco: cpu1 should be online"
+[[ $(cat "$SYS/devices/system/cpu/cpu2/online") == 0 ]] || fail "eco: cpu2 should be offline"
+[[ $(cat "$df/max_freq") == 522750000 ]] || fail "eco: gpu max_freq mismatch"
+[[ $(cat "$SYS/module/pcie_aspm/parameters/policy") == powersave ]] || fail "eco: aspm should default to powersave"
+ok
+
 echo "test_xavier_power.sh: $pass/$pass checks PASS"

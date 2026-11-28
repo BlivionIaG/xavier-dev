@@ -19,7 +19,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 VAL=$(cd "$HERE/.." && pwd)
-PROFILES="primary rescue mainline-l1 mainline-l2 mainline-l3 mainline-l4"
+PROFILES="primary rescue mainline-l1 mainline-l2 mainline-l3 mainline-l4 mainline-l5-736"
 ONLY_ID='' OUT='' KEEP=0 STATIC=1
 while (($#)); do
   case $1 in

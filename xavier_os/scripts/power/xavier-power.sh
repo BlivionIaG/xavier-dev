@@ -6,7 +6,8 @@
 #   xavier-power.sh [--sysfs-root DIR] [--debugfs-root DIR] status [--json]
 #   xavier-power.sh [--sysfs-root DIR] [--debugfs-root DIR] watch [SECONDS] [INTERVAL]
 #   xavier-power.sh list
-#   xavier-power.sh [--sysfs-root DIR] profile <NAME|ID> [--dry-run] [--allow-maxn] [--aspm POLICY]
+#   xavier-power.sh [--sysfs-root DIR] profile <NAME|ID|eco> [--dry-run] [--allow-maxn] [--aspm POLICY]
+#   xavier-power.sh [--sysfs-root DIR] eco [--dry-run] [--aspm POLICY]
 set -euo pipefail
 
 PROG=$(basename "$0")
@@ -17,7 +18,7 @@ die() { echo "$PROG: $*" >&2; exit 1; }
 say() { echo "$PROG: $*"; }
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # Parse global options before subcommand
@@ -177,7 +178,18 @@ cmd_status() {
         "$(json_escape "$hm")" "$(json_escape "$lbl")" "$mv" "$ma" "$mw"
     done
     printf '],'
-    printf '"cpu":{"online":"%s","cpuidle_states":%s,"clusters":[' "$(json_escape "$online")" "$idle_cnt"
+    printf '"cpu":{"online":"%s","cpuidle_states":%s,"cpuidle":[' "$(json_escape "$online")" "$idle_cnt"
+    local sd sdi=0 sname susage stime
+    for sd in "$SYSFS_ROOT"/devices/system/cpu/cpu0/cpuidle/state*; do
+      [[ -d $sd ]] || continue
+      sname=$(rd "$sd/name")
+      susage=$(rd "$sd/usage")
+      stime=$(rd "$sd/time")
+      ((sdi++)) && printf ','
+      printf '{"state":"%s","name":"%s","usage":%s,"time_us":%s}' \
+        "$(json_escape "$(basename "$sd")")" "$(json_escape "${sname:-unknown}")" "${susage:-0}" "${stime:-0}"
+    done
+    printf '],"clusters":['
     local c ci=0 gov cmin ccur cmax
     for c in 0 2 4 6; do
       local cp="$SYSFS_ROOT/devices/system/cpu/cpu${c}/cpufreq"
@@ -227,6 +239,16 @@ cmd_status() {
     echo "  cpuidle states : 0 (absent — no idle-states in DT)"
   else
     echo "  cpuidle states : $idle_cnt"
+    local sd sname susage stime stime_ms
+    for sd in "$SYSFS_ROOT"/devices/system/cpu/cpu0/cpuidle/state*; do
+      [[ -d $sd ]] || continue
+      sname=$(rd "$sd/name")
+      susage=$(rd "$sd/usage")
+      stime=$(rd "$sd/time")
+      stime_ms=$(awk -v t="${stime:-0}" 'BEGIN { printf "%.2f", t / 1000.0 }')
+      printf '    %-8s %-12s usage=%-10s time=%s ms\n' \
+        "$(basename "$sd")" "${sname:-?}" "${susage:-0}" "$stime_ms"
+    done
   fi
   local c gov cmin ccur cmax
   for c in 0 2 4 6; do
@@ -381,6 +403,11 @@ cmd_profile() {
   done
   [[ -n $target ]] || die "profile: specify a profile name or ID (see '$PROG list')"
 
+  if [[ $target == eco || $target == ECO ]]; then
+    target=MODE_10W
+    [[ -n $aspm ]] || aspm=powersave
+  fi
+
   local p id name cpus cmax gmin gmax emc found=""
   for p in "${PROFILES[@]}"; do
     IFS='|' read -r id name cpus cmax gmin gmax emc <<<"$p"
@@ -478,5 +505,6 @@ case $cmd in
   watch) cmd_watch "$@" ;;
   list) cmd_list "$@" ;;
   profile) cmd_profile "$@" ;;
-  *) die "unknown command '$cmd' (expected status|watch|list|profile)" ;;
+  eco) cmd_profile eco "$@" ;;
+  *) die "unknown command '$cmd' (expected status|watch|list|profile|eco)" ;;
 esac

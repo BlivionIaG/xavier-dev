@@ -5,7 +5,7 @@
 # Why: report 19. The suite is copied to /tmp on the board (nothing is installed), run through `sudo -n`, and removed again; the only other
 #   writes are the GPU sanity binary cache in /var/tmp (CUDA checks) and, with --bench, a llama-bench run. Tier 2 additionally acts on the board
 #   (display modesets, containers, a 256 MiB file, CPU load) and restores everything; its per-run artifacts stay in /var/tmp/xavier-functional/<UTC>.
-# Usage: xavier_os/validate/run_on_board.sh [--host HOST] [--profile auto|primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|rescue]
+# Usage: xavier_os/validate/run_on_board.sh [--host HOST] [--profile auto|primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|mainline-l5-736|rescue]
 #          [--tier 1|functional] [--only GROUP|ID] [--skip ID|GROUP] [--deep] [--with-modesets] [--user NAME] [--lan-url URL | --no-lan-server]
 #          [--with-reboots N [--ssh-limit S]] [--bench MODEL.gguf] [--llama-bench PATH_ON_BOARD] [--no-gpu] [--out DIR] [--tag LABEL] [--keep-remote]
 #          [--dry-run] [-- extra xavier-validate args]

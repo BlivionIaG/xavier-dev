@@ -9,7 +9,7 @@
 #   cuda and other features". One tool answers "is this boot entry healthy / does feature X work?" the same way after every kernel, package or rootfs
 #   change, on the board or on a fixture tree.
 # Usage:
-#   xavier-validate [--profile primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|rescue|auto] [--json FILE] [--only ID|GROUP[,..]]
+#   xavier-validate [--profile primary|mainline-l1|mainline-l2|mainline-l3|mainline-l4|mainline-l5-736|rescue|auto] [--json FILE] [--only ID|GROUP[,..]]
 #                   [--skip ID[,..]] [--list [--md] [--profile P|all]] [--bench MODEL.gguf] [--no-gpu] [--deep] [--with-modesets] [--strict] [--quiet]
 #                   [--root DIR]    (DIR = fixture tree, same as XAVIER_VALIDATE_ROOT; commands are answered from DIR/cmds/)
 #   tier 2 only:    [--tier functional] [--dry-run] [--cleanup] [--artifacts DIR] [--user NAME] [--lan-url URL] [--with-reboots N]

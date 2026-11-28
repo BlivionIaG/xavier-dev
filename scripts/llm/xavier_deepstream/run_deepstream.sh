@@ -5,6 +5,8 @@
 # Usage:
 #   run_deepstream.sh [--image TAG] [--cache-dir DIR] --smoke
 #   run_deepstream.sh [--image TAG] -- codec-check
+#   run_deepstream.sh [--image TAG] -- jpeg-check
+#   run_deepstream.sh [--image TAG] -- trt86
 #   run_deepstream.sh [--image TAG] -- <cmd...>
 set -euo pipefail
 
@@ -120,6 +122,46 @@ if ((${#cmd[@]} == 1)) && [[ ${cmd[0]} == codec-check ]]; then
       "video/x-raw,width=640,height=480,framerate=30/1" ! \
       nvvideoconvert ! "video/x-raw(memory:NVMM),format=NV12" ! \
       nvv4l2h264enc ! h264parse ! nvv4l2decoder ! fakesink
+  '
+  exit 0
+fi
+
+if ((${#cmd[@]} == 1)) && [[ ${cmd[0]} == jpeg-check ]]; then
+  run_container bash -lc '
+    set -euo pipefail
+    gst-launch-1.0 -e videotestsrc num-buffers=30 ! \
+      "video/x-raw,width=640,height=480,framerate=30/1" ! \
+      nvvideoconvert ! "video/x-raw(memory:NVMM),format=I420" ! \
+      nvjpegenc ! nvjpegdec ! fakesink
+  '
+  exit 0
+fi
+
+if ((${#cmd[@]} == 1)) && [[ ${cmd[0]} == trt86 ]]; then
+  run_container bash -lc '
+    set -euo pipefail
+    echo "=== dpkg nvinfer/cudnn/tensorrt ==="
+    dpkg -l | grep -E "nvinfer|cudnn|tensorrt" || echo "(extracted via dpkg-deb; no dpkg status entries)"
+    echo "=== TensorRT libraries ==="
+    ls -la /usr/lib/aarch64-linux-gnu/libnvinfer* 2>/dev/null || true
+    echo "=== trtexec / /usr/src/tensorrt ==="
+    if command -v trtexec >/dev/null 2>&1; then
+      trtexec --version 2>&1 || true
+    elif [[ -x /usr/src/tensorrt/bin/trtexec ]]; then
+      /usr/src/tensorrt/bin/trtexec --version 2>&1 || true
+    else
+      ls -la /usr/src/tensorrt 2>/dev/null || echo "trtexec not installed in container"
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+      python3 -c "import tensorrt as trt; print(\"python3 tensorrt:\", trt.__version__)" 2>/dev/null || true
+    fi
+    echo "=== ldd libnvinfer / libnvdsgst_infer ==="
+    if [[ -e /usr/lib/aarch64-linux-gnu/libnvinfer.so.8 ]]; then
+      ldd /usr/lib/aarch64-linux-gnu/libnvinfer.so.8 | grep -E "not found|cuda|cudnn|nvrm" || true
+    fi
+    if [[ -e /opt/nvidia/deepstream/deepstream-7.0/lib/gst-plugins/libnvdsgst_infer.so ]]; then
+      ldd /opt/nvidia/deepstream/deepstream-7.0/lib/gst-plugins/libnvdsgst_infer.so | grep -E "not found|nvinfer|cuda|nvrm" || true
+    fi
   '
   exit 0
 fi

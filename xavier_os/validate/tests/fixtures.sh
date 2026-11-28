@@ -63,11 +63,14 @@ _profile_vars() {
     mainline-l4)
       KREL=6.18.63-xavier3-gpu ROOTDEV=nvme0n1p1 ROOTUUID=$APP NCPU=8 DTMODEL='NVIDIA Jetson AGX Xavier Developer Kit' ASSIGN=3
       CMDLINE="root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv,tegra_drm video=HDMI-A-1:e" ;;
+    mainline-l5-736)
+      KREL=7.3.6-xavier1-gpu ROOTDEV=nvme0n1p1 ROOTUUID=$APP NCPU=8 DTMODEL='NVIDIA Jetson AGX Xavier Developer Kit' ASSIGN=0
+      CMDLINE="root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M modprobe.blacklist=host1x,host1x_fence,host1x_nvhost,nvmap,nvgpu,nvhwpm,nvidia,tegra_dce,tsecriscv,tegra_drm video=HDMI-A-1:e" ;;
   esac
   if [[ $P == rescue ]]; then BR=$D/mnt/xavier-nvme-app; BRP=/mnt/xavier-nvme-app; else BR=$D; BRP=; fi
 }
 _ml() { [[ $P == mainline-* ]]; }
-_ml2() { [[ $P == mainline-l2 || $P == mainline-l3 || $P == mainline-l4 ]]; }
+_ml2() { [[ $P == mainline-l2 || $P == mainline-l3 || $P == mainline-l4 || $P == mainline-l5-736 ]]; }
 _stock() { [[ $P == primary || $P == rescue ]]; }
 fx_bw() { mkdir -p "$(dirname "$BR$1")"; printf '%s\n' "$2" >"$BR$1"; }          # write below the boot root (APP)
 
@@ -78,6 +81,7 @@ g_boot() {
   fx_bw /boot/omarchy/mainline-6.18.63-gpu/Image-6.18.63-xavier1-gpu MLGPUIMAGE; fx_bw /boot/omarchy/mainline-6.18.63-gpu/tegra194-p2972-0000.dtb MLGPUDTB
   fx_bw /boot/omarchy/mainline-6.18.63-xavier2-gpu/Image-6.18.63-xavier2-gpu MLGPU2IMAGE; fx_bw /boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb MLGPU2DTB
   fx_bw /boot/omarchy/mainline-6.18.63-xavier3-gpu/Image-6.18.63-xavier3-gpu MLGPU3IMAGE; fx_bw /boot/omarchy/mainline-6.18.63-xavier3-gpu/tegra194-p2972-0000.dtb MLGPU3DTB
+  fx_bw /boot/omarchy/mainline-7.3.6-gpu/Image-7.3.6-xavier1-gpu MLGPU736IMAGE; fx_bw /boot/omarchy/mainline-7.3.6-gpu/tegra194-p2972-0000.dtb MLGPU736DTB
   fx_bw /boot/extlinux/extlinux.conf "TIMEOUT 30
 DEFAULT arch-mainline-L4
 
@@ -127,7 +131,15 @@ LABEL arch-mainline-L4-prev
       LINUX /boot/omarchy/mainline-6.18.63-xavier2-gpu/Image-6.18.63-xavier2-gpu
       FDT /boot/omarchy/mainline-6.18.63-xavier2-gpu/tegra194-p2972-0000.dtb
       APPEND root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M video=HDMI-A-1:e
-# END xavier-arch-mainline-prev-L4"
+# END xavier-arch-mainline-prev-L4
+
+# BEGIN xavier-arch-mainline-L5
+LABEL arch-mainline-L5
+      MENU LABEL Arch Linux ARM (NVMe, mainline 7.3.6-xavier1-gpu, L5 test)
+      LINUX /boot/omarchy/mainline-7.3.6-gpu/Image-7.3.6-xavier1-gpu
+      FDT /boot/omarchy/mainline-7.3.6-gpu/tegra194-p2972-0000.dtb
+      APPEND root=PARTUUID=$APP rw rootwait rootfstype=ext4 console=tty0 console=ttyTCU0,115200n8 net.ifnames=0 efi=noruntime loglevel=7 firmware_class.path=/usr/lib/firmware cma=512M video=HDMI-A-1:e
+# END xavier-arch-mainline-L5"
   local k
   mkdir -p "$D/dev/disk/by-uuid" "$D/dev/disk/by-partuuid" "$D/dev/disk/by-label" "$D/dev/disk/by-partlabel"
   ln -sfn ../../nvme0n1p1 "$D/dev/disk/by-partuuid/$APP"; ln -sfn ../../sda1 "$D/dev/disk/by-partuuid/$KEY"
@@ -145,7 +157,8 @@ PARTUUID=$APP"
   for k in 5.10.216-tegra 6.18.63-xavier1; do fx_w "/usr/lib/modules/$k/modules.dep" "x"; done
   [[ $P != mainline-l3 && $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier1-gpu/modules.dep x
   [[ $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier2-gpu/modules.dep x
-  [[ $P != mainline-l4 ]] || fx_w /usr/lib/modules/6.18.63-xavier3-gpu/modules.dep x
+  [[ $P != mainline-l4 && $P != mainline-l5-736 ]] || fx_w /usr/lib/modules/6.18.63-xavier3-gpu/modules.dep x
+  [[ $P != mainline-l5-736 ]] || fx_w /usr/lib/modules/7.3.6-xavier1-gpu/modules.dep x
   local rsrc=/dev/$ROOTDEV
   # mainline without initramfs shows the pseudo source /dev/root; the real device is named by /sys/dev/block/<major:minor> (measured on L4)
   if _ml; then rsrc=/dev/root; fx_ln "../../devices/platform/bus@0/14100000.pcie/pci0004:00/0004:00:00.0/0004:01:00.0/nvme/nvme0/nvme0n1/$ROOTDEV" /sys/dev/block/259:1; fi
@@ -189,7 +202,7 @@ g_kern() {
   local m
   fx_w /proc/sys/kernel/osrelease "$KREL"; fx_w /proc/cmdline "$CMDLINE"
   # the -gpu kernels load out-of-tree modules (nvgpu, nvmap, host1x, tegra-drm): taint bit 12 (O) is expected there, measured 4096 on L4
-  if [[ $P == mainline-l3 || $P == mainline-l4 ]]; then fx_w /proc/sys/kernel/tainted 4096; else fx_w /proc/sys/kernel/tainted 0; fi
+  if [[ $P == mainline-l3 || $P == mainline-l4 || $P == mainline-l5-736 ]]; then fx_w /proc/sys/kernel/tainted 4096; else fx_w /proc/sys/kernel/tainted 0; fi
   fx_w /proc/sys/kernel/random/boot_id "a0000000-0000-4000-8000-000000000005"
   fx_w /proc/sys/kernel/hostname xavier-board
   fx_w /sys/fs/cgroup/cgroup.controllers "cpuset cpu io memory hugetlb pids rdma misc"
@@ -399,6 +412,15 @@ Nov 12 10:00:04 xavier-board kernel: faux_driver regulatory: Direct firmware loa
   done
   fx_cmd "coredumpctl list --no-pager" "No coredumps found." 1
 }
+g_dkr() {
+  [[ $P == mainline-l4 || $P == mainline-l5-736 ]] || return 0
+  fx_cmd "systemctl is-active docker.service" active
+  fx_w /etc/docker/daemon.json '{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}'
+  fx_cmd "docker info --format {{.ServerVersion}}|{{.CgroupDriver}}|{{.LoggingDriver}}" "27.3.1|systemd|json-file"
+  fx_cmd "systemctl is-active xavier-docker-cdi.service" active
+  fx_w /run/xavier-docker-cdi/xavier.json '{"cdiVersion":"0.6.0","kind":"nvidia.com/gpu","devices":[{"name":"0"},{"name":"all"}]}'
+  fx_cmd "docker info --format {{range .DiscoveredDevices}}{{.Source}}:{{.ID}};{{end}}" "cdi:nvidia.com/gpu=0;cdi:nvidia.com/gpu=all;"
+}
 g_pkg() {
   local p inst=() list
   list="base 1-2
@@ -527,7 +549,7 @@ mk_golden() { # mk_golden PROFILE DIR
   rm -rf "$D" "$D.override.json"; mkdir -p "$D"
   PROFILE=$P; export PROFILE
   _profile_vars
-  g_boot; g_uefi; g_kern; g_ident; g_net; g_stor; g_pwr; g_gpu; g_disp; g_aud; g_usb; g_svc; g_pkg; g_sec; g_oma
+  g_boot; g_uefi; g_kern; g_ident; g_net; g_stor; g_pwr; g_gpu; g_disp; g_aud; g_usb; g_svc; g_dkr; g_pkg; g_sec; g_oma
   # modules list for non-display profiles (display profiles got theirs in g_disp)
   if ! _stock && ! _ml2; then fx_w /proc/modules "zram 36864 1 - Live 0x0
 ina3221 16384 0 - Live 0x0
@@ -700,6 +722,8 @@ H: Handlers=kbd event0" ;;
     SVC-06) fx_cmd "systemctl is-active systemd-timesyncd.service" inactive 3 ;;
     SVC-07) fx_cmd "coredumpctl list --no-pager" "TIME                           PID  UID  GID SIG     COREFILE EXE             SIZE
 Wed 2026-11-12 10:00:00 CET   1234 1000 1000 SIGSEGV present  /usr/bin/foo    1.1M" 0 ;;
+    DKR-01) [[ $P == mainline-l4 || $P == mainline-l5-736 ]] || return 3; fx_cmd "systemctl is-active docker.service" inactive 3 ;;
+    DKR-02) [[ $P == mainline-l4 || $P == mainline-l5-736 ]] || return 3; fx_rm /run/xavier-docker-cdi/xavier.json ;;
     PKG-01) fx_cmd "pacman -Qkk $(_pkg_inst)" "l4t-core: 1200 total files, 3 altered files
 warning: l4t-core: /usr/lib/aarch64-linux-gnu/tegra/libnvrm_gpu.so (Size mismatch)" ;;
     PKG-02) fx_cmd "pacman -Dk" "error: missing dependency" 1 ;;

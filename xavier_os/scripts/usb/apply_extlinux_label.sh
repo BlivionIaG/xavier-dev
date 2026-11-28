@@ -191,7 +191,7 @@ set_target() {
 cmd=${1:-}
 [[ -n $cmd ]] || { sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
-PARTUUID= DRY=0 DEVCHECK=1 REMOVE=0 CUSTOM=0
+PARTUUID= DRY=0 DEVCHECK=1 REMOVE=0 CUSTOM=0 FDT_OVERRIDE=
 while (($#)); do
   case $1 in
     --partuuid) (($# >= 2)) || die "--partuuid needs a value"; PARTUUID=${2,,}; shift 2 ;;
@@ -199,6 +199,7 @@ while (($#)); do
     --target) (($# >= 2)) || die "--target needs a value"; TARGET=$2; shift 2 ;;
     --kdir) (($# >= 2)) || die "--kdir needs a directory"; KDIR=${2%/}; KDIR_SET=1; shift 2 ;;
     --krel) (($# >= 2)) || die "--krel needs a kernel release"; KREL=$2; KREL_SET=1; shift 2 ;;
+    --fdt) (($# >= 2)) || die "--fdt needs a DTB filename"; FDT_OVERRIDE=$2; shift 2 ;;
     --extra-args) (($# >= 2)) || die "--extra-args needs a string"; EXTRA_ARGS=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --no-device-check) DEVCHECK=0; shift ;;
@@ -208,6 +209,10 @@ while (($#)); do
   esac
 done
 set_target
+if [[ -n $FDT_OVERRIDE ]]; then
+  [[ $FDT_OVERRIDE =~ ^[0-9A-Za-z._-]+$ ]] || die "--fdt must be a filename (no slashes/spaces): '$FDT_OVERRIDE'"
+  FDT_NAME=$FDT_OVERRIDE
+fi
 ((CUSTOM == 0 && DRY == 0)) || DEVCHECK=0
 
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; s=${s%"${s##*[![:space:]]}"}; printf '%s' "$s"; }

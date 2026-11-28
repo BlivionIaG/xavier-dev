@@ -109,6 +109,8 @@ SVC-04	SVC	all	blocker	cmd	journal error budget	journalctl -b -p err + allowlist
 SVC-05	SVC	all	warn	cmd	journal warning budget	journalctl -b -p warning + allowlists/journal.allow	no warning outside the allowlist (CQE recovery x1, zram zstd, regulatory.db, ...)
 SVC-06	SVC	all	blocker	cmd	required base units are active	systemctl is-active over baseline services.active	sshd, resolved, timesyncd, nv-update-verifier, serial-getty@ttyTCU0 and a network manager (alternatives with |)
 SVC-07	SVC	all	warn	cmd	no core dumps this boot	coredumpctl list --no-pager (rows newer than the boot time)	none
+DKR-01	DKR	mainline-l4,mainline-l5-736	warn	cmd	Docker daemon and configuration health	systemctl is-active docker.service, /etc/docker/daemon.json, docker info	docker.service active, daemon.json present and non-empty, docker info responds
+DKR-02	DKR	mainline-l4,mainline-l5-736	warn	cmd	NVIDIA / Xavier CDI spec active and discovered by Docker	systemctl is-active xavier-docker-cdi.service, /run/xavier-docker-cdi/*.json, docker info DiscoveredDevices	xavier-docker-cdi.service active, CDI spec defines nvidia.com/gpu, docker info lists cdi:nvidia.com/gpu= devices
 PKG-01	PKG	all	blocker	cmd	our packages verify clean	pacman -Qkk <installed packages of baseline packages.ours>	no altered or missing files outside /etc backup files
 PKG-02	PKG	all	blocker	cmd	pacman database is consistent	pacman -Dk	exit 0
 PKG-03	PKG	all	warn	file	reference rootfs lock is installed	pacman -Q vs xavier_os/lock/*.lock (name TAB version ...)	every locked package is installed at the locked version; extra packages are drift on a base-only system and expected once Omarchy is installed (OMA-15 locks that set); SKIP without a lock file

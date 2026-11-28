@@ -26,8 +26,9 @@ fi
 
 DLA=${TRT86_DLA:-0}
 DLA_CORE=${TRT86_DLA_CORE:-0}
-[[ $DLA =~ ^[01]$ && $DLA_CORE =~ ^[0-9]+$ ]] || {
-  echo 'TRT86_DLA must be 0 or 1 and TRT86_DLA_CORE a non-negative integer' >&2
+DLA_IRQ_WRAP=${TRT86_DLA_IRQ_WRAP:-0}
+[[ $DLA =~ ^[01]$ && $DLA_CORE =~ ^[0-9]+$ && $DLA_IRQ_WRAP =~ ^[01]$ ]] || {
+  echo 'TRT86_DLA and TRT86_DLA_IRQ_WRAP must be 0 or 1, and TRT86_DLA_CORE a non-negative integer' >&2
   exit 2
 }
 
@@ -36,9 +37,13 @@ work=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'umask 077; mktemp -d /
 [[ $work =~ ^/var/tmp/xavier-trt86\.[[:alnum:]]{8}$ ]] || exit 2
 trap 'ssh -o BatchMode=yes "$HOST" rm -rf -- "$work"' EXIT
 
-scp -q -o BatchMode=yes "$HERE/trt86_gpu_probe.cpp" "$HOST:$work/"
+if [[ $DLA_IRQ_WRAP == 1 ]]; then
+  scp -q -o BatchMode=yes "$HERE/trt86_gpu_probe.cpp" "$HERE/../xavier_dla/dla_irq_placement.py" "$HOST:$work/"
+else
+  scp -q -o BatchMode=yes "$HERE/trt86_gpu_probe.cpp" "$HOST:$work/"
+fi
 ssh -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$HOST" \
-  env "TRT86_DLA=$DLA" "TRT86_DLA_CORE=$DLA_CORE" bash -s -- "$work" <<'REMOTE'
+  env "TRT86_DLA=$DLA" "TRT86_DLA_CORE=$DLA_CORE" "TRT86_DLA_IRQ_WRAP=$DLA_IRQ_WRAP" bash -s -- "$work" <<'REMOTE'
 set -euo pipefail
 umask 077
 cd "$1"
@@ -90,5 +95,9 @@ g++-12 -std=c++17 -O2 -Wno-deprecated-declarations \
 ldd ./trt86_gpu_probe | tee resolved
 if grep -Fq "not found" resolved; then exit 2; fi
 awk -v staged="$PWD/root/" '$1 ~ /^lib(nvinfer|nvdla_compiler)/ {n++; if (index($3, staged) != 1) bad++} END {exit !(n >= 2 && !bad)}' resolved
-timeout --kill-after=10 180 ./trt86_gpu_probe
+if [[ ${TRT86_DLA_IRQ_WRAP:-0} == 1 ]]; then
+  python3 ./dla_irq_placement.py --idle-seconds 2 -- timeout --kill-after=10 180 ./trt86_gpu_probe
+else
+  timeout --kill-after=10 180 ./trt86_gpu_probe
+fi
 REMOTE

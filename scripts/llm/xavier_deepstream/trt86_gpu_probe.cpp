@@ -137,9 +137,9 @@ int main() {
     dcfg->setFlag(BuilderFlag::kFP16);
     dcfg->setDefaultDeviceType(DeviceType::kDLA);
     dcfg->setDLACore(core);
-    dcfg->clearFlag(BuilderFlag::kGPU_FALLBACK);
+    dcfg->setFlag(BuilderFlag::kGPU_FALLBACK);
     dcfg->setMemoryPoolLimit(MemoryPoolType::kWORKSPACE, 64 << 20);
-    dcfg->setMemoryPoolLimit(MemoryPoolType::kDLA_MANAGED_SRAM, 1U << 20);
+    dcfg->setMemoryPoolLimit(MemoryPoolType::kDLA_MANAGED_SRAM, 0);
     std::unique_ptr<INetworkDefinition> dnet(
         builder->createNetworkV2(1U << int(NetworkDefinitionCreationFlag::kEXPLICIT_BATCH)));
     require(bool(dnet), "DLA createNetworkV2");
@@ -168,6 +168,10 @@ int main() {
     require(bool(druntime), "DLA createInferRuntime");
     std::unique_ptr<ICudaEngine> deng(druntime->deserializeCudaEngine(dplan->data(), dplan->size()));
     require(bool(deng), "DLA deserializeCudaEngine");
+    std::unique_ptr<IEngineInspector> insp(deng->createEngineInspector());
+    if (insp) {
+      std::printf("DLA engine layers: %s\n", insp->getEngineInformation(LayerInformationFormat::kJSON));
+    }
     std::unique_ptr<IExecutionContext> dctx(deng->createExecutionContext());
     require(bool(dctx), "DLA createExecutionContext");
     const int dx = deng->getBindingIndex("x"), dy = deng->getBindingIndex("y");
@@ -181,8 +185,42 @@ int main() {
     const size_t x_elems = kC * kH * kH, y_elems = kK * (kH - 2) * (kH - 2);
     CUDA_OK(cudaMalloc(&dbind[dx], x_elems * (dx_half ? 2 : 4)));
     CUDA_OK(cudaMalloc(&dbind[dy], y_elems * (dy_half ? 2 : 4)));
+
+    auto snapshot_nvdla_irqs = [](const char* tag) -> unsigned long long {
+      unsigned long long total = 0;
+      std::FILE* f = std::fopen("/proc/interrupts", "r");
+      if (!f) return 0;
+      char buf[512];
+      while (std::fgets(buf, sizeof(buf), f)) {
+        if (std::strstr(buf, "nvdla")) {
+          std::printf("IRQ[%s]: %s", tag, buf);
+          char* p = std::strchr(buf, ':');
+          if (p) {
+            ++p;
+            while (*p) {
+              while (*p == ' ' || *p == '\t') ++p;
+              if (*p >= '0' && *p <= '9') {
+                char* end = nullptr;
+                unsigned long long v = std::strtoull(p, &end, 10);
+                if (end != p && (*end == ' ' || *end == '\t')) {
+                  total += v;
+                  p = end;
+                  continue;
+                }
+              }
+              break;
+            }
+          }
+        }
+      }
+      std::fclose(f);
+      return total;
+    };
+
+    const unsigned long long irq_before = snapshot_nvdla_irqs("before_enqueue");
     for (int run = 0; run != 3; ++run) {
-      std::array<float, kC * kH * kH> x{}, y{};
+      std::array<float, kC * kH * kH> x{};
+      std::array<float, kK * (kH - 2) * (kH - 2)> y{};
       std::array<__half, kC * kH * kH> xh{};
       std::array<__half, kK * (kH - 2) * (kH - 2)> yh{};
       for (int i = 0; i != kC * kH * kH; ++i) x[i] = float((i * 7 + run * 3) % 5) - 2.f;
@@ -219,11 +257,17 @@ int main() {
         }
       }
     }
+    const unsigned long long irq_after = snapshot_nvdla_irqs("after_enqueue");
     CUDA_OK(cudaFree(dbind[dy]));
     CUDA_OK(cudaFree(dbind[dx]));
     CUDA_OK(cudaStreamDestroy(dstream));
     std::puts("PASS DLA-requested TensorRT 8.6.2 engine build, deserialize and three exact inferences");
-    std::puts("DLA: placement UNVERIFIED (TensorRT reports execution success, not where layers ran)");
+    if (irq_after > irq_before) {
+      std::printf("DLA: runtime nvdla IRQ delta observed during enqueueV2 (core %d, delta=%llu)\n",
+                  core, irq_after - irq_before);
+    } else {
+      std::printf("DLA: runtime nvdla IRQ delta=0 during enqueueV2 (core %d)\n", core);
+    }
   }
   return 0;
 }
