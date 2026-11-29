@@ -2,7 +2,7 @@
 
 Status: audit of 2026-11-13, with a CUDA 12.6 / cuFile / Nsight addendum of 2026-11-19 (section 4.5) and a v0.2.0 addendum of 2026-11-28 (`nvml`, `xavier_lite`, `volta-forever`, `nvdriver`). Owner: ShipLicense. **This is an engineering audit of licence texts, not legal advice and not a clearance**; anything marked `[INFERENCE]` is a reading of a text or of repository evidence that a lawyer has not confirmed. Nothing was published, pushed or sent anywhere, and nobody at NVIDIA was contacted.
 
-The machine-readable version of this document is `xavier_os/ship/manifest/components.tsv` (202 rows: id, name, version, licence, source URL, sha256, delivery, verdict, notes), checked by `xavier_os/ship/manifest/check_manifest.sh` (`--verify-lock` cross-checks every hashed pin of `xavier_os/lock/inputs.lock`). The privacy side of an export is `SCRUB.md`.
+The machine-readable version of this document is `xavier_os/ship/manifest/components.tsv` (203 rows: id, name, version, licence, source URL, sha256, delivery, verdict, notes), checked by `xavier_os/ship/manifest/check_manifest.sh` (`--verify-lock` cross-checks every hashed pin of `xavier_os/lock/inputs.lock`). The privacy side of an export is `SCRUB.md`.
 
 ## 1. The rule in one paragraph
 
@@ -13,7 +13,7 @@ We ship **our own work** (scripts, recipes, patch series, kernel configuration f
 | Verdict | Meaning | Rows |
 |---|---|---:|
 | SHIP-OK | may be in an export / release: our files, patches under their upstream licence, or GPL binaries accompanied by a source offer | 24 |
-| FETCH-ONLY | we carry only the URL and the pin; the user fetches from the publisher (for NVIDIA files after accepting NVIDIA's terms) | 163 |
+| FETCH-ONLY | we carry only the URL and the pin; the user fetches from the publisher (for NVIDIA files after accepting NVIDIA's terms) | 164 |
 | DO-NOT-SHIP | must never be in an export or release: NVIDIA-derived built packages, rootfs and key images, signing keys, operator secrets, private evidence, locally built Docker images, models with research-only terms | 12 |
 | UNKNOWN | needs a legal answer or a rebuild before it may ship; the row says what resolves it | 3 |
 

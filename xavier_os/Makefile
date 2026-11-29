@@ -10,7 +10,7 @@
 #           make alarm-snapshot          exact ALARM package files of lock/packages-base.lock -> $(SNAP)
 #           make packages                all PKGBUILDs -> $(REPO)  (PKGS="l4t cuda/gcc12" for a subset; ~1.5 h under qemu for all)
 #           make rootfs                  rootfs tree + deterministic tarball -> $(ROOTFS_TAR)
-#           make kernel-stock | kernel-stage2 | kernel-mainline KVER=6.18.63 PROFILE=boot|gpu    (kernel-mainline: compute-only OOT set)
+#           make kernel-stock | kernel-stage2 | kernel-mainline KVER=7.3.6 PROFILE=boot|gpu    (kernel-mainline: compute-only OOT set)
 #           make kernel-mainline-gpu     the gpu kernel of the running system: LOCALVERSION suffix, OOT display set (tegra-drm) + compute set, YOUR signing key (~70 min)
 #           make image-key | nvme | flash-plan     print the exact on-host/on-board commands (nothing is executed)
 #           make validate | validate-functional | validate-cuda | validate-all | validate-test   replay the board validation (validate/validate.mk, docs/status/REPLAY.md)
@@ -65,10 +65,10 @@ REMOTE_DIR    ?= $(BUILDER_DIR)/xavier-os-checkout
 # the epoch every timestamp derives from (packages: makepkg; rootfs: provenance, pacman INSTALLDATE, tar mtimes). Bump it with the versions.
 SOURCE_DATE_EPOCH ?= $(shell cat $(HERE)/lock/SOURCE_DATE_EPOCH)
 export SOURCE_DATE_EPOCH
-KVER    ?= 6.18.63
+KVER    ?= 7.3.6
 PROFILE ?= boot
 $(if $(filter-out boot gpu,$(PROFILE)),$(error PROFILE must be boot or gpu, got $(PROFILE)))
-# release suffix of the kernel you build (6.18.63<LOCALVERSION>[-gpu]); modules are per release string. Default -xavier1; the authors' running kernel is -xavier3.
+# release suffix of the kernel you build (7.3.6<LOCALVERSION>[-gpu]); modules are per release string. Default -xavier1.
 LOCALVERSION ?= $(or $(call xos_cfg,XOS_LOCALVERSION),-xavier1)
 LOCALVERSION := $(LOCALVERSION)
 KREL    := $(KVER)$(LOCALVERSION)$(if $(filter gpu,$(PROFILE)),-gpu)

@@ -11,3 +11,9 @@ path = "src/main.rs"
 [dependencies]
 nv-rs-abi = { git = "https://github.com/QuixiAI/nvdriver.git", rev = "4e77c1b9a13a581e73143428e0cca0369beca0b1" }
 nv-rs-core = { git = "https://github.com/QuixiAI/nvdriver.git", rev = "4e77c1b9a13a581e73143428e0cca0369beca0b1" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

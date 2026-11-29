@@ -14,17 +14,16 @@ Board restored 2026-11-10. Reachable at **`192.0.2.11`** (DHCP, MAC
 `00:00:5e:00:53:01`; `192.0.2.10` is now an Epson printer), `ssh xavier`
 (Mac `~/.ssh/config` entry, passphrase-less `~/.ssh/<BOARD_KEY>`; the
 personal `id_ed25519` has a passphrase). Hostname `xavier-board`, user
-`user`/`user`, NOPASSWD sudo (`/etc/sudoers.d/90-user-nopasswd`), rootfs
-`/dev/nvme0n1p1` grown to 458 GB, **Arch Linux ARM since 2026-11-12 (Ubuntu retired, §0.0.1)**; extlinux DEFAULT is **`arch-mainline-L4`** since 2026-11-12 (ADR 0013: the Omarchy desktop comes up on a plain power-on, no serial needed); since 2026-11-28 the L4 label boots mainline **`7.3.6-xavier1-gpu`** + `tegra194-p2972-0000-dla.dtb` (`arch-mainline-L4-prev` = `6.18.63-xavier3-gpu`, menu key 5; `arch-mainline-L5` = `7.3.6-xavier4k-gpu` `64 KiB` GDS, menu key 7; report 51); `primary` (menu 0, stock kernel) and the `arch-usb` rescue label (1) remain as serial-menu entries (§0.0.1; UEFI reads it since 2026-11-11). **One-page dashboard: `docs/status/CURRENT.md`. Pure CUDA 12.6.85 is installed on L4 (`cuda-*-12-2` uninstalled, `4.2 GiB` freed; clean login `$PATH`/`NVCC_*`; `PKG-01` verifies all 12 CUDA 12.6 + R36 packages at `0 altered files`); Podman 6.2.1 (rootless + CDI) + Docker NVML/`nvidia-smi`/`1331 MHz` CDI parity, open-source NVML (`/usr/local/lib/libnvidia-ml.so.1`, `xavier_os/nvml/`), isolated R36 Vulkan 1.3.251 compute (`/opt/xavier-vulkan/r36/libxavier_vk_icd.so`), `xavier-cve-watch.timer` (`arch-audit`), `200M` journald cap, `volta-forever` CUDA 13.0.2 / `bf16tc` / `sm_72` stack (`/opt/volta-forever`, `/opt/cuda-13.0`, `xavier-nvcc-13`, `xavier_os/ports/volta-forever/`), `nvdriver` ARM64 PCIe + internal `GV11B` `7.3.6` `.ko` Kbuild + 7-gate live bridge (`/opt/nvdriver-gv11b/bin/nvdriver-gv11b-runner`, `xavier_os/ports/nvdriver/`), and hobbyist distribution v0.2.0 (`xavier-os export` clean & bit-identical) are verified (reports 51–57). The earlier 6.18 12 h soak runs remained INCOMPLETE (report 36).** **A hanging L4 hangs every boot: recovery = physical power cycle + build-host serial key `0` (ADR 0013 runbook; after a soft-off press POWER); never warm-reset repeatedly (4 starts without a verify = lockout).**
+`user` (SSH key auth; password redacted from HEAD on 2026-11-29), NOPASSWD sudo (`/etc/sudoers.d/90-user-nopasswd`), rootfs
+`/dev/nvme0n1p1` grown to 458 GB, **Arch Linux ARM since 2026-11-12 (Ubuntu retired, §0.0.1)**; extlinux DEFAULT is **`arch-mainline-L4`** since 2026-11-12 (ADR 0013: the Omarchy desktop comes up on a plain power-on, no serial needed); since 2026-11-28 the L4 label boots mainline **`7.3.6-xavier1-gpu`** + `tegra194-p2972-0000-dla.dtb` (`arch-mainline-L4-prev` = `6.18.63-xavier3-gpu`, menu key 5; `arch-mainline-L5` = `7.3.6-xavier4k-gpu` `64 KiB` GDS, menu key 7; report 51); `primary` (menu 0, stock kernel) and the `arch-usb` rescue label (1) remain as serial-menu entries (§0.0.1; UEFI reads it since 2026-11-11). **One-page dashboard: `docs/status/CURRENT.md`. Pure CUDA 12.6.85 is installed on L4 (`cuda-*-12-2` uninstalled, `4.2 GiB` freed; clean login `$PATH`/`NVCC_*`; `PKG-01` verifies all 12 CUDA 12.6 + R36 packages at `0 altered files`); Podman 6.2.1 (rootless + CDI) + Docker NVML/`nvidia-smi`/`1331 MHz` CDI parity, open-source NVML (`/usr/local/lib/libnvidia-ml.so.1`, `xavier_os/nvml/`), isolated R36 Vulkan 1.3.251 compute (`/opt/xavier-vulkan/r36/libxavier_vk_icd.so`), `xavier-cve-watch.timer` (`arch-audit`), `200M` journald cap, `volta-forever` CUDA 13.0.2 / `bf16tc` / `sm_72` stack (`/opt/volta-forever`, `/opt/cuda-13.0`, `xavier-nvcc-13`, `xavier-cuda-13-env`, `xavier_os/ports/volta-forever/`), `nvdriver` ARM64 PCIe + internal `GV11B` `7.3.6` `.ko` Kbuild + LTO 7-gate live bridge (`/opt/nvdriver-gv11b/bin/nvdriver-gv11b-runner`, `xavier_os/ports/nvdriver/`), `0`-leak audit (`audit_leaks_and_perf.sh`), and hobbyist distribution v0.2.0 (`xavier-os export` clean & bit-identical; `BlivionIaG/xavier-os` + `BlivionIaG/xavier-dev` private repos) are verified (reports 51–58). The earlier 6.18 12 h soak runs remained INCOMPLETE (report 36).** **A hanging L4 hangs every boot: recovery = physical power cycle + build-host serial key `0` (ADR 0013 runbook; after a soft-off press POWER); never warm-reset repeatedly (4 starts without a verify = lockout).**
 Scripts still default `XAVIER_HOST=user@192.0.2.10` (stale): run them with
 `XAVIER_HOST=xavier`. Ansible: `source ansible/.venv/bin/activate` (core 2.19.11,
 `bash ansible/setup.sh`); inventory already points at `192.0.2.11`.
 
-> **SECURITY NOTE (known risk, 2026-11-11):** the `user` account password is written in clear text in this file (§0.0 above and §1 below).
-> It **must be changed** (and then removed from this file); until then treat it as compromised: it is a credential readable by anyone with access to
-> this repository, for an account with NOPASSWD sudo, and the board's sshd still has `PasswordAuthentication yes`
+> **SECURITY NOTE (redacted from HEAD 2026-11-29):** the `user` account password previously recorded in this file has been redacted from HEAD;
+> treat that legacy credential as compromised until rotated on the board and keep this repository private (`BlivionIaG/xavier-dev`), as the account has NOPASSWD sudo and the board's sshd still has `PasswordAuthentication yes`
 > (`docs/research/omarchy-port/13-board-probe-x1.md` §5.2, risk H; hardening plan `docs/research/omarchy-port/12-security-posture.md` §6.4).
-> The user declined hardening for now, so this is recorded as an accepted, known risk, not a fix. Do not copy the password into other files, logs or commits.
+> Do not write passwords into any tracked file, log, or commit.
 
 LLM stack after restore: `ansible/playbooks/llm.yml` ran OK (Docker with default
 `nvidia` runtime, `dustynv/llama_cpp:r35.4.1` (CUDA **11.4.315** inside, llama.cpp
@@ -238,7 +237,7 @@ pytest xavier_lite/tests/ -W ignore
   - The first repo agent that needs SSH access MUST first verify with:
     `ssh -o ConnectTimeout=4 -o BatchMode=yes user@192.0.2.10 true`
   - If SSH is unreachable, do **not** retry blindly; raise the issue.
-  - <REDACTED_PASSWORD> / `user` (user changed post-flash)
+  - Password fallback: redacted (changed post-flash; use SSH key auth)
 
 ---
 

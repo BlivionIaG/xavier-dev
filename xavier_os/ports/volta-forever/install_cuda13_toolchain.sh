@@ -202,9 +202,11 @@ set -euo pipefail
 export CUDA_HOME="${CUDA13_PREFIX}"
 export CUDA_PATH="${CUDA13_PREFIX}"
 export PATH="${CUDA13_PREFIX}/bin:\$PATH"
+export VF_CUBLAS_BF16_TC="\${VF_CUBLAS_BF16_TC:-1}"
+export VF_CUBLAS_BF16_SKINNY="\${VF_CUBLAS_BF16_SKINNY:-1}"
 
 if [[ "\${1:-}" == "--print-env" ]]; then
-    printf 'export CUDA_HOME=%q\nexport CUDA_PATH=%q\nexport PATH=%q\n' "\$CUDA_HOME" "\$CUDA_PATH" "\$PATH"
+    printf 'export CUDA_HOME=%q\nexport CUDA_PATH=%q\nexport PATH=%q\nexport VF_CUBLAS_BF16_TC=%q\nexport VF_CUBLAS_BF16_SKINNY=%q\n' "\$CUDA_HOME" "\$CUDA_PATH" "\$PATH" "\$VF_CUBLAS_BF16_TC" "\$VF_CUBLAS_BF16_SKINNY"
     exit 0
 fi
 

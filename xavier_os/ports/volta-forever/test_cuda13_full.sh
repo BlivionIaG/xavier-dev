@@ -300,11 +300,11 @@ int main() {
 CUDA
 
 "$NVCC13" -O2 -arch=sm_75 "$TMP/gate_b.cu" -lcublas -o "$TMP/gate_b"
-echo "--- Default libcublas.so.13 (no bf16tc) ---"
-DEF_OUT=$("$ENV13" "$TMP/gate_b")
+echo "--- Default libcublas.so.13 (bf16tc explicitly disabled baseline) ---"
+DEF_OUT=$(VF_CUBLAS_BF16_TC=0 VF_CUBLAS_BF16_SKINNY=0 "$ENV13" "$TMP/gate_b")
 echo "$DEF_OUT"
-echo "--- VF_CUBLAS_BF16_TC=1 (Volta HMMA Tensor Core + Skinny) ---"
-TC_OUT=$(VF_CUBLAS_BF16_TC=1 VF_CUBLAS_BF16_SKINNY=1 "$ENV13" "$TMP/gate_b")
+echo "--- xavier-cuda-13-env default (Volta HMMA Tensor Core + Skinny) ---"
+TC_OUT=$("$ENV13" "$TMP/gate_b")
 echo "$TC_OUT"
 
 python3 - "$DEF_OUT" "$TC_OUT" <<'PY'

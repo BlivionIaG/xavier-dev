@@ -32,7 +32,7 @@ rebuilt from `kernels.cu` via `scripts/build-bf16-kernels.sh`):
 
 ## Opt-in CUDA `13.0.2` Toolchain & Boundaries
 
-`install_cuda13_toolchain.sh` fetches and SHA-256-verifies 6 pinned NVIDIA `linux-sbsa` `FETCH-ONLY` archives (`cuda_nvcc 13.0.88`, `libnvvm 13.0.88`, `cuda_cudart 13.0.96`, `cuda_cccl 13.0.85`, `cuda_crt 13.0.88`, `libnvjitlink 13.0.88` headers) into `/opt/cuda-13.0`, wires link-time `.so` stubs to `/opt/volta-forever/forward/*`, and installs `/usr/local/bin/xavier-nvcc-13` and `/usr/local/bin/xavier-cuda-13-env` without touching `/usr/local/cuda-12.6` or login `$PATH`.
+`install_cuda13_toolchain.sh` fetches and SHA-256-verifies 6 pinned NVIDIA `linux-sbsa` `FETCH-ONLY` archives (`cuda_nvcc 13.0.88`, `libnvvm 13.0.88`, `cuda_cudart 13.0.96`, `cuda_cccl 13.0.85`, `cuda_crt 13.0.88`, `libnvjitlink 13.0.88` headers) into `/opt/cuda-13.0`, wires link-time `.so` stubs to `/opt/volta-forever/forward/*`, and installs `/usr/local/bin/xavier-nvcc-13` and `/usr/local/bin/xavier-cuda-13-env` (with `VF_CUBLAS_BF16_TC=1` and `VF_CUBLAS_BF16_SKINNY=1` enabled by default; override with `=0`) without touching `/usr/local/cuda-12.6` or login `$PATH`.
 
 **Honest scope & requirement:**
 - **Use `-cudart shared` (default in `xavier-nvcc-13`):** dynamically linked binaries bind `libcudart.so.13`, which `vf` forwards to `libcudart.so.12` on Tegra R36 (`driver 12060`). Statically linking `libcudart_static.a` embeds CUDA 13 internal `cuGetExportTable` checks that fail on Tegra driver `540.5.0` (`cudaErrorSoftwareValidityNotEstablished = 103`).
