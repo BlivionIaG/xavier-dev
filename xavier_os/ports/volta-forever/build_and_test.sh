@@ -38,6 +38,10 @@ cd "$BUILD_DIR"
 git checkout "$UPSTREAM_COMMIT"
 git apply "$PATCH_FILE"
 
+if [ -x "${NVCC:-/usr/local/cuda-12.6/bin/nvcc}" ]; then
+    NVCC="${NVCC:-/usr/local/cuda-12.6/bin/nvcc}" bash scripts/build-bf16-kernels.sh
+fi
+
 cargo test --workspace
 bash scripts/build.sh
 
@@ -49,6 +53,10 @@ if [ "$DO_INSTALL" -eq 1 ]; then
     sudo cp -a "$BUILD_DIR/dist/bin/." "$INSTALL_PREFIX/bin/"
     sudo cp -a "$BUILD_DIR/dist/lib/." "$INSTALL_PREFIX/lib/"
     sudo cp -a "$BUILD_DIR/dist/forward/." "$INSTALL_PREFIX/forward/"
+    if [ -d "$BUILD_DIR/scripts/nvcc-host" ]; then
+        sudo rm -rf "$INSTALL_PREFIX/nvcc-host"
+        sudo cp -a "$BUILD_DIR/scripts/nvcc-host" "$INSTALL_PREFIX/nvcc-host"
+    fi
     sudo install -m 644 "$BUILD_DIR/LICENSE" "$INSTALL_PREFIX/LICENSE"
     sudo install -m 644 "$BUILD_DIR/NOTICE" "$INSTALL_PREFIX/NOTICE"
     sudo install -m 644 "$BUILD_DIR/crates/vf-tables/LICENSE" "$INSTALL_PREFIX/LICENSE.LGPL-2.1"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Live hardware verification runner for the GV11B nvdriver compute bridge.
+# Live hardware verification runner for the GV11B nvdriver bridge.
 # Intended to run on the Jetson AGX Xavier directly or via:
 #   ssh xavier 'bash -s' < xavier_os/ports/nvdriver/gv11b_bridge/run_live_gv11b.sh
 #   ssh xavier 'bash -s -- --rebuild' < xavier_os/ports/nvdriver/gv11b_bridge/run_live_gv11b.sh
@@ -11,6 +11,7 @@ RUNNER="${INSTALL_DIR}/bin/nvdriver-gv11b-runner"
 UPSTREAM_URL="https://github.com/QuixiAI/nvdriver.git"
 PINNED_COMMIT="4e77c1b9a13a581e73143428e0cca0369beca0b1"
 SCRATCH="/tmp/nvdriver-gv11b-live"
+CUBIN_TMP=""
 
 REBUILD=0
 RUNNER_ARGS=()
@@ -28,8 +29,8 @@ Options:
   --rebuild       Clone pinned QuixiAI/nvdriver into /tmp/nvdriver-gv11b-live,
                   compile release nvdriver-gv11b-runner, install to
                   /opt/nvdriver-gv11b/bin/nvdriver-gv11b-runner, and clean up.
-  runner args     Forwarded to nvdriver-gv11b-runner (e.g. --gate1, --gate2,
-                  --gate3, --usermode, --submit-ioctl).
+  runner args     Forwarded to nvdriver-gv11b-runner (e.g. --gate1..--gate7,
+                  --usermode, --submit-ioctl, --cubin <file> [--kernel <name>]).
 EOF
             exit 0
             ;;
@@ -52,6 +53,9 @@ run_as_priv() {
 cleanup() {
     if [[ "$REBUILD" -eq 1 && -d "$SCRATCH" ]]; then
         rm -rf "$SCRATCH"
+    fi
+    if [[ -n "$CUBIN_TMP" && -d "$CUBIN_TMP" ]]; then
+        rm -rf "$CUBIN_TMP"
     fi
 }
 trap cleanup EXIT
@@ -113,8 +117,12 @@ if [[ "$REBUILD" -eq 1 ]]; then
     BUILD_DIR="${SCRATCH}/gv11b_bridge"
     mkdir -p "${BUILD_DIR}/src"
     cp "${SRC_DIR}/Cargo.toml" "${BUILD_DIR}/Cargo.toml"
-    cp "${SRC_DIR}/src/main.rs" "${SRC_DIR}/src/nvgpu_abi.rs" "${BUILD_DIR}/src/"
+    cp "${SRC_DIR}/src/"*.rs "${BUILD_DIR}/src/"
+    sed -i "s|nv-rs-abi = {.*|nv-rs-abi = { path = \"${UPSTREAM_SRC}/src/common/abi\" }|" "${BUILD_DIR}/Cargo.toml"
     sed -i "s|nv-rs-core = {.*|nv-rs-core = { path = \"${UPSTREAM_SRC}/src/nvidia\" }|" "${BUILD_DIR}/Cargo.toml"
+
+    echo "[rebuild] Running unit tests (qmd + cubin)..."
+    (cd "$BUILD_DIR" && cargo test --quiet)
 
     echo "[rebuild] Building release nvdriver-gv11b-runner..."
     (cd "$BUILD_DIR" && cargo build --release)
@@ -129,8 +137,9 @@ if [[ "$REBUILD" -eq 1 ]]; then
     done
     if [[ "$SRC_DIR" != "${INSTALL_DIR}/src" ]]; then
         run_as_priv install -m 0644 "${SRC_DIR}/Cargo.toml" "${INSTALL_DIR}/src/Cargo.toml"
-        run_as_priv install -m 0644 "${SRC_DIR}/src/main.rs" "${INSTALL_DIR}/src/src/main.rs"
-        run_as_priv install -m 0644 "${SRC_DIR}/src/nvgpu_abi.rs" "${INSTALL_DIR}/src/src/nvgpu_abi.rs"
+        for f in "${SRC_DIR}/src/"*.rs; do
+            run_as_priv install -m 0644 "$f" "${INSTALL_DIR}/src/src/$(basename "$f")"
+        done
     fi
 fi
 
@@ -160,6 +169,56 @@ fi
 
 echo "[run] Executing ${RUNNER} ${RUNNER_ARGS[*]+"${RUNNER_ARGS[*]}"}..."
 "$RUNNER" "${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"}"
+
+if [[ ${#RUNNER_ARGS[@]} -eq 0 ]]; then
+    NVCC_BIN="/usr/local/cuda-12.6/bin/nvcc"
+    if [[ ! -x "$NVCC_BIN" ]]; then
+        echo "FAIL: ${NVCC_BIN} not found for Gate 5 cubin compilation" >&2
+        exit 1
+    fi
+    NVCC_EXTRA=()
+    if [[ -x /usr/bin/g++-12 && -d /usr/local/cuda-host-headers-2.35/usr/include ]]; then
+        NVCC_EXTRA=(
+            -ccbin /usr/bin/g++-12
+            "-Xcompiler=-isystem,/usr/local/cuda-host-headers-2.35/usr/include/aarch64-linux-gnu,-isystem,/usr/local/cuda-host-headers-2.35/usr/include"
+        )
+    fi
+
+    CUBIN_TMP="$(mktemp -d /tmp/nvdriver-cubin-live.XXXXXX)"
+    cat > "${CUBIN_TMP}/axpy_kernel.cu" <<'EOF'
+extern "C" __global__ void axpy_kernel(float a, const float *x, float *y, int n) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        y[idx] = a * x[idx] + y[idx];
+    }
+}
+EOF
+    cat > "${CUBIN_TMP}/wmma_matmul.cu" <<'EOF'
+#include <mma.h>
+using namespace nvcuda;
+
+extern "C" __global__ void wmma_matmul_16x16x16(const half *a, const half *b, float *c) {
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, half, wmma::row_major> a_frag;
+    wmma::fragment<wmma::matrix_b, 16, 16, 16, half, wmma::row_major> b_frag;
+    wmma::fragment<wmma::accumulator, 16, 16, 16, float> c_frag;
+    wmma::fill_fragment(c_frag, 0.0f);
+    wmma::load_matrix_sync(a_frag, a, 16);
+    wmma::load_matrix_sync(b_frag, b, 16);
+    wmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
+    wmma::store_matrix_sync(c, c_frag, 16, wmma::mem_row_major);
+}
+EOF
+
+    echo "[gate5] Compiling sm_72 cubin fixtures via ${NVCC_BIN} -arch=sm_72 -cubin..."
+    "$NVCC_BIN" "${NVCC_EXTRA[@]}" -arch=sm_72 -cubin "${CUBIN_TMP}/axpy_kernel.cu" -o "${CUBIN_TMP}/axpy_kernel.cubin"
+    "$NVCC_BIN" "${NVCC_EXTRA[@]}" -arch=sm_72 -cubin "${CUBIN_TMP}/wmma_matmul.cu" -o "${CUBIN_TMP}/wmma_matmul.cubin"
+
+    echo "[gate5] Executing Kernel A (multi-block FP32 AXPY 64x256=16384) directly via ${RUNNER}..."
+    "$RUNNER" --cubin "${CUBIN_TMP}/axpy_kernel.cubin" --kernel axpy_kernel
+
+    echo "[gate5] Executing Kernel B (Volta FP16 WMMA Tensor Core 16x16x16 HMMA) directly via ${RUNNER}..."
+    "$RUNNER" --cubin "${CUBIN_TMP}/wmma_matmul.cubin" --kernel wmma_matmul_16x16x16
+fi
 
 if [[ "$CAN_DMESG" -gt 0 ]]; then
     if [[ "$CAN_DMESG" -eq 1 ]]; then

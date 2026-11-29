@@ -241,14 +241,22 @@ int main(void) {
     assert(pdev.dev.pm_enabled && pdev.dev.pm_usage == 1);
     assert(nv_rs_platform_bar0_info(g, &phys, &len) == 0);
     assert(phys == 0x17000000ULL && len == 0x1000ULL);
+    assert(nv_rs_mock_rmapi_registered == 1);
+    assert(nv_rs_mock_rmapi_desc.domain == NV_RS_PLAT_DOMAIN);
+    assert(nv_rs_mock_rmapi_desc.device == NV_RS_GV11B_PCI_DEVICE);
+    assert(nv_rs_mock_rmapi_desc.boot0 == 0x15b000a2U);
+    assert(nv_rs_mock_rmapi_desc.bar0 == 0x17000000ULL);
+    assert(nv_rs_mock_rmapi_read32 != NULL);
+    assert(nv_rs_mock_rmapi_read32(nv_rs_mock_rmapi_cookie, 0xa00, &val) == 0 && val == 0x15b000a2U);
     assert(nv_rs_platform_write32(g, 0x100, 0x1234abcdU) == 0);
     assert(nv_rs_platform_read32(g, 0x100, &val) == 0 && val == 0x1234abcdU);
     assert(nv_rs_platform_read32(g, 0x101, &val) == -EINVAL);
     assert(nv_rs_platform_read32(g, 0x1000, &val) == -ERANGE);
 
     nv_rs_platform_remove(&pdev);
-    assert(nv_rs_platform_is_removed(g));
-    assert(nv_rs_platform_read32(g, 0x100, &val) == -ENODEV);
+    assert(nv_rs_mock_rmapi_registered == 0);
+    assert(nv_rs_mock_rmapi_read32 == NULL);
+    assert(!nv_rs_mock_gpu_in_use);
     assert(c_gpu.enabled == 0 && c_pwr.enabled == 0 && c_fuse.enabled == 0);
     assert(rst.deasserted == 0);
     assert(!pdev.dev.pm_enabled && pdev.dev.pm_usage == 0);
@@ -256,6 +264,8 @@ int main(void) {
     /* Non-GV11B chip tuple must fail probe cleanly with full rollback. */
     bar0[0xa00 / 4] = 0x140000a1U;
     assert(nv_rs_platform_probe(&pdev) == -ENODEV);
+    assert(nv_rs_mock_rmapi_registered == 0);
+    assert(!nv_rs_mock_gpu_in_use);
     assert(c_gpu.enabled == 0 && rst.deasserted == 0 && !pdev.dev.pm_enabled);
 
     nv_rs_platform_driver_unregister();
