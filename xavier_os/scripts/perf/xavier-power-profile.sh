@@ -7,6 +7,9 @@
 #   - 15w-perf  : Strict 15W latency-free mode (GPU pinned at 675.75 MHz via performance governor,
 #                 EMC 1331.2 MHz, railgate/elpg/aelpg disabled, CPU performance)
 #   - 25w-perf  : Requires --allow-over-15w (GPU 828.75 MHz performance, EMC 2133 MHz, fan active, CPU performance)
+#   - maxn-perf : Requires --allow-over-15w (GPU 1377.0 MHz performance, EMC 2133 MHz, gating off, fan PWM=255, CPU performance).
+#                 Draws 35W+ and may trip PMIC/power limits or OOM under sustained long-context + DSpark workloads;
+#                 volatile sysfs-only (resets to 15w-stock on reboot); prefer 25w-perf for sustained unattended runs.
 #   - 30w / maxn: Refused (exit 2) unless explicit --allow-over-15w is passed.
 set -euo pipefail
 
@@ -24,13 +27,14 @@ ALLOW_OVER_15W=0
 
 usage() {
   cat <<'EOF'
-Usage: xavier-power-profile <status|15w-stock|15w-perf|25w-perf|30w|maxn> [--dry-run] [--allow-over-15w]
+Usage: xavier-power-profile <status|15w-stock|15w-perf|25w-perf|maxn-perf|30w|maxn> [--dry-run] [--allow-over-15w]
 
 Subcommands:
   status      Read-only dump of GPU devfreq, nvgpu gating, EMC, CPU, thermals, fan, and INA3221 rails
   15w-stock   Restore stock MODE_15W_DESKTOP (GPU <= 675.75 MHz podgov, EMC 1331.2 MHz, gating on, CPU schedutil, auto fan)
   15w-perf    Strict 15W low-latency mode (GPU <= 675.75 MHz performance, EMC 1331.2 MHz, railgate/elpg off, CPU performance)
   25w-perf    Requires --allow-over-15w (GPU 828.75 MHz performance, EMC 2133 MHz, railgate/elpg off, CPU performance, active fan)
+  maxn-perf   Requires --allow-over-15w (GPU 1377.0 MHz performance, EMC 2133 MHz, railgate/elpg off, CPU performance, fan PWM=255)
   30w         Requires --allow-over-15w (GPU 905.25 MHz, EMC 2133 MHz)
   maxn        Requires --allow-over-15w (GPU 1377.0 MHz, EMC 2133 MHz)
 EOF
@@ -173,7 +177,7 @@ while [ $# -gt 0 ]; do
 done
 
 case "$CMD" in
-  25w-perf|30w|maxn)
+  25w-perf|maxn-perf|30w|maxn)
     if [ "$ALLOW_OVER_15W" -ne 1 ]; then
       echo "REFUSED: '$CMD' exceeds the strict 15W ceiling; pass --allow-over-15w explicitly." >&2
       exit 2
@@ -225,6 +229,21 @@ case "$CMD" in
     [ -e "$FAN_EN" ] && wr_sysfs "$FAN_EN" 1
     [ -e "$FAN_PWM" ] && wr_sysfs "$FAN_PWM" 160
     echo "Applied profile: 25w-perf (--allow-over-15w: GPU 828.75 MHz performance, EMC 2133 MHz, railgate/elpg OFF, CPU performance, fan PWM=160)"
+    ;;
+  maxn-perf)
+    if [ "$ALLOW_OVER_15W" -ne 1 ]; then
+      echo "REFUSED: 'maxn-perf' exceeds the strict 15W ceiling; pass --allow-over-15w explicitly." >&2
+      exit 2
+    fi
+    set_emc_mhz 2133
+    apply_gpu_range "performance" 318750000 1377000000
+    wr_sysfs "$GPU_DEV/railgate_enable" 0
+    wr_sysfs "$GPU_DEV/elpg_enable" 0
+    wr_sysfs "$GPU_DEV/aelpg_enable" 0
+    set_cpu_gov "performance"
+    [ -e "$FAN_EN" ] && wr_sysfs "$FAN_EN" 1
+    [ -e "$FAN_PWM" ] && wr_sysfs "$FAN_PWM" 255
+    echo "Applied profile: maxn-perf (--allow-over-15w: GPU 1377.0 MHz performance, EMC 2133 MHz, railgate/elpg OFF, CPU performance, fan PWM=255)"
     ;;
   30w)
     if [ "$ALLOW_OVER_15W" -ne 1 ]; then
