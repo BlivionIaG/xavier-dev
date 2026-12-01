@@ -131,12 +131,15 @@ pub fn parse_cubin(elf: &[u8], kernel_filter: Option<&str>) -> Result<CubinKerne
     }
     let e_machine = read_u16(elf, 18)?;
     if e_machine != EM_CUDA {
-        return Err(format!("unexpected e_machine={e_machine} (expected EM_CUDA=190)"));
+        return Err(format!(
+            "unexpected e_machine={e_machine} (expected EM_CUDA=190)"
+        ));
     }
     let e_flags = read_u32(elf, 48)?;
     let sm_arch = (e_flags & 0xff) as u8;
 
-    let e_shoff = usize::try_from(read_u64(elf, 40)?).map_err(|_| "e_shoff overflow".to_string())?;
+    let e_shoff =
+        usize::try_from(read_u64(elf, 40)?).map_err(|_| "e_shoff overflow".to_string())?;
     let e_shentsize = usize::from(read_u16(elf, 58)?);
     let mut e_shnum = usize::from(read_u16(elf, 60)?);
     let mut e_shstrndx = usize::from(read_u16(elf, 62)?);
@@ -333,7 +336,10 @@ where
                 slice
             }
             other => {
-                return Err(format!("unknown .nv.info format 0x{other:02x} at 0x{:x}", pos - 4));
+                return Err(format!(
+                    "unknown .nv.info format 0x{other:02x} at 0x{:x}",
+                    pos - 4
+                ));
             }
         };
         cb(attr, fmt, val_or_size, payload)?;
@@ -358,7 +364,12 @@ pub fn pack_cb0(
         ));
     }
     let min_end = usize::from(kernel.param_cbank_offset) + usize::from(kernel.param_cbank_size);
-    let total_len = kernel.const0_init.len().max(min_end).max(0x180).next_multiple_of(16);
+    let total_len = kernel
+        .const0_init
+        .len()
+        .max(min_end)
+        .max(0x180)
+        .next_multiple_of(16);
     let mut cb0 = vec![0u8; total_len];
     if !kernel.const0_init.is_empty() {
         cb0[..kernel.const0_init.len()].copy_from_slice(&kernel.const0_init);
@@ -444,15 +455,16 @@ mod tests {
         elf[60..62].copy_from_slice(&6u16.to_le_bytes());
         elf[62..64].copy_from_slice(&1u16.to_le_bytes());
 
-        let push_sh = |buf: &mut Vec<u8>, name_off: u32, ty: u32, off: usize, sz: usize, info: u32| {
-            let mut sh = [0u8; 64];
-            sh[0..4].copy_from_slice(&name_off.to_le_bytes());
-            sh[4..8].copy_from_slice(&ty.to_le_bytes());
-            sh[24..32].copy_from_slice(&(off as u64).to_le_bytes());
-            sh[32..40].copy_from_slice(&(sz as u64).to_le_bytes());
-            sh[44..48].copy_from_slice(&info.to_le_bytes());
-            buf.extend_from_slice(&sh);
-        };
+        let push_sh =
+            |buf: &mut Vec<u8>, name_off: u32, ty: u32, off: usize, sz: usize, info: u32| {
+                let mut sh = [0u8; 64];
+                sh[0..4].copy_from_slice(&name_off.to_le_bytes());
+                sh[4..8].copy_from_slice(&ty.to_le_bytes());
+                sh[24..32].copy_from_slice(&(off as u64).to_le_bytes());
+                sh[32..40].copy_from_slice(&(sz as u64).to_le_bytes());
+                sh[44..48].copy_from_slice(&info.to_le_bytes());
+                buf.extend_from_slice(&sh);
+            };
         push_sh(&mut elf, 0, 0, 0, 0, 0);
         push_sh(&mut elf, 1, 3, off_shstr, shstrtab.len(), 0);
         push_sh(&mut elf, 11, 0x7000_0000, off_info, nv_info_k.len(), 4);

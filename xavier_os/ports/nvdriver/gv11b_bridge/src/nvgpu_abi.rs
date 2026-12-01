@@ -680,7 +680,7 @@ pub const EAGAIN: c_int = 11;
 pub const ENOTTY: c_int = 25;
 
 extern "C" {
-    pub fn open(pathname: *const u8, flags: c_int, ...) -> c_int;
+    pub fn open(pathname: *const core::ffi::c_char, flags: c_int, ...) -> c_int;
     pub fn close(fd: c_int) -> c_int;
     pub fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     pub fn mmap(
