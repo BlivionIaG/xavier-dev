@@ -28,7 +28,7 @@ pub fn cpu_dmb_ld() {
 pub fn open_dev(path: &str, flags: i32) -> Result<i32, String> {
     let cpath = CString::new(path).map_err(|e| format!("invalid path {path}: {e}"))?;
     // SAFETY: `cpath` is NUL-terminated and valid for the duration of `open`.
-    let fd = unsafe { open(cpath.as_ptr() as *const u8, flags) };
+    let fd = unsafe { open(cpath.as_ptr(), flags) };
     if fd < 0 {
         let err = last_errno();
         return Err(format!("open({path}) failed: errno={err}"));
@@ -153,9 +153,31 @@ impl NvmapBuffer {
 
     pub fn write_bytes(&self, byte_offset: usize, bytes: &[u8]) {
         assert!(byte_offset + bytes.len() <= self.size);
-        let dst = unsafe { self.cpu.add(byte_offset) };
-        for (i, &b) in bytes.iter().enumerate() {
-            unsafe { write_volatile(dst.add(i), b) };
+        // SAFETY: Bounds asserted above; destination is mapped write-combined nvmap memory.
+        unsafe {
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.cpu.add(byte_offset), bytes.len());
+        }
+    }
+
+    pub fn write_u16_slice(&self, byte_offset: usize, vals: &[u16]) {
+        let byte_len = vals.len() * 2;
+        assert!(byte_offset + byte_len <= self.size);
+        // SAFETY: Bounds asserted above; source and non-overlapping WC buffer are valid.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                vals.as_ptr() as *const u8,
+                self.cpu.add(byte_offset),
+                byte_len,
+            );
+        }
+    }
+
+    pub fn fill_u32(&self, byte_offset: usize, count: usize, val: u32) {
+        assert!(byte_offset + count * 4 <= self.size);
+        let dst = unsafe { self.cpu.add(byte_offset) as *mut u32 };
+        for i in 0..count {
+            // SAFETY: Bounds asserted above; stride matches u32 elements.
+            unsafe { dst.add(i).write(val) };
         }
     }
 
@@ -173,12 +195,6 @@ impl NvmapBuffer {
     pub fn write_u32(&self, byte_offset: usize, val: u32) {
         assert!(byte_offset + 4 <= self.size);
         unsafe { write_volatile(self.cpu.add(byte_offset) as *mut u32, val) };
-    }
-
-    #[inline]
-    pub fn write_u16(&self, byte_offset: usize, val: u16) {
-        assert!(byte_offset + 2 <= self.size);
-        unsafe { write_volatile(self.cpu.add(byte_offset) as *mut u16, val) };
     }
 
     #[inline]
@@ -267,7 +283,10 @@ fn alloc_handle_with_probe(
                 continue;
             }
             Err(e) => {
-                return Err(format!("NVMAP_IOC_ALLOC({}) failed: errno={e}", cand.label()));
+                return Err(format!(
+                    "NVMAP_IOC_ALLOC({}) failed: errno={e}",
+                    cand.label()
+                ));
             }
         }
     }
@@ -299,7 +318,8 @@ pub fn setup_bind_channel(
     verbose: bool,
 ) -> Result<u32, String> {
     let flags = if usermode {
-        NVGPU_CHANNEL_SETUP_BIND_FLAGS_DETERMINISTIC | NVGPU_CHANNEL_SETUP_BIND_FLAGS_USERMODE_SUPPORT
+        NVGPU_CHANNEL_SETUP_BIND_FLAGS_DETERMINISTIC
+            | NVGPU_CHANNEL_SETUP_BIND_FLAGS_USERMODE_SUPPORT
     } else {
         0
     };
@@ -440,8 +460,12 @@ impl GpuSession {
                 "GPU AS window exhausted allocating {aligned_size} bytes at 0x{va:x}"
             ));
         }
-        let mut buf =
-            NvmapBuffer::alloc(self.nvmap_fd, aligned_size, self.wc_flags, &mut self.dialect)?;
+        let mut buf = NvmapBuffer::alloc(
+            self.nvmap_fd,
+            aligned_size,
+            self.wc_flags,
+            &mut self.dialect,
+        )?;
         if let Err(e) = buf.map_gpu(self.as_fd, self.map_flags, va) {
             buf.teardown(self.nvmap_fd, self.as_fd);
             return Err(e);
@@ -454,8 +478,12 @@ impl GpuSession {
 
     pub fn alloc_host_only(&mut self, size: usize) -> Result<usize, String> {
         let aligned_size = size.max(4096).next_multiple_of(4096);
-        let buf =
-            NvmapBuffer::alloc(self.nvmap_fd, aligned_size, self.wc_flags, &mut self.dialect)?;
+        let buf = NvmapBuffer::alloc(
+            self.nvmap_fd,
+            aligned_size,
+            self.wc_flags,
+            &mut self.dialect,
+        )?;
         let idx = self.bufs.len();
         self.bufs.push(buf);
         Ok(idx)
@@ -474,7 +502,9 @@ impl GpuSession {
 
         let tsg_fd = open_tsg(self.ctrl_fd)?;
 
-        let mut open_ch = NvgpuGpuOpenChannelArgs { runlist_id_or_fd: -1 };
+        let mut open_ch = NvgpuGpuOpenChannelArgs {
+            runlist_id_or_fd: -1,
+        };
         if let Err(e) = xioctl(self.ctrl_fd, NVGPU_GPU_IOCTL_OPEN_CHANNEL, &mut open_ch) {
             unsafe { close(tsg_fd) };
             return Err(format!("OPEN_CHANNEL failed: errno={e}"));
@@ -532,7 +562,9 @@ impl GpuSession {
             SubmitMode::Auto => supports_usermode,
             SubmitMode::Usermode => {
                 if !supports_usermode {
-                    return Err("USERMODE_SUBMIT not supported by nvgpu characteristics".to_string());
+                    return Err(
+                        "USERMODE_SUBMIT not supported by nvgpu characteristics".to_string()
+                    );
                 }
                 true
             }
@@ -572,7 +604,9 @@ impl GpuSession {
             }
             if self.doorbell.is_null() {
                 let err = last_errno();
-                return Err(format!("mmap(ctrl_fd) for usermode doorbell failed: errno={err}"));
+                return Err(format!(
+                    "mmap(ctrl_fd) for usermode doorbell failed: errno={err}"
+                ));
             }
             ch.doorbell = self.doorbell;
             ch.doorbell_len = self.doorbell_len;
@@ -651,23 +685,41 @@ impl GpuChannel {
     }
 
     pub fn submit(&mut self, sess: &GpuSession, gp_entry: GpEntry) -> Result<(), String> {
+        self.submit_many(sess, &[gp_entry])
+    }
+
+    pub fn submit_many(&mut self, sess: &GpuSession, entries: &[GpEntry]) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        if entries.len() >= self.gpfifo_entries as usize {
+            return Err(format!(
+                "submit_many(batch={}) exceeds GPFIFO ring capacity ({})",
+                entries.len(),
+                self.gpfifo_entries
+            ));
+        }
         if self.active_usermode {
-            self.submit_usermode_hot(
+            self.submit_usermode_batch(
                 &sess.bufs[self.gpfifo_idx],
                 &sess.bufs[self.userd_idx],
-                gp_entry,
+                entries,
             );
             Ok(())
         } else {
-            let mut raw_entry = gp_entry.0;
+            let mut raw_entries: Vec<u64> = entries.iter().map(|e| e.0).collect();
             let mut submit = NvgpuSubmitGpfifoArgs {
-                gpfifo: (&mut raw_entry as *mut u64) as u64,
-                num_entries: 1,
+                gpfifo: raw_entries.as_mut_ptr() as u64,
+                num_entries: raw_entries.len() as u32,
                 flags: NVGPU_SUBMIT_GPFIFO_FLAGS_FENCE_GET,
                 fence_out: NvgpuFence::default(),
             };
-            xioctl(self.channel_fd, NVGPU_IOCTL_CHANNEL_SUBMIT_GPFIFO, &mut submit)
-                .map_err(|e| format!("SUBMIT_GPFIFO failed: errno={e}"))
+            xioctl(
+                self.channel_fd,
+                NVGPU_IOCTL_CHANNEL_SUBMIT_GPFIFO,
+                &mut submit,
+            )
+            .map_err(|e| format!("SUBMIT_GPFIFO(batch={}) failed: errno={e}", entries.len()))
         }
     }
 
@@ -679,11 +731,24 @@ impl GpuChannel {
         userd_buf: &NvmapBuffer,
         gp_entry: GpEntry,
     ) {
-        let slot = (self.gp_put % self.gpfifo_entries) as usize;
-        gpfifo_buf.write_u64(slot * 8, gp_entry.0);
+        self.submit_usermode_batch(gpfifo_buf, userd_buf, &[gp_entry]);
+    }
+
+    /// Zero-syscall batched usermode submission path (one doorbell for N entries).
+    #[inline]
+    pub fn submit_usermode_batch(
+        &mut self,
+        gpfifo_buf: &NvmapBuffer,
+        userd_buf: &NvmapBuffer,
+        entries: &[GpEntry],
+    ) {
+        for gp_entry in entries {
+            let slot = (self.gp_put % self.gpfifo_entries) as usize;
+            gpfifo_buf.write_u64(slot * 8, gp_entry.0);
+            self.gp_put = self.gp_put.wrapping_add(1);
+        }
         cpu_dsb_sy();
 
-        self.gp_put = self.gp_put.wrapping_add(1);
         userd_buf.write_u32(0x8c, self.gp_put);
         cpu_dsb_sy();
 

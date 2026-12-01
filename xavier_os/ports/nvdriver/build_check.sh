@@ -144,52 +144,9 @@ else
 fi
 
 RUST_TARGET="${RUST_KERNEL_TARGET:-aarch64-unknown-none}"
-SYSROOT="$("$RUSTC_BIN" --print sysroot)"
-EXTRA_RUST_FLAGS=""
-NEED_BOOTSTRAP=0
-
-if [[ ! -d "${SYSROOT}/lib/rustlib/${RUST_TARGET}/lib" ]]; then
-    CORE_SRC="${RUST_SRC_DIR:-${SYSROOT}/lib/rustlib/src/rust/library}/core/src/lib.rs"
-    CB_SRC="${RUST_SRC_DIR:-${SYSROOT}/lib/rustlib/src/rust/library}/compiler-builtins/compiler-builtins/src/lib.rs"
-    if [[ ! -f "$CORE_SRC" || ! -f "$CB_SRC" ]]; then
-        RUST_VER="$("$RUSTC_BIN" --version | awk '{print $2}')"
-        echo "[3/6] Fetching rust-src-${RUST_VER} to bootstrap ${RUST_TARGET} core/compiler_builtins..."
-        mkdir -p "${TMP_ROOT}/rust-src"
-        curl -fLsS -o "${TMP_ROOT}/rust-src.tar.xz" \
-            "https://static.rust-lang.org/dist/rust-src-${RUST_VER}.tar.xz"
-        tar -xf "${TMP_ROOT}/rust-src.tar.xz" -C "${TMP_ROOT}/rust-src"
-        rm -f "${TMP_ROOT}/rust-src.tar.xz"
-        LIB_DIR="${TMP_ROOT}/rust-src/rust-src-${RUST_VER}/rust-src/lib/rustlib/src/rust/library"
-        CORE_SRC="${LIB_DIR}/core/src/lib.rs"
-        CB_SRC="${LIB_DIR}/compiler-builtins/compiler-builtins/src/lib.rs"
-    fi
-    if [[ -f "$CORE_SRC" && -f "$CB_SRC" ]]; then
-        echo "[3/6] Building core + compiler_builtins for ${RUST_TARGET} from rust-src..."
-        CORE_DIR="${TMP_ROOT}/rust-core-${RUST_TARGET}"
-        mkdir -p "$CORE_DIR"
-        if [[ "$RUST_TARGET" == "aarch64-unknown-none-softfloat" ]]; then
-            CORE_FEAT_FLAGS=()
-        else
-            CORE_FEAT_FLAGS=(-C "target-feature=-fp-armv8,-neon,+strict-align")
-        fi
-        RUSTC_BOOTSTRAP=1 "$RUSTC_BIN" --edition=2024 --crate-type=rlib --crate-name=core \
-            --target="$RUST_TARGET" -C opt-level=2 -C panic=abort -C debuginfo=1 \
-            "${CORE_FEAT_FLAGS[@]}" "$CORE_SRC" -o "${CORE_DIR}/libcore.rlib"
-        RUSTC_BOOTSTRAP=1 "$RUSTC_BIN" --edition=2024 --crate-type=rlib --crate-name=compiler_builtins \
-            --cfg 'feature="compiler-builtins"' --cfg 'feature="mem"' \
-            --target="$RUST_TARGET" -C opt-level=2 -C panic=abort -C debuginfo=1 \
-            "${CORE_FEAT_FLAGS[@]}" --extern "core=${CORE_DIR}/libcore.rlib" \
-            "$CB_SRC" -o "${CORE_DIR}/libcompiler_builtins.rlib"
-        EXTRA_RUST_FLAGS="-L ${CORE_DIR}"
-        NEED_BOOTSTRAP=1
-    else
-        echo "Error: ${RUST_TARGET} target not installed and rust-src not found in ${SYSROOT}" >&2
-        echo "Install with: rustup target add ${RUST_TARGET}" >&2
-        exit 1
-    fi
-else
-    echo "[3/6] Using installed ${RUST_TARGET} sysroot target."
-fi
+# shellcheck source=bootstrap_rust_core.sh
+source "${PORT_DIR}/bootstrap_rust_core.sh"
+resolve_or_bootstrap_rust_core "$RUSTC_BIN" "$RUST_TARGET" "$TMP_ROOT" "[3/6]"
 
 if [[ "$SKIP_TESTS" -eq 0 ]]; then
     echo "[4/6] Running cargo test --workspace, PCI bridge, and GV11B platform host fixtures..."
