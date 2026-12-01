@@ -2,12 +2,13 @@ QuixiAI/nvdriver Dual-Bus ARM64 Port (PCIe + Tegra194 GV11B) Notice and Attribut
 ====================================================================================
 
 Upstream project: https://github.com/QuixiAI/nvdriver
-Pinned upstream commit: 4e77c1b9a13a581e73143428e0cca0369beca0b1
+Pinned upstream commit: 7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef
 Port adaptation scope:
-1. `patches/0001-arm64-pcie-xavier-support.patch`: ARM64 (AArch64) PCIe and
-   Linux 7.3.6 Kbuild compatibility support (`no_llseek` -> `nonseekable_open`,
-   `vm_flags_set`/`vm_flags_clear`, `PCI_IRQ_INTX`, `timer_container_of`/
-   `hrtimer_setup`, `MAX_PAGE_ORDER`, ARM64 `rom_fw_adapter` WB handling).
+1. `patches/0001-arm64-pcie-xavier-support.patch`: Remaining ARM64 / Linux 7.3
+   adaptation delta on top of `7ed49fbf73` (`rust-toolchain.toml`
+   `aarch64-unknown-none`, `utils.mk` `+strict-align`, `hypervisor.rs`
+   non-x86 fallback, `pci_adapter.c` AArch64 host-fixture `dsb st`, and
+   `ioctl_policy.h` LP64 `_Static_assert`s).
 2. `patches/0002-tegra194-gv11b-igpu-platform.patch`: Tegra194 internal GV11B
    (`0x15b`, `sm_72`, `nvidia,gv11b`, unified `SYSMEM`) chip identity, MMU
    `VoltaIntegrated` PTE support, `#![no_std]` firmware descriptor validators,

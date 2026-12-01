@@ -1,7 +1,7 @@
 # QuixiAI/nvdriver — Dual-Bus ARM64 Port for Jetson AGX Xavier (PCIe + Internal `GV11B`)
 
 Reproducible ARM64 (AArch64) dual-bus adaptation of [`QuixiAI/nvdriver`](https://github.com/QuixiAI/nvdriver)
-(pinned upstream commit `4e77c1b9a13a581e73143428e0cca0369beca0b1`) targeting Linux `7.3.6` on the
+(pinned upstream commit `7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef` on `BlivionIaG/nvdriver` `master`, synced with [`QuixiAI/nvdriver`](https://github.com/QuixiAI/nvdriver)) targeting Linux `7.3.6` on the
 NVIDIA Jetson AGX Xavier:
 
 1. **Discrete PCIe NVIDIA GPUs** in the DevKit PCIe Gen4 x8 (x16 mechanical) expansion slot
@@ -109,7 +109,7 @@ execution without replacing `nvgpu.ko`.
 bash xavier_os/ports/nvdriver/build_check.sh
 ```
 
-This clones upstream at `4e77c1b9a13a581e73143428e0cca0369beca0b1`, applies both `0001` and
+This clones upstream at `7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef`, applies both `0001` and
 `0002`, runs `cargo test --workspace`, `tools/test_pci_bridge.sh`, and the `platform_driver.c`
 host fixture (including `rmapi_node` descriptor & `read32` checks), builds `nv-rust.o_binary`
 for `aarch64-unknown-none`, runs `tools/check_kernel_module.py --object-only`, and

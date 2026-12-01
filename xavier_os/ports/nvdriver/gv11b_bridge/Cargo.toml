@@ -9,8 +9,8 @@ name = "nvdriver-gv11b-runner"
 path = "src/main.rs"
 
 [dependencies]
-nv-rs-abi = { git = "https://github.com/QuixiAI/nvdriver.git", rev = "4e77c1b9a13a581e73143428e0cca0369beca0b1" }
-nv-rs-core = { git = "https://github.com/QuixiAI/nvdriver.git", rev = "4e77c1b9a13a581e73143428e0cca0369beca0b1" }
+nv-rs-abi = { git = "https://github.com/BlivionIaG/nvdriver.git", rev = "dac6696f7651cef40ffe063fa1b6d43b5073e5db" }
+nv-rs-core = { git = "https://github.com/BlivionIaG/nvdriver.git", rev = "dac6696f7651cef40ffe063fa1b6d43b5073e5db" }
 
 [profile.release]
 opt-level = 3

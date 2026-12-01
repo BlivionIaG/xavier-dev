@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # Reproducible build & hygiene gate for QuixiAI/nvdriver ARM64 dual-bus port.
-# Clones pinned upstream commit 4e77c1b9a13a581e73143428e0cca0369beca0b1 (or
+# Clones pinned upstream commit 7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef (or
 # uses --src DIR), applies 0001-arm64-pcie-xavier-support.patch and
 # 0002-tegra194-gv11b-igpu-platform.patch, runs unit tests and host fixtures,
 # builds the aarch64-unknown-none kernel Rust staticlib/object, runs binary
 # hygiene checks, and optionally runs Linux Kbuild if KERNEL_SRC is set.
 
-UPSTREAM_URL="https://github.com/QuixiAI/nvdriver.git"
-PINNED_COMMIT="4e77c1b9a13a581e73143428e0cca0369beca0b1"
+UPSTREAM_URL="https://github.com/BlivionIaG/nvdriver.git"
+PINNED_COMMIT="7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef"
 PORT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCH_0001="${PORT_DIR}/patches/0001-arm64-pcie-xavier-support.patch"
 PATCH_0002="${PORT_DIR}/patches/0002-tegra194-gv11b-igpu-platform.patch"
@@ -149,10 +149,22 @@ EXTRA_RUST_FLAGS=""
 NEED_BOOTSTRAP=0
 
 if [[ ! -d "${SYSROOT}/lib/rustlib/${RUST_TARGET}/lib" ]]; then
-    CORE_SRC="${SYSROOT}/lib/rustlib/src/rust/library/core/src/lib.rs"
-    CB_SRC="${SYSROOT}/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/src/lib.rs"
+    CORE_SRC="${RUST_SRC_DIR:-${SYSROOT}/lib/rustlib/src/rust/library}/core/src/lib.rs"
+    CB_SRC="${RUST_SRC_DIR:-${SYSROOT}/lib/rustlib/src/rust/library}/compiler-builtins/compiler-builtins/src/lib.rs"
+    if [[ ! -f "$CORE_SRC" || ! -f "$CB_SRC" ]]; then
+        RUST_VER="$("$RUSTC_BIN" --version | awk '{print $2}')"
+        echo "[3/6] Fetching rust-src-${RUST_VER} to bootstrap ${RUST_TARGET} core/compiler_builtins..."
+        mkdir -p "${TMP_ROOT}/rust-src"
+        curl -fLsS -o "${TMP_ROOT}/rust-src.tar.xz" \
+            "https://static.rust-lang.org/dist/rust-src-${RUST_VER}.tar.xz"
+        tar -xf "${TMP_ROOT}/rust-src.tar.xz" -C "${TMP_ROOT}/rust-src"
+        rm -f "${TMP_ROOT}/rust-src.tar.xz"
+        LIB_DIR="${TMP_ROOT}/rust-src/rust-src-${RUST_VER}/rust-src/lib/rustlib/src/rust/library"
+        CORE_SRC="${LIB_DIR}/core/src/lib.rs"
+        CB_SRC="${LIB_DIR}/compiler-builtins/compiler-builtins/src/lib.rs"
+    fi
     if [[ -f "$CORE_SRC" && -f "$CB_SRC" ]]; then
-        echo "[3/6] Precompiled ${RUST_TARGET} sysroot absent; building core + compiler_builtins from rust-src..."
+        echo "[3/6] Building core + compiler_builtins for ${RUST_TARGET} from rust-src..."
         CORE_DIR="${TMP_ROOT}/rust-core-${RUST_TARGET}"
         mkdir -p "$CORE_DIR"
         if [[ "$RUST_TARGET" == "aarch64-unknown-none-softfloat" ]]; then
@@ -303,7 +315,7 @@ echo "[6/6] Running ARM64 binary hygiene check & ioctl_policy LP64 ABI check..."
 (
     cd "$SRC_DIR" && \
     OBJDUMP="$OBJDUMP_BIN" READELF="$READELF_BIN" NM="$NM_BIN" \
-        python3 tools/check_kernel_module.py --object-only
+        python3 tools/check_kernel_module.py kernel-open/nvidia/nv-rust.o_binary kernel-open/nvidia_rs.ko --object-only
 )
 
 if [[ -n "$CC_AARCH64" ]]; then
@@ -353,7 +365,7 @@ if [[ -n "${KERNEL_SRC:-}" ]]; then
         cd "$SRC_DIR" && \
         env "${MAKE_ENV[@]}" make modules \
             ARCH=arm64 \
-            KERNEL_SRC="$KERNEL_SRC" \
+            KDIR="$KERNEL_SRC" \
             RUSTC="$RUSTC_BIN" \
             RUST_KERNEL_TARGET="$RUST_TARGET" \
             RUST_KERNEL_EXTRA_FLAGS="$EXTRA_RUST_FLAGS" \

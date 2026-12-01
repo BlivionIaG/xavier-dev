@@ -1,28 +1,29 @@
 diff --git a/kernel-open/Kbuild b/kernel-open/Kbuild
-index f7ec02f..8c96315 100644
+index 4cabc76..27b455a 100644
 --- a/kernel-open/Kbuild
 +++ b/kernel-open/Kbuild
-@@ -1,6 +1,6 @@
- # Diagnostic module only. Deliberately does not produce NVIDIA driver names.
- obj-m += nvidia_rs.o
--nvidia_rs-y := nvidia/diagnostic.o nvidia/rmapi_node.o nvidia/uvm_node.o nvidia/uvm_iface_exports.o nvidia/modeset_iface_exports.o nvidia/pci_driver.o nvidia/gpu_owner.o nvidia/pci_adapter.o nvidia/dma_adapter.o nvidia/irq_adapter.o nvidia/clock_adapter.o nvidia/clock_store_adapter.o nvidia/registry_adapter.o nvidia/software_manager_adapter.o nvidia/nano_timer_adapter.o nvidia/event_work_adapter.o nvidia/scheduling_adapter.o nvidia/thread_adapter.o nvidia/thread_state_adapter.o nvidia/memory_copy.o nvidia/rom_buffer.o nvidia/rom_fw_adapter.o nvidia/rom_acpi_adapter.o nvidia/rust-core.o
-+nvidia_rs-y := nvidia/diagnostic.o nvidia/rmapi_node.o nvidia/uvm_node.o nvidia/uvm_iface_exports.o nvidia/modeset_iface_exports.o nvidia/pci_driver.o nvidia/platform_driver.o nvidia/gpu_owner.o nvidia/pci_adapter.o nvidia/dma_adapter.o nvidia/irq_adapter.o nvidia/clock_adapter.o nvidia/clock_store_adapter.o nvidia/registry_adapter.o nvidia/software_manager_adapter.o nvidia/nano_timer_adapter.o nvidia/event_work_adapter.o nvidia/scheduling_adapter.o nvidia/thread_adapter.o nvidia/thread_state_adapter.o nvidia/memory_copy.o nvidia/rom_buffer.o nvidia/rom_fw_adapter.o nvidia/rom_acpi_adapter.o nvidia/rust-core.o
+@@ -37,7 +37,7 @@ endif
+ nvidia_rs_modeset-y := nvidia-modeset/nvidia_rs_modeset.o
+ nvidia_rs_drm-y := nvidia-drm/nvidia_rs_drm.o
+ nvidia_rs_peermem-y := nvidia-peermem/nvidia_rs_peermem.o
+-nvidia_rs-y := nvidia/diagnostic.o nvidia/rmapi_node.o nvidia/uvm_node.o nvidia/uvm_iface_exports.o nvidia/modeset_iface_exports.o nvidia/pci_driver.o nvidia/gpu_owner.o nvidia/pci_adapter.o nvidia/ga10x_adapter.o nvidia/dma_adapter.o nvidia/dmabuf_p2p.o nvidia/hwmon_adapter.o nvidia/irq_adapter.o nvidia/clock_adapter.o nvidia/clock_store_adapter.o nvidia/registry_adapter.o nvidia/software_manager_adapter.o nvidia/nano_timer_adapter.o nvidia/event_work_adapter.o nvidia/scheduling_adapter.o nvidia/thread_adapter.o nvidia/thread_state_adapter.o nvidia/memory_copy.o nvidia/rom_buffer.o nvidia/rom_fw_adapter.o nvidia/rom_acpi_adapter.o nvidia/rust-core.o
++nvidia_rs-y := nvidia/diagnostic.o nvidia/rmapi_node.o nvidia/uvm_node.o nvidia/uvm_iface_exports.o nvidia/modeset_iface_exports.o nvidia/pci_driver.o nvidia/platform_driver.o nvidia/gpu_owner.o nvidia/pci_adapter.o nvidia/ga10x_adapter.o nvidia/dma_adapter.o nvidia/dmabuf_p2p.o nvidia/hwmon_adapter.o nvidia/irq_adapter.o nvidia/clock_adapter.o nvidia/clock_store_adapter.o nvidia/registry_adapter.o nvidia/software_manager_adapter.o nvidia/nano_timer_adapter.o nvidia/event_work_adapter.o nvidia/scheduling_adapter.o nvidia/thread_adapter.o nvidia/thread_state_adapter.o nvidia/memory_copy.o nvidia/rom_buffer.o nvidia/rom_fw_adapter.o nvidia/rom_acpi_adapter.o nvidia/rust-core.o
  # Record Kbuild command metadata for modpost, as with shipped binary objects.
- quiet_cmd_rustcopy = RUSTOBJ $@
-       cmd_rustcopy = cp $< $@
+ # Kernels with CONFIG_DEBUG_INFO_BTF encode the linked module with pahole, which
+ # cannot recode rustc's DWARF: it fails with "tag__recode_dwarf_type: couldn't
 diff --git a/kernel-open/nvidia/pci_driver.c b/kernel-open/nvidia/pci_driver.c
-index 620f933..8caddc3 100644
+index c03f904..ab9869b 100644
 --- a/kernel-open/nvidia/pci_driver.c
 +++ b/kernel-open/nvidia/pci_driver.c
-@@ -8,6 +8,7 @@
+@@ -9,6 +9,7 @@
  #include <linux/string.h>
  #include "pci_adapter.h"
  #include "pci_driver.h"
 +#include "platform_driver.h"
  #include "gpu_owner.h"
  #include "rmapi_node.h"
- extern bool nv_rs_pci_admitted(u8 class, u32 subclass, u16 vendor, u16 device,
-@@ -340,11 +341,20 @@ int nv_rs_pci_driver_register(void)
+ #include "hwmon_adapter.h"
+@@ -398,11 +399,20 @@ int nv_rs_pci_driver_register(void)
      error = nv_rs_gpu_owner_queue_init();
      if (error) return error;
      error = pci_register_driver(&nv_rs_driver);
@@ -774,10 +775,39 @@ index 0000000..3c536a9
 +unsigned int nv_rs_platform_dma_bits(const struct nv_rs_platform_gpu *g);
 +#endif
 diff --git a/kernel-open/nvidia/rmapi_node.c b/kernel-open/nvidia/rmapi_node.c
-index fd92f75..1dc009c 100644
+index 283c578..c0c3ee1 100644
 --- a/kernel-open/nvidia/rmapi_node.c
 +++ b/kernel-open/nvidia/rmapi_node.c
-@@ -1156,22 +1156,25 @@ static struct miscdevice nv_rs_rmapi_device = {
+@@ -152,6 +152,7 @@ struct nv_rs_rmapi_gpu_node {
+     void (*release)(void *cookie);
+     void *cookie;
+     struct nv_rs_gpu_owner *owner;
++    struct device *dev;
+     struct pci_dev *pdev;
+     u32 gpu_id;
+     u32 runtime_start_users;
+@@ -521,8 +522,8 @@ struct device *nv_rs_rmapi_gpu_device_get(u32 gpu_id)
+     for (i = 0; i < NV_RS_RMAPI_MAX_GPUS; i++) {
+         if (nv_rs_rmapi_gpu_nodes[i].live &&
+             nv_rs_rmapi_gpu_nodes[i].gpu_id == gpu_id &&
+-            nv_rs_rmapi_gpu_nodes[i].pdev) {
+-            dev = get_device(&nv_rs_rmapi_gpu_nodes[i].pdev->dev);
++            nv_rs_rmapi_gpu_nodes[i].dev) {
++            dev = get_device(nv_rs_rmapi_gpu_nodes[i].dev);
+             break;
+         }
+     }
+@@ -540,8 +541,7 @@ static bool nv_rs_rmapi_gpu_device_live(u32 gpu_id, struct device *dev)
+     for (i = 0; i < NV_RS_RMAPI_MAX_GPUS; i++) {
+         if (nv_rs_rmapi_gpu_nodes[i].live &&
+             nv_rs_rmapi_gpu_nodes[i].gpu_id == gpu_id &&
+-            nv_rs_rmapi_gpu_nodes[i].pdev &&
+-            &nv_rs_rmapi_gpu_nodes[i].pdev->dev == dev) {
++            nv_rs_rmapi_gpu_nodes[i].dev == dev) {
+             live = true;
+             break;
+         }
+@@ -1747,22 +1747,25 @@ static struct miscdevice nv_rs_rmapi_device = {
  
  /* Lists the GPU on the control node and creates its device node
   * /dev/nvidia-rs-rmapi-gpu<minor>. Returns the minor number or a negative errno. */
@@ -814,7 +844,17 @@ index fd92f75..1dc009c 100644
      mutex_lock(&nv_rs_rmapi_lock);
      minor = nv_rs_rmapi_gpu_add(nv_rs_rmapi_state, &gpu);
      if (minor >= NV_RS_RMAPI_MAX_GPUS || (minor >= 0 && nv_rs_rmapi_gpu_nodes[minor].live)) {
-@@ -1208,7 +1211,7 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
+@@ -1793,7 +1796,8 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
+     {
+         unsigned long flags;
+         spin_lock_irqsave(&nv_rs_rmapi_gpu_dev_lock, flags);
+-        node->pdev = pdev;
++        node->dev = desc->dev;
++        node->pdev = (desc->dev && dev_is_pci(desc->dev)) ? to_pci_dev(desc->dev) : NULL;
+         node->gpu_id = (((u32)gpu.domain & 0xffffU) << 16) | ((u32)gpu.bus << 8) | (u32)gpu.slot;
+         node->live = true;
+         spin_unlock_irqrestore(&nv_rs_rmapi_gpu_dev_lock, flags);
+@@ -1808,7 +1812,7 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
          return result;
      }
      nv_rs_modeset_register_gpu(((gpu.domain & 0xffffU) << 16) | ((u32)gpu.bus << 8) | (u32)gpu.slot,
@@ -823,7 +863,7 @@ index fd92f75..1dc009c 100644
  #ifdef CONFIG_PROC_FS
      if (nv_rs_proc_gpus) {
          snprintf(node->bdf, sizeof(node->bdf), "%04x:%02x:%02x.%u",
-@@ -1219,16 +1222,40 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
+@@ -1827,16 +1831,40 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
      return minor;
  }
  
@@ -869,7 +909,7 @@ index fd92f75..1dc009c 100644
      if (minor >= 0 && minor < NV_RS_RMAPI_MAX_GPUS && nv_rs_rmapi_gpu_nodes[minor].live) {
          nv_rs_rmapi_gpu_nodes[minor].read32 = read32;
          nv_rs_rmapi_gpu_nodes[minor].release = release;
-@@ -1241,6 +1268,16 @@ int nv_rs_rmapi_node_gpu_reader(struct pci_dev *pdev,
+@@ -1849,6 +1877,16 @@ int nv_rs_rmapi_node_gpu_reader(struct pci_dev *pdev,
      return minor;
  }
  
@@ -886,8 +926,8 @@ index fd92f75..1dc009c 100644
  int nv_rs_rmapi_node_gpu_runtime(struct pci_dev *pdev, struct nv_rs_gpu_owner *owner)
  {
      int minor;
-@@ -1259,10 +1296,10 @@ int nv_rs_rmapi_node_gpu_runtime(struct pci_dev *pdev, struct nv_rs_gpu_owner *o
-     return minor;
+@@ -1879,26 +1917,27 @@ static bool nv_rs_rmapi_node_start_idle(int minor)
+     return idle;
  }
  
 -/* The PCI function is leaving. Files of its device node may still be open: they keep
@@ -899,7 +939,9 @@ index fd92f75..1dc009c 100644
  {
      void (*release)(void *cookie) = NULL;
      void *cookie = NULL;
-@@ -1271,10 +1308,8 @@ void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev)
+     struct nv_rs_gpu_owner *owner = NULL;
++    struct device *dev = NULL;
+     int minor;
      if (!nv_rs_rmapi_state)
          return;
      mutex_lock(&nv_rs_rmapi_lock);
@@ -910,9 +952,29 @@ index fd92f75..1dc009c 100644
 +    minor = nv_rs_rmapi_gpu_minor(nv_rs_rmapi_state, domain, bus, slot);
 +    nv_rs_rmapi_gpu_remove(nv_rs_rmapi_state, domain, bus, slot);
      if (minor >= 0 && minor < NV_RS_RMAPI_MAX_GPUS && nv_rs_rmapi_gpu_nodes[minor].live) {
+         unsigned long flags;
+         spin_lock_irqsave(&nv_rs_rmapi_gpu_dev_lock, flags);
          nv_rs_rmapi_gpu_nodes[minor].live = false;
-         nv_rs_rmapi_gpu_nodes[minor].generation++;
-@@ -1300,12 +1335,18 @@ void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev)
++        dev = nv_rs_rmapi_gpu_nodes[minor].dev ? get_device(nv_rs_rmapi_gpu_nodes[minor].dev) : NULL;
++        nv_rs_rmapi_gpu_nodes[minor].dev = NULL;
+         nv_rs_rmapi_gpu_nodes[minor].pdev = NULL;
+         owner = nv_rs_rmapi_gpu_nodes[minor].owner;
+         nv_rs_rmapi_gpu_nodes[minor].owner = NULL;
+@@ -1917,8 +1956,11 @@ void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev)
+         wait_event(nv_rs_rmapi_owner_wq, nv_rs_rmapi_node_start_idle(minor));
+     if (owner)
+         nv_rs_gpu_owner_runtime_stop(owner);
+-    nv_rs_rmapi_allocs_unmap_dev(&pdev->dev);
+-    nv_rs_uvm_unmap_gpu_dev(&pdev->dev);
++    if (dev) {
++        nv_rs_rmapi_allocs_unmap_dev(dev);
++        nv_rs_uvm_unmap_gpu_dev(dev);
++        put_device(dev);
++    }
+     if (minor >= 0) {
+ #ifdef CONFIG_PROC_FS
+         if (nv_rs_rmapi_gpu_nodes[minor].proc_dir) {
+@@ -1928,12 +1970,18 @@ void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev)
  #endif
          misc_deregister(&nv_rs_rmapi_gpu_nodes[minor].misc);
      }
@@ -934,14 +996,11 @@ index fd92f75..1dc009c 100644
  {
      u32 domain = (gpu_id >> 16) & 0xffffU;
 diff --git a/kernel-open/nvidia/rmapi_node.h b/kernel-open/nvidia/rmapi_node.h
-index a5de029..b53cf14 100644
+index 97daed7..d277faf 100644
 --- a/kernel-open/nvidia/rmapi_node.h
 +++ b/kernel-open/nvidia/rmapi_node.h
-@@ -1,8 +1,31 @@
- /* SPDX-License-Identifier: GPL-2.0 */
- #ifndef NV_RS_RMAPI_NODE_H
- #define NV_RS_RMAPI_NODE_H
-+struct device;
+@@ -4,6 +4,28 @@
+ struct device;
  struct pci_dev;
  struct nv_rs_gpu_owner;
 +
@@ -969,7 +1028,7 @@ index a5de029..b53cf14 100644
  /* RM API nodes of the Rust driver: the control node /dev/nvidia-rs-rmapi-ctl and one device
   * node /dev/nvidia-rs-rmapi-gpu<minor> per listed GPU. They speak the escape protocol of the
   * original's nodes as far as the implementation notes say; they do not use the original's
-@@ -21,7 +44,12 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0);
+@@ -22,7 +44,12 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0);
  int nv_rs_rmapi_node_gpu_reader(struct pci_dev *pdev,
                                  int (*read32)(void *cookie, u64 offset, u32 *value),
                                  void (*release)(void *cookie), void *cookie);
@@ -980,13 +1039,13 @@ index a5de029..b53cf14 100644
  int nv_rs_rmapi_node_gpu_runtime(struct pci_dev *pdev, struct nv_rs_gpu_owner *owner);
 +void nv_rs_rmapi_node_gpu_remove_by_bdf(u32 domain, u8 bus, u8 slot);
  void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev);
- u32 nv_rs_rmapi_handle_rc_fault(u32 gpu_id, u64 inst_ptr, u64 fault_va, u32 xid_code);
- #endif
+ struct device *nv_rs_rmapi_gpu_device_get(u32 gpu_id);
+ void nv_rs_rmapi_file_post(u64 owner);
 diff --git a/src/nvidia/src/gpu.rs b/src/nvidia/src/gpu.rs
-index eb4d2a2..c544613 100644
+index 6d17162..3f3bdd0 100644
 --- a/src/nvidia/src/gpu.rs
 +++ b/src/nvidia/src/gpu.rs
-@@ -584,3 +584,4 @@ pub mod registers;
+@@ -622,3 +622,4 @@ pub mod registers;
  
  pub mod gpu_arch;
  pub mod gv100;
@@ -1717,10 +1776,10 @@ index b1f3984..7ba586c 100644
 +    );
 +}
 diff --git a/src/nvidia/src/rmapi/channel.rs b/src/nvidia/src/rmapi/channel.rs
-index aa35814..765106a 100644
+index 54256d1..8df3f75 100644
 --- a/src/nvidia/src/rmapi/channel.rs
 +++ b/src/nvidia/src/rmapi/channel.rs
-@@ -804,6 +804,7 @@ pub struct Channel {
+@@ -853,6 +853,7 @@ pub struct Channel {
      pub userd_memory: u32,
      pub userd_base: u64,
      pub userd: u64,
@@ -1728,7 +1787,7 @@ index aa35814..765106a 100644
      pub instance: Instance,
      pub gpfifo: u64,
      pub entries: u32,
-@@ -926,6 +927,8 @@ pub struct ChannelRequest<'a> {
+@@ -975,6 +976,8 @@ pub struct ChannelRequest<'a> {
      pub gpu: u32,
      /// Caller has admin / kernel privilege (`NVOS04_FLAGS_PRIVILEGED_CHANNEL`).
      pub admin: bool,
@@ -1737,7 +1796,7 @@ index aa35814..765106a 100644
      /// Isolation id of the caller's channel ids. The original uses (domain, process id,
      /// subprocess id) of the client; here the file the client was allocated through.
      pub owner: u64,
-@@ -1547,10 +1550,16 @@ impl<A: RmAlloc> Table<A> {
+@@ -1605,10 +1608,14 @@ impl<A: RmAlloc> Table<A> {
              cleanup_rm_group(self, engine);
              return status::OBJECT_NOT_FOUND;
          };
@@ -1747,9 +1806,7 @@ index aa35814..765106a 100644
 -            return status::NOT_SUPPORTED;
 +        let (base, userd_aperture) = match memory.backing {
 +            Backing::Video { offset: base, .. } => (base, Aperture::Video),
-+            Backing::System { .. } if request.allow_sysmem_userd => {
-+                (0, Aperture::SystemCoherent)
-+            }
++            Backing::System { .. } if request.allow_sysmem_userd => (0, Aperture::SystemCoherent),
 +            _ => {
 +                cleanup_rm_group(self, engine);
 +                // USERD in system memory is only supported on unified-memory GV11B.
@@ -1758,7 +1815,7 @@ index aa35814..765106a 100644
          };
          let Some(userd) = base.checked_add(userd_offset).filter(|_| {
              (userd_offset & !0x1ff)
-@@ -1560,7 +1569,7 @@ impl<A: RmAlloc> Table<A> {
+@@ -1618,7 +1625,7 @@ impl<A: RmAlloc> Table<A> {
              cleanup_rm_group(self, engine);
              return status::INVALID_ADDRESS;
          };
@@ -1767,7 +1824,7 @@ index aa35814..765106a 100644
              cleanup_rm_group(self, engine);
              return status::INVALID_ADDRESS;
          };
-@@ -1623,6 +1632,7 @@ impl<A: RmAlloc> Table<A> {
+@@ -1681,6 +1688,7 @@ impl<A: RmAlloc> Table<A> {
                  subcontexts,
                  legacy,
                  userd,
@@ -1775,7 +1832,7 @@ index aa35814..765106a 100644
                  userd_words,
                  acquire_timeout: flags & CHANNEL_FLAG_ACQUIRE_TIMEOUT != 0,
                  privileged: request.admin,
-@@ -1652,6 +1662,7 @@ impl<A: RmAlloc> Table<A> {
+@@ -1710,6 +1718,7 @@ impl<A: RmAlloc> Table<A> {
              userd_memory,
              userd_base: base,
              userd,
@@ -1783,7 +1840,7 @@ index aa35814..765106a 100644
              instance,
              gpfifo,
              entries,
-@@ -1797,10 +1808,12 @@ impl<A: RmAlloc> Table<A> {
+@@ -1855,10 +1864,12 @@ impl<A: RmAlloc> Table<A> {
          if result != status::OK {
              return result;
          }
@@ -1800,7 +1857,7 @@ index aa35814..765106a 100644
          }
          // `_nv027749rm`.
          let result = engine.instance_begin(gpu, instance, Phase::Userd);
-@@ -2105,8 +2118,9 @@ impl<A: RmAlloc> Table<A> {
+@@ -2163,8 +2174,9 @@ impl<A: RmAlloc> Table<A> {
                      break;
                  };
                  prev_ch = Some(channel.id);
@@ -1811,7 +1868,7 @@ index aa35814..765106a 100644
                      channel.instance,
                      channel.id,
                      channel.runqueue,
-@@ -3081,6 +3095,7 @@ struct Physical<'a> {
+@@ -3139,6 +3151,7 @@ struct Physical<'a> {
      subcontexts: u64,
      legacy: bool,
      userd: u64,
@@ -1865,10 +1922,10 @@ index e4ada16..9c0d157 100644
  /// `kchannelUpdateNotifierMem_IMPL` makes them: info16, info32, the two timestamp words,
  /// status. Each item is (offset, value, bytes).
 diff --git a/src/nvidia/src/rmapi/channel_tests.rs b/src/nvidia/src/rmapi/channel_tests.rs
-index a84a21f..8ea0e17 100644
+index 2e8a134..479880b 100644
 --- a/src/nvidia/src/rmapi/channel_tests.rs
 +++ b/src/nvidia/src/rmapi/channel_tests.rs
-@@ -1223,6 +1223,7 @@ fn image_has_the_words_of_the_traced_kernel_channel() {
+@@ -1238,6 +1238,7 @@ fn image_has_the_words_of_the_traced_kernel_channel() {
                  va_mode: 0,
                  gpu: GPU,
                  admin: false,
@@ -1876,7 +1933,7 @@ index a84a21f..8ea0e17 100644
                  owner: 1,
                  params: &mut params,
                  internal: &generated,
-@@ -1958,6 +1959,7 @@ fn work_submit_token_writes_the_notifier() {
+@@ -1973,6 +1974,7 @@ fn work_submit_token_writes_the_notifier() {
                  va_mode: 0,
                  gpu: GPU,
                  admin: false,
@@ -1884,8 +1941,8 @@ index a84a21f..8ea0e17 100644
                  owner: 1,
                  params: &mut params,
                  internal: &generated,
-@@ -3503,6 +3505,274 @@ fn register_windows_usermode_and_subdevice_master() {
-     }
+@@ -3653,6 +3655,273 @@ fn scrub_teardown_preserves_scheduled_rm_ce3_channel_and_fails_closed() {
+     );
  }
  
 +fn gv11b() -> Gpu {
@@ -2088,12 +2145,7 @@ index a84a21f..8ea0e17 100644
 +        .classes
 +        .channels
 +        .set_context_bound(client, CH0, true));
-+    assert_eq!(
-+        world
-+            .control(TSG, channel::CMD_SCHEDULE, &[1, 0, 0])
-+            .0,
-+        0
-+    );
++    assert_eq!(world.control(TSG, channel::CMD_SCHEDULE, &[1, 0, 0]).0, 0);
 +
 +    let (rc, tok0) = world.control(CH0, channel::CMD_WORK_SUBMIT_TOKEN, &[0; 4]);
 +    assert_eq!((rc, word(&tok0, 0)), (0, 0x10));
@@ -2108,7 +2160,11 @@ index a84a21f..8ea0e17 100644
 +        .find(|line| line.starts_with("runlist-channel "))
 +        .expect("runlist-channel entry recorded");
 +    let word0 = u32::from_str_radix(rl_line.split_whitespace().nth(1).unwrap(), 16).unwrap();
-+    assert_eq!(word0 & 0xc0, 0x80, "expected SystemCoherent USERD aperture bits");
++    assert_eq!(
++        word0 & 0xc0,
++        0x80,
++        "expected SystemCoherent USERD aperture bits"
++    );
 +
 +    assert_eq!(world.free(usermode_obj), 0);
 +    assert_eq!(world.free(compute_obj), 0);
@@ -2160,10 +2216,10 @@ index a84a21f..8ea0e17 100644
  /// exists this only checks that the path is given.
  #[test]
 diff --git a/src/nvidia/src/rmapi/gpu.rs b/src/nvidia/src/rmapi/gpu.rs
-index 64af5fc..5239005 100644
+index f0bddb9..298d96b 100644
 --- a/src/nvidia/src/rmapi/gpu.rs
 +++ b/src/nvidia/src/rmapi/gpu.rs
-@@ -2595,7 +2595,9 @@ impl GpuFacts {
+@@ -2695,7 +2695,9 @@ impl GpuFacts {
          if !self.swept {
              return Some(Stage::Constructed);
          }
@@ -2174,7 +2230,7 @@ index 64af5fc..5239005 100644
          Some(match self.ce {
              CeState::Loaded(mapping) => kernel_ce::stage(fuse, &mapping),
              // With the mapping unknown the class list is taken as unaffected, which holds
-@@ -2619,11 +2621,20 @@ impl GpuFacts {
+@@ -2719,7 +2721,7 @@ impl GpuFacts {
          let revision = (boot0 >> 4 & 0xf) << 4 | boot0 & 0xf;
          [architecture, implementation, revision]
      }
@@ -2183,6 +2239,9 @@ index 64af5fc..5239005 100644
      pub fn is_gv100(&self) -> bool {
          let [architecture, implementation, _] = self.arch();
          (architecture, implementation) == (0x140, 0)
+@@ -2729,6 +2731,15 @@ impl GpuFacts {
+         let [architecture, implementation, _] = self.arch();
+         architecture == 0x170 && implementation >= 2
      }
 +    /// Tegra194 Xavier integrated Volta GPU (`GV11B`, `0x150:0xb` / `0x15b`).
 +    pub fn is_gv11b(&self) -> bool {
@@ -2196,46 +2255,7 @@ index 64af5fc..5239005 100644
  }
  
  /// System-wide inputs of the commands above.
-@@ -3758,9 +3769,9 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
-         if !self
-             .gpus
-             .facts_mut(device.gpu_id)
--            .is_some_and(|facts| facts.is_gv100())
-+            .is_some_and(|facts| facts.is_volta())
-         {
--            // The format constants of `vaspace` are a GV100's.
-+            // The format constants of `vaspace` are Volta (GV100 / GV11B).
-             return status::NOT_SUPPORTED;
-         }
-         let default = (device.va_mode != 2 && device.va_plain).then_some(VaSpace::DEVICE_DEFAULT);
-@@ -3954,7 +3965,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
-         if !self
-             .gpus
-             .facts_mut(device.gpu_id)
--            .is_some_and(|facts| facts.is_gv100())
-+            .is_some_and(|facts| facts.is_volta())
-         {
-             return status::NOT_SUPPORTED;
-         }
-@@ -3985,7 +3996,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
-             return status::INVALID_OBJECT_PARENT;
-         };
-         let region = match self.gpus.facts_mut(device.gpu_id) {
--            Some(facts) if facts.is_gv100() => facts.video,
-+            Some(facts) if facts.is_volta() => facts.video,
-             _ => None,
-         };
-         let Some(region) = region else {
-@@ -4313,7 +4324,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
-         if !self
-             .gpus
-             .facts_mut(device.gpu_id)
--            .is_some_and(|facts| facts.is_gv100())
-+            .is_some_and(|facts| facts.is_volta())
-         {
-             return Err(status::NOT_SUPPORTED);
-         }
-@@ -4398,6 +4409,10 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
+@@ -4573,6 +4584,10 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
              Ok(device) => device,
              Err(status) => return status,
          };
@@ -2246,7 +2266,7 @@ index 64af5fc..5239005 100644
          let parent_is_group = self
              .classes
              .find(object.client, object.parent)
-@@ -4422,6 +4437,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
+@@ -4597,6 +4612,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
                  va_mode: device.va_mode,
                  gpu: device.gpu_id,
                  admin: scope.caller.admin,
@@ -2254,28 +2274,17 @@ index 64af5fc..5239005 100644
                  owner,
                  params,
                  internal: scope.internal,
-@@ -5058,8 +5074,8 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
-             // The GPU left the driver while the object was alive.
-             return status::INVALID_STATE;
-         };
--        if !gpu.is_gv100() {
--            // The bodies below were established for a GV100 only.
-+        if !gpu.is_volta() {
-+            // The bodies below are for Volta (GV100 and integrated Xavier GV11B).
-             return status::NOT_SUPPORTED;
-         }
-         match method.id {
 diff --git a/src/nvidia/src/rmapi/gpu_tests.rs b/src/nvidia/src/rmapi/gpu_tests.rs
-index 053af7e..f02f22e 100644
+index e9139f2..5f490d3 100644
 --- a/src/nvidia/src/rmapi/gpu_tests.rs
 +++ b/src/nvidia/src/rmapi/gpu_tests.rs
-@@ -2818,3 +2818,164 @@ fn ctrl_ext9_and_ext10_complete_100pct_580_table() {
-     assert_eq!(ctrl_ext9::dispatch(0xDEAD_BEEF, &mut []), None);
-     assert_eq!(ctrl_ext10::dispatch(0xDEAD_BEEF, &mut []), None);
+@@ -3174,3 +3174,171 @@ fn wave9_r620_resized_controls_and_multigen_gsp_ucode_names() {
+     assert!(booter_firmware_names(GspFirmwareChipFamily::Ad10x).is_some());
+     assert!(booter_firmware_names(GspFirmwareChipFamily::Gh100).is_none());
  }
 +
 +#[test]
-+fn gv11b_volta_device_and_subdevice_controls_succeed_while_non_volta_is_rejected() {
++fn gv11b_volta_device_and_subdevice_controls_succeed_while_unidentified_is_rejected() {
 +    use crate::rmapi::client::UserWrites;
 +    use crate::rmapi::escape;
 +    use crate::rmapi::node::{Call, ControlNode, Step};
@@ -2288,7 +2297,7 @@ index 053af7e..f02f22e 100644
 +        let mut node = ControlNode::<8, 64>::new();
 +        let gpu_id = u32::from(device_id);
 +        let facts = GpuFacts::new(boot0, (u32::from(device_id) << 16) | 0x10de, 0, boot0 as u8);
-+        let facts_copy = facts.clone();
++        let facts_copy = facts;
 +        node.gpus
 +            .add(Gpu {
 +                card: CardInfo {
@@ -2401,7 +2410,14 @@ index 053af7e..f02f22e 100644
 +        va_caps[164..168].copy_from_slice(&vaspace.to_le_bytes());
 +        let st_va_caps = ctrl(device, CMD_VA_CAPS, &mut va_caps);
 +
-+        (facts_copy, st_num_sub, num_sub, st_mfg, st_va_alloc, st_va_caps)
++        (
++            facts_copy,
++            st_num_sub,
++            num_sub,
++            st_mfg,
++            st_va_alloc,
++            st_va_caps,
++        )
 +    };
 +
 +    let (gv100, st_sub_100, num_100, st_mfg_100, st_va_100, st_caps_100) =
@@ -2426,9 +2442,9 @@ index 053af7e..f02f22e 100644
 +    assert_eq!(st_va_11b, status::OK.0);
 +    assert_eq!(st_caps_11b, status::OK.0);
 +
-+    let (tu102, st_sub_other, _, st_mfg_other, st_va_other, st_caps_other) =
-+        run_for_boot0(0x1620_00a1, 0x1e04);
-+    assert!(!tu102.is_volta());
++    let (unidentified, st_sub_other, _, st_mfg_other, st_va_other, st_caps_other) =
++        run_for_boot0(0, 0x1e04);
++    assert!(!unidentified.is_volta());
 +    assert_eq!(st_sub_other, status::NOT_SUPPORTED.0);
 +    assert_eq!(st_mfg_other, status::NOT_SUPPORTED.0);
 +    assert_eq!(st_va_other, status::NOT_SUPPORTED.0);

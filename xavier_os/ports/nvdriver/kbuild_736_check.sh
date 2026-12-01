@@ -6,8 +6,8 @@ set -euo pipefail
 # Intended to run on an ARM64 Linux 7.3.6 host (or with KERNEL_SRC pointing
 # to a prepared ARM64 Linux 7.3.6 Kbuild tree).
 
-UPSTREAM_URL="https://github.com/QuixiAI/nvdriver.git"
-PINNED_COMMIT="4e77c1b9a13a581e73143428e0cca0369beca0b1"
+UPSTREAM_URL="https://github.com/BlivionIaG/nvdriver.git"
+PINNED_COMMIT="7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef"
 KERNEL_TARBALL_URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.6.tar.xz"
 
 PORT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -195,18 +195,17 @@ echo "[5/5] Building kernel-open/nvidia_rs.ko & running check_kernel_module.py +
     cd "$SRC_DIR" && \
     env "${MAKE_ENV[@]}" make modules \
         ARCH=arm64 \
-        KERNEL_SRC="$KERNEL_SRC" \
+        KDIR="$KERNEL_SRC" \
         RUSTC="$RUSTC_BIN" \
         RUST_KERNEL_TARGET="$RUST_TARGET" \
         RUST_KERNEL_EXTRA_FLAGS="$EXTRA_RUST_FLAGS" \
         "${EXTRA_KBUILD_ARGS[@]}"
 )
 
-REPORT_ARGS=()
-if [[ -n "$REPORT_PATH" ]]; then
-    REPORT_ARGS=(--report "$REPORT_PATH")
+(cd "$SRC_DIR" && python3 tools/check_kernel_module.py)
+if [[ -n "$REPORT_PATH" && -f "${SRC_DIR}/reports/kernel-module-codegen-validation.json" ]]; then
+    cp "${SRC_DIR}/reports/kernel-module-codegen-validation.json" "$REPORT_PATH"
 fi
-(cd "$SRC_DIR" && python3 tools/check_kernel_module.py "${REPORT_ARGS[@]}")
 
 MODINFO_OUT="$(modinfo "${SRC_DIR}/kernel-open/nvidia_rs.ko")"
 echo "$MODINFO_OUT"
@@ -227,7 +226,7 @@ for line in info.splitlines():
             lines[k] = v
 
 assert lines.get("name") == "nvidia_rs", f"Unexpected name: {lines.get('name')}"
-assert lines.get("license") == "GPL", f"Unexpected license: {lines.get('license')}"
+assert lines.get("license") in ("GPL", "Dual MIT/GPL"), f"Unexpected license: {lines.get('license')}"
 vermagic = lines.get("vermagic", "")
 assert "7.3.6" in vermagic and "aarch64" in vermagic, f"Unexpected vermagic: {vermagic}"
 assert "tegra_gv11b" in params, "Missing tegra_gv11b module parameter"
