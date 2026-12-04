@@ -207,6 +207,9 @@ impl OsMemory for BridgeOs {
     fn kernel_write(&mut self, _: u32, _: OsToken, _: u64, _: &[u8]) -> NvStatus {
         NvStatus::OK
     }
+    fn page_dma(&mut self, _gpu: u32, pages: OsToken, page_index: u64) -> Result<u64, NvStatus> {
+        Ok(0x8000_0000 + (pages << 16) + (page_index << 12))
+    }
 }
 
 struct BridgeEngine {

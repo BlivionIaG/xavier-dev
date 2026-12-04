@@ -9,7 +9,7 @@ set -euo pipefail
 INSTALL_DIR="/opt/nvdriver-gv11b"
 RUNNER="${INSTALL_DIR}/bin/nvdriver-gv11b-runner"
 UPSTREAM_URL="https://github.com/BlivionIaG/nvdriver.git"
-PINNED_COMMIT="7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef"
+PINNED_COMMIT="f983e916f70311a1de6dcc215885957e5dcf1b07"
 SCRATCH="/tmp/nvdriver-gv11b-live"
 CUBIN_TMP=""
 
@@ -98,7 +98,7 @@ if [[ "$REBUILD" -eq 1 ]]; then
         echo "[rebuild] Cloning ${UPSTREAM_URL} at ${PINNED_COMMIT}..."
         git clone --quiet "$UPSTREAM_URL" "$UPSTREAM_SRC"
         git -C "$UPSTREAM_SRC" checkout --quiet "$PINNED_COMMIT"
-        for p in 0001-arm64-pcie-xavier-support.patch 0002-tegra194-gv11b-igpu-platform.patch; do
+        for p in 0001-tegra194-gv11b-igpu-platform.patch; do
             PATCH_CANDIDATE=""
             if [[ -f "${SRC_DIR}/../patches/${p}" ]]; then
                 PATCH_CANDIDATE="${SRC_DIR}/../patches/${p}"
@@ -130,7 +130,7 @@ if [[ "$REBUILD" -eq 1 ]]; then
     echo "[rebuild] Installing binary to ${RUNNER}..."
     run_as_priv mkdir -p "${INSTALL_DIR}/bin" "${INSTALL_DIR}/src/src" "${INSTALL_DIR}/patches"
     run_as_priv install -m 0755 "${BUILD_DIR}/target/release/nvdriver-gv11b-runner" "$RUNNER"
-    for p in 0001-arm64-pcie-xavier-support.patch 0002-tegra194-gv11b-igpu-platform.patch; do
+    for p in 0001-tegra194-gv11b-igpu-platform.patch; do
         if [[ -f "${SRC_DIR}/../patches/${p}" ]]; then
             run_as_priv install -m 0644 "${SRC_DIR}/../patches/${p}" "${INSTALL_DIR}/patches/${p}"
         fi

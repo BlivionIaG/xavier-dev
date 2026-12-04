@@ -7,12 +7,11 @@ set -euo pipefail
 # to a prepared ARM64 Linux 7.3.6 Kbuild tree).
 
 UPSTREAM_URL="https://github.com/BlivionIaG/nvdriver.git"
-PINNED_COMMIT="7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef"
+PINNED_COMMIT="f983e916f70311a1de6dcc215885957e5dcf1b07"
 KERNEL_TARBALL_URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.6.tar.xz"
 
 PORT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PATCH_0001="${PORT_DIR}/patches/0001-arm64-pcie-xavier-support.patch"
-PATCH_0002="${PORT_DIR}/patches/0002-tegra194-gv11b-igpu-platform.patch"
+PATCH_0001="${PORT_DIR}/patches/0001-tegra194-gv11b-igpu-platform.patch"
 
 SRC_DIR=""
 KERNEL_SRC="${KERNEL_SRC:-}"
@@ -86,11 +85,9 @@ else
     echo "[1/5] Using existing source tree: ${SRC_DIR}"
 fi
 
-echo "[2/5] Applying 0001 and 0002 patches..."
+echo "[2/5] Applying 0001-tegra194-gv11b-igpu-platform.patch..."
 git -C "$SRC_DIR" apply --check "$PATCH_0001"
 git -C "$SRC_DIR" apply "$PATCH_0001"
-git -C "$SRC_DIR" apply --check "$PATCH_0002"
-git -C "$SRC_DIR" apply "$PATCH_0002"
 
 RUSTC_BIN="${RUSTC:-$(command -v rustc)}"
 RUST_TARGET="${RUST_KERNEL_TARGET:-aarch64-unknown-none}"

@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 description = "Direct GV11B (Tegra194) hardware compute, copy engine, cubin, and rmapi bridge driving nv_rs_core over Linux /dev/nvgpu/igpu0/* + /dev/nvmap"
 
+[lib]
+name = "nvdriver_cuda"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
 [[bin]]
 name = "nvdriver-gv11b-runner"
 path = "src/main.rs"

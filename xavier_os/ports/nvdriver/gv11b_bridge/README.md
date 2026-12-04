@@ -87,7 +87,7 @@ modules directly to the live `nvgpu` UAPI on Xavier without modifying `nv_rs_cor
 ## Files
 
 - `Cargo.toml`: Standalone pure-Rust crate depending only on `nv-rs-core` and `nv-rs-abi`
-  (pinned fork commit `43d1ca66feca0724ab04378e4c18a53c1269ff95` on `BlivionIaG/nvdriver` `feat/arm64-xavier-gv11b`, rebased on `7ed49fbf73cdd490fbda1cd6a43e698f5070e6ef`, zero crates.io dependencies).
+  (pinned fork commit `5bef734b08d4d752fba52a2c259ba859d750cc0f` on `BlivionIaG/nvdriver` `feat/arm64-xavier-gv11b`, rebased on `f983e916f70311a1de6dcc215885957e5dcf1b07`, zero crates.io dependencies).
 - `src/nvgpu_abi.rs`: Hand-written MIT ABI structs, ioctl encodings, Volta CE/compute method
   constants, compile-time size/request assertions, and minimal libc FFI bindings.
 - `src/gpu_ctx.rs`: Shared RAII `/dev/nvgpu/igpu0/ctrl` + `/dev/nvmap` session, bulk WC writes, buffer mapping,

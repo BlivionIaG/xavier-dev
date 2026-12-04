@@ -7,7 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 UPSTREAM_URL=${VF_UPSTREAM_URL:-https://github.com/BlivionIaG/volta-forever.git}
-UPSTREAM_COMMIT="f36b04fea42b7d74f6ddc5bdc3122dd58286caf1"
+UPSTREAM_COMMIT="184a917916a72271dc6fb358d9211096e6c4b3bc"
 PATCH_FILE="$SCRIPT_DIR/patches/0001-aarch64-xavier-sm72-cuda126.patch"
 BUILD_DIR=${VF_BUILD_DIR:-/tmp/vf-xavier-build}
 INSTALL_PREFIX=${VF_INSTALL_PREFIX:-/opt/volta-forever}

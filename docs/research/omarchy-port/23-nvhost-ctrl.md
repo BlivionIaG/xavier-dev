@@ -25,7 +25,7 @@ The choice depends **only** on the DRM probe: not on the chip id, an environment
 ### 2.3 What the OOT tree does and does not contain
 
 * `host1x-nvhost` (`nvidia-oot/drivers/gpu/host1x-nvhost/nvhost.c`, 969 lines) is a helper **library**: its `module_platform_driver(nvhost_driver)` (line 968) has an empty probe; it exports the `nvhost_*` helper symbols that nvgpu, nvidia.ko and the camera/DLA modules link against.
-* `nvhost_client_device_init()` creates the `nvhost-ctrl-<dev>` / `nvhost-<dev>` nodes (with `pdata->ctrl_ops`), but is only called by the camera/ISP/NVCSI/capture/nvdla drivers, which the headless build leaves out. None of the 12 E3 modules contains the string `nvhost-ctrl` [MEASURED, 21 section R].
+* `nvhost_client_device_init()` creates the `nvhost-ctrl-<dev>` / `nvhost-<dev>` nodes (with `pdata->ctrl_ops`), but is only called by the camera/ISP/NVCSI/capture/nvdla drivers, which the deployed headless module subset leaves out. None of the 12 E3 modules contains the string `nvhost-ctrl` [MEASURED, 21 section R]. The later xavier3 OOT build did compile and sign `nvhost-nvdla.ko`; it was not included in the deployed subset ([report 37](37-cuda-126-native.md)).
 * The uapi header `nvidia-oot/include/uapi/linux/nvhost_ioctl.h` (536 lines) is there (only nvdla uses it), so the ABI is exactly defined.
 
 ### 2.4 The ioctls actually issued by the R36.5.2 libs on the ctrl node [MEASURED: every `movk`-built request code in `libnvrm_host1x.so`, decoded against the header; confirmed by the compile-time asserts of the test tool]
